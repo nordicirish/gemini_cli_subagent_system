@@ -11,6 +11,7 @@ cryptography==50.0.2
 curl_cffi==0.16.3
 distro==1.9.0
 fastapi==0.161.0
+fastembed==0.9.1
 frozendict==2.4.7
 google-auth==2.62.0
 google-genai==2.32.0
