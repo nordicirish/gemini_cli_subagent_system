@@ -43,6 +43,8 @@ INDEX_VERSION = 1
 DEFAULT_INDEX_PATH = os.path.join("cache", "lesson_memory_index.json")
 DEFAULT_CONTEXT_DIR = "context"
 DEFAULT_MODEL_ID = "BAAI/bge-small-en-v1.5"
+# Durable model cache (fastembed's default lives in %TEMP%, which Windows may clean up).
+DEFAULT_MODEL_CACHE_DIR = os.path.join("cache", "fastembed_models")
 LESSONS_FILE = "trade_lessons.json"
 DECISIONS_FILE = "decision_log.json"
 
@@ -300,6 +302,7 @@ class FastEmbedEmbedder:
         if allow_download is None:
             allow_download = (os.environ.get("GEM_LESSON_MEMORY_ALLOW_DOWNLOAD") or "").strip().lower() in {"1", "true", "yes"}
         self.allow_download = bool(allow_download)
+        self.cache_dir = os.environ.get("GEM_LESSON_MEMORY_MODEL_DIR") or DEFAULT_MODEL_CACHE_DIR
         self._model = None
         self._loaded = False
         self.load_error: Optional[str] = None
@@ -324,12 +327,13 @@ class FastEmbedEmbedder:
             return
         try:
             try:
-                self._model = TextEmbedding(model_name=self.model_id, local_files_only=not self.allow_download)
+                self._model = TextEmbedding(model_name=self.model_id, cache_dir=self.cache_dir,
+                                            local_files_only=not self.allow_download)
             except TypeError:
                 if not self.allow_download:
                     self.load_error = "fastembed too old for local_files_only; set GEM_LESSON_MEMORY_ALLOW_DOWNLOAD=1"
                     return
-                self._model = TextEmbedding(model_name=self.model_id)
+                self._model = TextEmbedding(model_name=self.model_id, cache_dir=self.cache_dir)
         except Exception as exc:
             self._model = None
             self.load_error = f"model not available locally: {str(exc)[:160]}"
