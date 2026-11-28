@@ -66,6 +66,10 @@ MAX_ITEMS_PER_FEED = 40
 MAX_FEED_BYTES = 2 * 1024 * 1024
 MAX_TIER2_PER_CYCLE = 8
 MAX_TICKER_FEEDS = 25
+DEFAULT_STORY_WINDOW_HOURS = 6
+STORY_ESCALATION_DELTA = 2      # a story re-alerts only if torque rises by >= this much
+STORY_TEXT_SIMILARITY = 0.5     # Jaccard on headline words, for macro/policy items without a ticker
+MAX_STORIES = 300
 MIN_INTERVAL_SEC, MAX_INTERVAL_SEC, DEFAULT_INTERVAL_SEC = 300, 1800, 900
 SUMMARY_MAX_CHARS = 180
 SNIPPET_MAX_CHARS = 400
@@ -508,6 +512,33 @@ def parse_tier2_response(raw_text: str, valid_ids: Set[str]) -> Dict[str, Dict[s
     return out
 
 
+_STORY_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "into", "over", "after", "amid", "its", "his", "her",
+    "their", "says", "said", "will", "new", "has", "have", "are", "was", "were", "about", "more", "than", "as",
+    "on", "in", "of", "to", "a", "an", "at", "by", "is", "be", "it", "or",
+})
+
+
+def story_tokens(text: str) -> List[str]:
+    """Normalized headline words used for near-duplicate (same story) matching."""
+    words = re.findall(r"[a-z0-9]+", str(text or "").lower())
+    out: List[str] = []
+    for w in words:
+        if len(w) < 3 or w in _STORY_STOPWORDS:
+            continue
+        w = w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+        if w not in out:
+            out.append(w)
+    return out[:30]
+
+
+def _jaccard(a: Iterable[str], b: Iterable[str]) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
 def severity_for_torque(torque: int) -> str:
     if torque >= 8:
         return "critical"
@@ -563,6 +594,7 @@ class NewsAlertMonitor:
             "feeds": {f["id"]: bool(f["enabled"]) for f in DEFAULT_FEEDS} | {TICKER_FEED_ID: True},
             "custom_keywords": [],
             "tier2_threshold": 6,
+            "story_window_hours": DEFAULT_STORY_WINDOW_HOURS,
             "alert_threshold": 7,
             "held_alert_threshold": 5,
             "use_llm": True,
@@ -570,6 +602,7 @@ class NewsAlertMonitor:
         }
         self._seen: Dict[str, float] = {}
         self._recent: List[Dict[str, Any]] = []
+        self._stories: List[Dict[str, Any]] = []
         self._last_poll: Dict[str, Any] = {
             "status": "IDLE", "started_at_utc": None, "finished_at_utc": None, "fetched": 0, "new": 0,
             "tier1_passed": 0, "escalated": 0, "alerts_emitted": 0, "scored_by": None, "model_used": None,
@@ -612,6 +645,9 @@ class NewsAlertMonitor:
         seen = data.get("seen")
         if isinstance(seen, dict):
             self._seen = {str(k): float(v) for k, v in seen.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        stories = data.get("stories")
+        if isinstance(stories, list):
+            self._stories = [st for st in stories if isinstance(st, dict) and st.get("story_id")][:MAX_STORIES]
         recent = data.get("recent_hits")
         if isinstance(recent, list):
             self._recent = [r for r in recent if isinstance(r, dict)][:MAX_RECENT_HITS]
@@ -625,6 +661,7 @@ class NewsAlertMonitor:
             "config": self._config,
             "seen": self._seen,
             "recent_hits": self._recent[:MAX_RECENT_HITS],
+            "stories": self._stories[:MAX_STORIES],
             "last_poll": self._last_poll,
         }
         parent = os.path.dirname(os.path.abspath(self.state_path))
@@ -636,7 +673,7 @@ class NewsAlertMonitor:
     def update_config(self, updates: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
         if not isinstance(updates, dict):
             raise ValueError("config must be a JSON object")
-        allowed = {"enabled", "interval_sec", "session_filter", "feeds", "custom_keywords", "tier2_threshold",
+        allowed = {"enabled", "interval_sec", "session_filter", "feeds", "custom_keywords", "tier2_threshold", "story_window_hours",
                    "alert_threshold", "held_alert_threshold", "use_llm", "model_chain"}
         unknown = set(updates) - allowed
         if unknown:
@@ -674,7 +711,8 @@ class NewsAlertMonitor:
                     if len(k) >= 2 and k not in clean:
                         clean.append(k)
                 cfg["custom_keywords"] = clean[:30]
-            for key, lo, hi in (("tier2_threshold", 1, 10), ("alert_threshold", 1, 10), ("held_alert_threshold", 1, 10)):
+            for key, lo, hi in (("tier2_threshold", 1, 10), ("alert_threshold", 1, 10), ("held_alert_threshold", 1, 10),
+                                ("story_window_hours", 1, 24)):
                 if key in updates:
                     v = updates[key]
                     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -823,6 +861,24 @@ class NewsAlertMonitor:
                     self._log(f"[NewsMonitor] Tier-2 model {model} failed ({kind}); trying next.")
         return {}, "deterministic", None
 
+    # -- story grouping --------------------------------------------------------------------
+    def _match_story(self, primary: str, category: str, tokens: List[str], ts: float, window_sec: float) -> Optional[Dict[str, Any]]:
+        """Same ticker within the window = same story; untickered items need strong headline overlap."""
+        self._stories = [st for st in self._stories if ts - float(st.get("last_ts") or 0) <= window_sec]
+        best: Optional[Dict[str, Any]] = None
+        best_sim = 0.0
+        for st in self._stories:
+            if primary:
+                if st.get("ticker") == primary:
+                    return st
+                continue
+            if st.get("ticker") or st.get("category") != category:
+                continue
+            sim = _jaccard(tokens, st.get("tokens") or [])
+            if sim >= STORY_TEXT_SIMILARITY and sim > best_sim:
+                best, best_sim = st, sim
+        return best
+
     # -- main cycle ------------------------------------------------------------------------
     def run_once(self, force: bool = False, now_ts: Optional[float] = None) -> Dict[str, Any]:
         ts = self._clock() if now_ts is None else float(now_ts)
@@ -874,7 +930,9 @@ class NewsAlertMonitor:
             llm_scores, scored_by, model_used = self._tier2(escalated, ts)
 
             emitted = 0
+            grouped = 0
             hits: List[Dict[str, Any]] = []
+            pending: List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], str]] = []
             for it in escalated:
                 t2 = llm_scores.get(it["item_id"][:16]) or deterministic_tier2(it)
                 affected = list(dict.fromkeys(list(t2["affected_tickers"]) + list(it["tickers"])))[:6]
@@ -903,28 +961,66 @@ class NewsAlertMonitor:
                 if should_alert:
                     primary = next((t for t in affected if t in ctx["held"]), None) or next(
                         (t for t in affected if t in ctx["watch"]), None) or ""
-                    ev = self.alert_monitor.record_external_event(
-                        source="news_monitor",
-                        dedupe_key=it["item_id"][:20],
-                        ticker=primary,
-                        severity=severity_for_torque(torque),
-                        label=f"News · {it['category']} · torque {torque}",
-                        message=f"{primary + ': ' if primary else ''}{hit['one_line_summary']}",
-                        extra={
-                            "news_category": it["category"],
-                            "url": it.get("url"),
-                            "torque_score": torque,
-                            "direction": t2["direction"],
-                            "feed": it.get("feed_label"),
-                            "headline": it["title"],
-                        },
-                        now_ts=ts,
-                    )
-                    if ev is not None:
-                        hit["alerted"] = True
-                        hit["event_id"] = ev.get("event_id")
-                        emitted += 1
+                    pending.append((it, t2, hit, primary))
                 hits.append(hit)
+
+            # Highest torque first, so the strongest item of a burst becomes the story's alert.
+            pending.sort(key=lambda p: (-p[2]["torque_score"], p[2]["item_id"]))
+            window_sec = float(cfg.get("story_window_hours") or DEFAULT_STORY_WINDOW_HOURS) * 3600.0
+            for it, t2, hit, primary in pending:
+                torque = hit["torque_score"]
+                tokens = story_tokens(f"{it['title']} {hit['one_line_summary']}")
+                with self._lock:
+                    story = self._match_story(primary, it["category"], tokens, ts, window_sec)
+                    if story is not None and torque < int(story.get("max_torque") or 0) + STORY_ESCALATION_DELTA:
+                        story["related_count"] = int(story.get("related_count") or 0) + 1
+                        story["last_ts"] = ts
+                        hit["grouped"] = True
+                        hit["story_id"] = story["story_id"]
+                        grouped += 1
+                        event_key = story.get("event_key")
+                    else:
+                        event_key = None
+                if hit.get("grouped"):
+                    if event_key:
+                        self.alert_monitor.bump_external_event(
+                            source="news_monitor", dedupe_key=event_key, related_count=story["related_count"])
+                    continue
+                # New story, or an escalation of an existing one -> raise an alert.
+                ev = self.alert_monitor.record_external_event(
+                    source="news_monitor",
+                    dedupe_key=it["item_id"][:20],
+                    ticker=primary,
+                    severity=severity_for_torque(torque),
+                    label=f"News · {it['category']} · torque {torque}",
+                    message=f"{primary + ': ' if primary else ''}{hit['one_line_summary']}",
+                    extra={
+                        "news_category": it["category"],
+                        "url": it.get("url"),
+                        "torque_score": torque,
+                        "direction": t2["direction"],
+                        "feed": it.get("feed_label"),
+                        "headline": it["title"],
+                    },
+                    now_ts=ts,
+                )
+                if ev is not None:
+                    hit["alerted"] = True
+                    hit["event_id"] = ev.get("event_id")
+                    emitted += 1
+                with self._lock:
+                    if story is not None:  # escalation: same story, new alert at the higher torque
+                        story.update(max_torque=torque, event_key=it["item_id"][:20], last_ts=ts, related_count=0)
+                        hit["story_id"] = story["story_id"]
+                    else:
+                        sid = f"story-{it['item_id'][:12]}"
+                        self._stories.insert(0, {
+                            "story_id": sid, "ticker": primary, "category": it["category"], "tokens": tokens,
+                            "first_ts": ts, "last_ts": ts, "max_torque": torque,
+                            "event_key": it["item_id"][:20], "related_count": 0,
+                        })
+                        self._stories = self._stories[:MAX_STORIES]
+                        hit["story_id"] = sid
 
             with self._lock:
                 self._recent = (hits + self._recent)[:MAX_RECENT_HITS]
@@ -937,6 +1033,7 @@ class NewsAlertMonitor:
                     "tier1_passed": len(passed),
                     "escalated": len(escalated),
                     "alerts_emitted": emitted,
+                    "grouped": grouped,
                     "scored_by": scored_by,
                     "model_used": model_used,
                     "feed_errors": dict(list(errors.items())[:12]),

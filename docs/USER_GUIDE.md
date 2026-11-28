@@ -94,6 +94,7 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 - **What it flags:** headlines that mention your tickers or company names, or high-impact topics such as tariffs, sanctions, export controls, executive orders, Fed meetings, offerings, trading halts, downgrades and guidance. Repeats are hidden for 72 hours.
 - **How it is scored:** items that look important are rated 1–10 by the free Gemini model using only the public headline text. Your holdings, shares, cost and cash are never sent. Without a Gemini key a simpler built-in scorer is used, and it will raise fewer alerts.
 - **What you see:** strong items (7 or higher, or 5 or higher on a stock you hold) show in the top alert bar and the Alerts list with a pill (**MACRO**, **POLICY**, **8-K**, **STOCK**, **SECTOR**), a **↗** link to the source, and the usual **×** to acknowledge. The box also lists recent market-moving headlines.
+- **One alert per story:** when several outlets report the same news about a stock within 6 hours, you get one alert (the strongest version) with a **+N related** tag instead of several. Related headlines appear in the list marked *↳ related*. If you already acknowledged the story, related headlines stay quiet; a clearly bigger development (2+ points higher) still raises a new alert.
 
 ![Alerts view](images/ui-alerts.png)
 

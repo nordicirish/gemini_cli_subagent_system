@@ -4514,3 +4514,15 @@ header.glass-panel {
 }
 .colab-digest-meta.is-fresh { color: var(--green, #3fb950); }
 .colab-digest-meta.is-stale { color: var(--yellow, #e3b341); }
+.news-related-count {
+    flex-shrink: 0;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(139, 148, 158, 0.2);
+    color: var(--text-dim, #8b949e);
+    white-space: nowrap;
+}
+.news-hit-row.is-grouped { opacity: 0.75; }
+.news-hit-grouped { color: var(--text-dim, #8b949e); font-style: italic; margin-left: 4px; }

@@ -883,6 +883,19 @@ class AlertMonitor:
             self._persist()
         return dict(event)
 
+    def bump_external_event(self, *, source: str, dedupe_key: str, related_count: int) -> bool:
+        """Record that `related_count` near-duplicate items were folded into an existing external event.
+        Never changes severity or acknowledgement (an acknowledged story stays acknowledged)."""
+        key = re.sub(r"[^A-Za-z0-9_\-:.]", "", str(dedupe_key or ""))[:64]
+        rule_id = f"{str(source or '').strip().lower()}:{key}"
+        with self._lock:
+            for ev in self._events:
+                if ev.get("rule_id") == rule_id:
+                    ev["related_count"] = int(max(0, min(999, int(related_count or 0))))
+                    self._persist()
+                    return True
+        return False
+
     def get_dashboard_payload(self) -> Dict[str, Any]:
         with self._lock:
             unacked = _dedupe_unacknowledged_by_ticker(self._events)

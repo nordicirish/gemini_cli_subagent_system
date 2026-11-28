@@ -428,5 +428,132 @@ class TestConfigAndEndpoints(NewsMonitorTestBase):
         self.assertNotIn("100", json.dumps(ctx))
 
 
+def _rss(*titles):
+    items = "".join(
+        f"<item><title>{t}</title><link>https://news.example.com/{abs(hash(t))}</link></item>" for t in titles
+    )
+    return f'<?xml version="1.0"?><rss><channel>{items}</channel></rss>'
+
+
+class TestStoryGrouping(NewsMonitorTestBase):
+    """Near-duplicate grouping: one alert per ticker per story within the window; escalations re-alert."""
+
+    def _grouping_monitor(self, torque_by_word, clock):
+        self.feed = {"NVDA": _rss(), "macro": _rss()}
+
+        def fetch(url, headers):
+            if "headline?s=NVDA" in url:
+                return 200, self.feed["NVDA"]
+            if "federalreserve" in url:
+                return 200, self.feed["macro"]
+            return 200, _rss()
+
+        def invoker(model, prompt, key):
+            items = json.loads(prompt.split("NEWS_ITEMS_JSON:\n", 1)[1])
+            out = []
+            for it in items:
+                torque = next((v for w, v in torque_by_word.items() if w in it["headline"]), 7)
+                tickers = ["NVDA"] if "NVIDIA" in it["headline"] else []
+                out.append({"id": it["id"], "torque_score": torque, "affected_tickers": tickers,
+                            "direction": "bullish", "one_line_summary": it["headline"][:80]})
+            return json.dumps({"items": out})
+
+        mon = NewsAlertMonitor(
+            alert_monitor=self.alerts, state_path=self.state_path, fetcher=fetch, gemini_invoker=invoker,
+            api_key_loader=lambda: "AIza-test", finnhub_key_loader=lambda: None,
+            watch_context_provider=lambda: {"held": ["NVDA"], "watch": []}, clock=lambda: clock[0],
+        )
+        mon.update_config({"feeds": {f: False for f in ("whitehouse", "fda_press", "sec_8k", "trade_policy", "presidential")},
+                           "tier2_threshold": 1}, persist=False)
+        return mon
+
+    def _news_events(self):
+        return [e for e in self.alerts.get_dashboard_payload()["events"] if e["source"] == "news_monitor"]
+
+    def test_burst_on_one_ticker_raises_one_alert_with_related_count(self):
+        clock = [IN_SESSION_TS]
+        mon = self._grouping_monitor({"Phase 3": 9, "filing": 7, "runway": 6}, clock)
+        self.feed["NVDA"] = _rss("NVIDIA reports positive Phase 3 data", "NVIDIA targets FDA filing",
+                                 "NVIDIA cash runway into 2030")
+        res = mon.run_once()
+        self.assertEqual(res["alerts_emitted"], 1)
+        self.assertEqual(res["grouped"], 2)
+        events = self._news_events()
+        self.assertEqual(len(events), 1)
+        self.assertIn("Phase 3", events[0]["message"])  # strongest item of the burst becomes the alert
+        self.assertEqual(events[0]["related_count"], 2)
+        hits = mon.get_status()["recent_hits"]
+        self.assertEqual(sum(1 for h in hits if h.get("grouped")), 2)
+        self.assertEqual(len({h["story_id"] for h in hits}), 1)
+
+    def test_later_cycle_groups_into_story_even_after_ack(self):
+        clock = [IN_SESSION_TS]
+        mon = self._grouping_monitor({"Phase 3": 9}, clock)
+        self.feed["NVDA"] = _rss("NVIDIA reports positive Phase 3 data")
+        mon.run_once()
+        ev = self._news_events()[0]
+        self.assertTrue(self.alerts.acknowledge_event(ev["event_id"]))
+
+        clock[0] += 2 * 3600
+        self.feed["NVDA"] = _rss("NVIDIA analysts react to trial data")
+        res = mon.run_once()
+        self.assertEqual(res["alerts_emitted"], 0)
+        self.assertEqual(res["grouped"], 1)
+        events = self._news_events()
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["acknowledged"])  # grouping never un-acknowledges
+        self.assertEqual(events[0]["related_count"], 1)
+
+        # Story state survives a restart.
+        restarted = self._grouping_monitor({}, clock)
+        self.feed["NVDA"] = _rss("NVIDIA shares extend gains")
+        clock[0] += 600
+        self.assertEqual(restarted.run_once()["grouped"], 1)
+
+    def test_escalation_and_window_expiry_raise_new_alerts(self):
+        clock = [IN_SESSION_TS]
+        mon = self._grouping_monitor({"upgrade": 6, "acquisition": 9, "contract": 7}, clock)
+        self.feed["NVDA"] = _rss("NVIDIA broker upgrade")
+        mon.run_once()
+        clock[0] += 3600
+        self.feed["NVDA"] = _rss("NVIDIA agrees acquisition")  # 9 >= 6 + 2 -> escalation
+        self.assertEqual(mon.run_once()["alerts_emitted"], 1)
+        self.assertEqual(len(self._news_events()), 2)
+
+        clock[0] += 7 * 3600  # past the default 6h window
+        self.feed["NVDA"] = _rss("NVIDIA wins contract")
+        self.assertEqual(mon.run_once(force=True)["alerts_emitted"], 1)
+        self.assertEqual(len(self._news_events()), 3)
+
+        mon.update_config({"story_window_hours": 24}, persist=False)
+        clock[0] += 8 * 3600
+        self.feed["NVDA"] = _rss("NVIDIA contract details emerge")
+        self.assertEqual(mon.run_once(force=True)["grouped"], 1)
+
+    def test_untickered_items_group_only_on_strong_headline_overlap(self):
+        clock = [IN_SESSION_TS]
+        mon = self._grouping_monitor({}, clock)
+        self.feed["macro"] = _rss("Fed announces emergency rate cut of 50 basis points",
+                                  "Fed announces emergency rate cut of 50 bps today",
+                                  "Treasury unveils new sanctions on chip exporters")
+        res = mon.run_once()
+        self.assertEqual(res["alerts_emitted"], 2)
+        self.assertEqual(res["grouped"], 1)
+
+    def test_story_window_config_validation(self):
+        mon = self._monitor()
+        self.assertEqual(mon.update_config({"story_window_hours": 0}, persist=False)["config"]["story_window_hours"], 1)
+        self.assertEqual(mon.update_config({"story_window_hours": 99}, persist=False)["config"]["story_window_hours"], 24)
+        self.assertEqual(nam.story_tokens("Fed's rates cuts and the Fed"), ["fed", "rate", "cut"])
+
+    def test_bump_external_event(self):
+        ev = self.alerts.record_external_event(source="news_monitor", dedupe_key="k1", message="m")
+        self.assertTrue(self.alerts.bump_external_event(source="news_monitor", dedupe_key="k1", related_count=3))
+        self.assertEqual(self._news_events()[0]["related_count"], 3)
+        self.assertFalse(self.alerts.bump_external_event(source="news_monitor", dedupe_key="missing", related_count=1))
+        self.assertFalse(self._news_events()[0]["acknowledged"])
+        self.assertEqual(ev["severity"], "info")
+
+
 if __name__ == "__main__":
     unittest.main()

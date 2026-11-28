@@ -1767,7 +1767,7 @@ async function pollData() {
                     const evMsg = _escAlertHtml(_stripRuleIds(ev.message || `${ev.ticker || ''} triggered`));
                     if (ev.source === 'news_monitor') {
                         alertsHtml += _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg);
-                        alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}`);
+                        alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}:${Number(ev.related_count) || 0}`);
                         _notifyNewAlertEvent(ev);
                         return;
                     }
@@ -2123,7 +2123,9 @@ function _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg) {
         ? `<a class="news-source-link" href="${_escAlertHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open source: ${_escAlertHtml(ev.feed || 'article')}">↗</a>`
         : '';
     const torque = Number.isFinite(Number(ev.torque_score)) ? ` title="Torque ${Number(ev.torque_score)}/10${ev.direction ? ` · ${_escAlertHtml(ev.direction)}` : ''}"` : '';
-    return `<div class="alert-item ${sev} news-alert" data-event-id="${evId}" data-ticker="${evTicker}">${pill}<span${torque}>📰 ${evMsg}</span>${link}<button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
+    const relN = Math.max(0, Math.floor(Number(ev.related_count) || 0));
+    const related = relN ? `<span class="news-related-count" title="${relN} more headline${relN === 1 ? '' : 's'} about the same story were grouped here">+${relN} related</span>` : '';
+    return `<div class="alert-item ${sev} news-alert" data-event-id="${evId}" data-ticker="${evTicker}">${pill}<span${torque}>📰 ${evMsg}</span>${related}${link}<button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
 }
 
 function renderNewsMonitorStatus(nm) {
@@ -2162,7 +2164,8 @@ function renderNewsMonitorStatus(nm) {
                 const text = _escAlertHtml(h.one_line_summary || h.title || '');
                 const body = url ? `<a href="${_escAlertHtml(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
                 const tks = Array.isArray(h.affected_tickers) && h.affected_tickers.length ? ` <span class="news-hit-tickers">${_escAlertHtml(h.affected_tickers.slice(0, 3).join(', '))}</span>` : '';
-                return `<div class="news-hit-row"><span class="news-cat-pill ${catKey}">${NEWS_CATEGORY_LABELS[catKey]}</span><span class="news-hit-torque" title="Torque score (1-10)">${Number(h.torque_score) || '–'}</span><span class="news-hit-text">${body}${tks}</span></div>`;
+                const grp = h.grouped ? ' <span class="news-hit-grouped" title="Same story as an earlier alert — grouped, no new alert">↳ related</span>' : '';
+                return `<div class="news-hit-row${h.grouped ? ' is-grouped' : ''}"><span class="news-cat-pill ${catKey}">${NEWS_CATEGORY_LABELS[catKey]}</span><span class="news-hit-torque" title="Torque score (1-10)">${Number(h.torque_score) || '–'}</span><span class="news-hit-text">${body}${tks}${grp}</span></div>`;
             }).join('');
         }
     }

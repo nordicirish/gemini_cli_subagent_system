@@ -67,7 +67,7 @@ const API = {
                 { event_id: 'evt-2', rule_id: 'trg-2', ticker: 'NVDA', severity: 'info', label: 'Stale Support', message: 'NVDA: Stale Support Trigger' },
                 { event_id: 'evt-3', rule_id: 'trg-3', ticker: 'PLTR', severity: 'info', label: 'Minor Bounce', message: 'PLTR: Minor Bounce' },
                 { event_id: 'evt-4', rule_id: 'trg-4', ticker: 'PLTR', severity: 'critical', label: 'Stop Breach', message: 'PLTR: Stop Breach' },
-                { event_id: 'evt-n1', rule_id: 'news_monitor:abc', ticker: '', severity: 'warning', source: 'news_monitor', news_category: 'political', url: 'https://example.com/tariffs', torque_score: 7, direction: 'macro_risk', feed: 'Treasury/USTR', message: 'New chip tariffs announced' },
+                { event_id: 'evt-n1', rule_id: 'news_monitor:abc', ticker: '', severity: 'warning', source: 'news_monitor', news_category: 'political', url: 'https://example.com/tariffs', torque_score: 7, direction: 'macro_risk', feed: 'Treasury/USTR', message: 'New chip tariffs announced', related_count: 2 },
                 { event_id: 'evt-n2', rule_id: 'news_monitor:def', ticker: '', severity: 'info', source: 'news_monitor', news_category: 'sec_filing', url: 'javascript:alert(1)', torque_score: 5, feed: 'SEC 8-K', message: '8-K filed <img src=x onerror=alert(1)>' },
             ],
             active_rules_count: 1,
@@ -624,6 +624,9 @@ async function main() {
         assert.strictEqual(link.getAttribute('rel'), 'noopener noreferrer');
         assert.strictEqual(link.getAttribute('target'), '_blank');
         assert(policy.querySelector('.alert-dismiss-btn'), 'news alert must keep the Ack button');
+        const rel = policy.querySelector('.news-related-count');
+        assert(rel && rel.textContent === '+2 related', 'grouped headlines should show a +N related tag');
+        assert(!filing.querySelector('.news-related-count'), 'no related tag when nothing was grouped');
         assert(filing && filing.querySelector('.news-cat-pill.sec_filing').textContent === '8-K', '8-K pill missing');
         assert(!filing.querySelector('a'), 'javascript: URLs must never become links');
         assert(!filing.querySelector('img') && filing.textContent.includes('<img'), 'news message must be escaped');
