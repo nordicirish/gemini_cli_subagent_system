@@ -116,6 +116,11 @@ Non-obvious traps verified in this repository (keep concise; remove items that s
 - **Extended & intermittent tests:** Run `test_database_backup_concurrency`, `test_database_migration`, and `test_database_projections` only under `RUN_EXTENDED_TESTS=1`; preserve `test_run_prompt_timeout_triggers_cleanup_and_preserves_exception` as *Intermittent Contention / Timing*.
 - **No blind HTTP User-Agent false positives in security scans:** `python/fetch_stocks.py` contains `Chrome/120.0.0.0` in HTTP headers; bind checks look specifically for socket/uvicorn `0.0.0.0` bindings.
 - **Colab MCP zero-secret egress & `audit_security.py` docstring scan:** Colab MCP outbound bundles must contain zero API keys, cash balances, or personal holdings (`export_colab_bundle`); `scripts/audit_security.py` flags any literal `shell=True` substring under `python/` (even inside comments or docstrings).
+- **No `manage_task(status)` polling loops:** Use `WaitMsBeforeAsync: 10000` + `NotificationTimeoutSeconds` and wait for reactive completion wakeup; check a daemon (`IsDaemon: true`) at most once after startup.
+- **Map large files before reading:** For large files (`python/fetch_stocks.py`, `python/web_server.py`, `static/app.js`, `static/styles.css`, `tests/js/dashboard_load.test.js`), run one `Select-String` structural map first, then batch 200–600 line reads in parallel; avoid 60–80 line peephole loops and never re-read unchanged ranges.
+- **Parallel edits across files, serial within one file (Windows):** Batch `edit_file` calls across *different* files in one turn, never multiple parallel `edit_file` calls to the same path (avoids Windows `user-mapped section open` lock retries).
+- **PowerShell 5.1 here-strings & single-pass verification:** Pass multiline Python commands via single-quoted here-strings (`@' ... '@ | .\.venv\Scripts\python.exe -`) to prevent `>`/`&&` syntax errors; run `scripts/stage_gate.py --scoped` once after all edits finish.
+- **Minimal bootstrap reads:** Never `read_file` `.agents/AGENTS.md` or `.agents/rules/*` (already in `<user_rules>`); start routine tasks by reading only `docs/governance/project-state.md` and open full protocol docs only when touching security, `Protocol 06` assets, or governance rules.
 
 ---
 
