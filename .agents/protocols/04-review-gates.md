@@ -31,13 +31,13 @@ This protocol mandates independent verification and fail-closed quality gates be
    - Zero regressions on required tests; explicit diagnostic documentation for any permitted blocker, intermittent failure, or deferred item.
    - Python syntax check: `python -m compileall -q python tests` passes cleanly with zero errors.
    - Dependency check: `python -m pip check` reports zero broken requirements.
-3. **Gate 3 — Independent Code Review (Gemini 4 Argon & Two-Pass Acceptance Cap):**
-   - **Gemini 4 Argon** acts as the dedicated read-only Independent Reviewer (separate from the Hydrogen implementation worker) and audits Hydrogen's `git diff` and test results.
+3. **Gate 3 — Independent Code Review (Architect / Reviewer & Two-Pass Acceptance Cap):**
+   - The **Architect / Reviewer** (high-reasoning model, or `independent-reviewer-subagent`) acts as the dedicated read-only Independent Reviewer (separate from the Implementer) and audits the Implementer's `git diff` and test results.
    - Evaluates permission enforcement, boundary containment, regression risk, test adequacy under Protocol 05, and code quality.
-   - Enforces the **Two-Pass Acceptance Cap**: maximum one independent Argon audit per stage/sub-stage, and at most one `.1` remediation pass solely for concrete runtime, security, or data-integrity defects.
+   - Enforces the **Two-Pass Acceptance Cap**: maximum one independent Reviewer audit per stage/sub-stage, and at most one `.1` remediation pass solely for concrete runtime, security, or data-integrity defects.
    - Delivers formal acceptance verdicts (`ACCEPTED`, `ACCEPTED WITH LIMITATIONS`, `REMEDIATION REQUIRED`, `INCOMPLETE`, `BLOCKED`) in chat only (zero report bloat in `docs/engineering/`).
 4. **Gate 4 — Human Acceptance:**
-   - The human repository owner reviews the chat completion report, test evidence, and Argon independent review verdict.
+   - The human repository owner reviews the chat completion report, test evidence, and the independent Reviewer verdict.
    - Only the human owner performs git commits, pushes, and releases, and authorises transitions between sub-stages.
 
 ## 3. Fail-Closed Acceptance Criteria

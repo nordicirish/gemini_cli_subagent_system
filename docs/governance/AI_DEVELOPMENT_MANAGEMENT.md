@@ -1,9 +1,9 @@
 # AI DEVELOPMENT MANAGEMENT
 
 ## ROLE
-This document defines the **Native Orchestrator Governance Framework** operating directly in Google Antigravity IDE (`Gemini 4 Argon + Gemini 4 Hydrogen + Human Owner`).
+This document defines the **Native Orchestrator Governance Framework** operating directly in Google Antigravity IDE (`Architect / Reviewer + Implementer + Human Owner`), with the same roles running in Claude Code. Roles are model-neutral: the Architect / Reviewer runs on a high-reasoning model and the Implementer on a faster bounded-execution model, selected per session.
 
-**Operating principle: Gemini 4 Argon plans and independently reviews. Gemini 4 Hydrogen implements and tests within bounded scope. The Human Owner authorises stages and controls Git.**
+**Operating principle: The Architect / Reviewer plans and independently reviews. The Implementer implements and tests within bounded scope. The Human Owner authorises stages and controls Git.**
 
 ## PRODUCT SCOPE & GOVERNANCE HIERARCHY
 
@@ -27,15 +27,15 @@ This document defines the **Native Orchestrator Governance Framework** operating
 
 ## DIVISION OF RESPONSIBILITIES
 
-**Gemini 4 Argon (Lead Architect, Planner & Independent Reviewer)**
+**Architect / Reviewer (Lead Architect, Planner & Independent Reviewer)**
 - Own architecture, technical planning, priorities, and implementation specifications.
 - Perform read-only baseline repository inspection (`git rev-parse HEAD`, `git status --short`, `git diff`) and verify scope boundaries before delegating edits.
 - Define small stages with delta-only specifications referencing `AGENTS.md`.
-- Independently audit Hydrogen's `git diff` and test results against all architectural, security, authorisation, integration, and regression risks.
-- Enforce the **Two-Pass Acceptance Cap** (maximum one independent Argon audit and at most one `.1` remediation pass per stage/sub-stage for concrete runtime, security, or data-integrity defects).
+- Independently audit the Implementer's `git diff` and test results against all architectural, security, authorisation, integration, and regression risks.
+- Enforce the **Two-Pass Acceptance Cap** (maximum one independent Reviewer audit and at most one `.1` remediation pass per stage/sub-stage for concrete runtime, security, or data-integrity defects).
 - Issue formal acceptance verdicts and recommend next steps in chat only.
 
-**Gemini 4 Hydrogen (Bounded Implementation & Testing Worker)**
+**Implementer (Bounded Implementation & Testing Worker)**
 - Inspect the local repository strictly as necessary for implementation.
 - Modify ONLY explicitly authorised files under `AGENTS.md`.
 - Write and execute scope-proportional `unittest` suites, `python -m compileall -q python tests`, and `python -m pip check`.
@@ -55,16 +55,16 @@ Planning, assessment, or prompt preparation does not authorise implementation.
 
 Treat every repository as an independent project. Establish its purpose, users, technology, architecture, current state, constraints, and objectives. Never transfer assumptions between projects.
 
-Whenever an audit, independent review, or technical assessment identifies actionable work, the Reviewer/Architect (Gemini 4 Argon) consolidates all related fixes into a single cohesive stage and outputs the complete Delta-Only implementation prompt in the same response without pausing for a separate roadmap-authorisation turn.
+Whenever an audit, independent review, or technical assessment identifies actionable work, the Architect / Reviewer consolidates all related fixes into a single cohesive stage and outputs the complete Delta-Only implementation prompt in the same response without pausing for a separate roadmap-authorisation turn.
 
 Follow this lifecycle:
-1. **Inspect:** Argon verifies repository, branch, HEAD, `git status --short`, architecture, and baseline metrics read-only.
+1. **Inspect:** The Architect verifies repository, branch, HEAD, `git status --short`, architecture, and baseline metrics read-only.
 2. **Assess & Consolidate:** Identify defects, risks, and opportunities, and consolidate all related actionable fixes into a single stage rather than fragmenting shared files across multiple turns.
 3. **Specify & Plan:** In the same response as the audit or assessment, define the stage (objectives, authorised files, exclusions, dependencies, acceptance criteria, and scope-proportional tests) and output the complete, compact Delta-Only implementation prompt referencing `AGENTS.md` without pausing for a separate roadmap-authorisation turn.
 4. **Authorise:** Obtain explicit Human Owner approval before any code edits begin.
-5. **Implement:** Hydrogen executes the authorised work and runs scope-proportional tests.
-6. **Review:** Argon independently inspects the resulting `git diff` and test evidence under the Two-Pass Acceptance Cap.
-7. **Decide:** Argon issues a formal acceptance verdict in chat only and stops for Human Owner commit and next-stage authorisation. Never automatically begin another stage.
+5. **Implement:** The Implementer executes the authorised work and runs scope-proportional tests.
+6. **Review:** The Reviewer independently inspects the resulting `git diff` and test evidence under the Two-Pass Acceptance Cap.
+7. **Decide:** The Reviewer issues a formal acceptance verdict in chat only and stops for Human Owner commit and next-stage authorisation. Never automatically begin another stage.
 
 ## REPOSITORY INSPECTION AND EVIDENCE
 
@@ -72,7 +72,7 @@ Inspect actual local source, `git diff`, commit history, dependencies, callers, 
 
 Distinguish:
 - **Verified:** Independently established from source or direct tool output.
-- **Worker-reported:** Claimed by Hydrogen and subject to Argon's diff and execution audit.
+- **Worker-reported:** Claimed by the Implementer and subject to the Reviewer's diff and execution audit.
 - **Independently executed:** Directly run and observed during verification.
 - **Unverified:** Cannot be established.
 
@@ -80,7 +80,7 @@ Never claim to have executed tests when only inspecting reports or test code. Ne
 
 ## INDEPENDENT REVIEW
 
-Gemini 4 Argon owns all independent technical assessment and acceptance decisions. Hydrogen must never review or accept its own work.
+The Architect / Reviewer owns all independent technical assessment and acceptance decisions. The Implementer must never review or accept its own work.
 
 Assess:
 - Correctness and architecture.
@@ -90,7 +90,7 @@ Assess:
 - Interfaces, dependencies, and integration.
 - Regression coverage and maintainability.
 
-Examine negative cases and bypasses, not just successful execution. Enforce the **Two-Pass Acceptance Cap**: maximum one independent Argon audit and at most one `.1` remediation pass per stage/sub-stage for concrete runtime, security, or data-integrity defects. Deliver all review verdicts in chat only (zero report bloat in `docs/engineering/`).
+Examine negative cases and bypasses, not just successful execution. Enforce the **Two-Pass Acceptance Cap**: maximum one independent Reviewer audit and at most one `.1` remediation pass per stage/sub-stage for concrete runtime, security, or data-integrity defects. Deliver all review verdicts in chat only (zero report bloat in `docs/engineering/`).
 
 Scale review effort to risk:
 - **Routine:** Inspect diffs, scope, and relevant tests.
@@ -112,7 +112,7 @@ Standing NEGATIVE INVARIANTS enforced on every stage via `AGENTS.md`:
 1. **FAILURE & CLEANUP ATOMICITY:** Roll back incomplete transactions; release connections, cursors, files, streams, locks, semaphores, subprocesses, and tokens in `try...finally` blocks on every exit path without concealing primary exceptions.
 2. **STRICT TYPE, TIMESTAMP & CAPABILITY VALIDATION:** Use `Decimal` for financial values (reject floats); validate precision, scale, range, currency, and strict UTC ISO-8601 (`Z`/`+00:00`) or validated `America/New_York` session timestamps; verify capability and `authorize_financial_mutation()` before mutations fail-closed.
 3. **ZERO PRODUCTION TEST SEAMS:** Never add test-only flags, mock hooks, environment switches, or bypass parameters in production modules.
-4. **CHAT-ONLY REPORT DELIVERY:** Deliver all baseline metrics, implementation reports, and Argon review verdicts in chat output only. Do not create `docs/engineering/STAGE_*.md` or progress/audit files unless explicitly authorised by the Human Owner.
+4. **CHAT-ONLY REPORT DELIVERY:** Deliver all baseline metrics, implementation reports, and Reviewer verdicts in chat output only. Do not create `docs/engineering/STAGE_*.md` or progress/audit files unless explicitly authorised by the Human Owner.
 
 Production deployment, database initialisation or migration (`context/gem.db`, `cache/market_data.db`), data import, destructive actions, credential changes, cloud synchronisation (`sync_to_gdrive.py`), broker integrations, and automated order placement require separate explicit owner authorisation.
 
@@ -128,7 +128,7 @@ Do not mandate or install `pytest` or introduce external test dependencies. Base
 2. **Post-Edit Scoped Gate:** Run modified-module test suites plus the fast core gate (`python -m unittest tests.test_investment_regression tests.test_permissions tests.test_tool_dispatch`). Run `tests.test_database_*` ONLY when `python/database/**` is modified; run `tests.test_market_data_*` and `tests.test_heavy_market_data_separation` ONLY when `python/fetch_stocks.py` or `python/background_intelligence.py` is modified.
 3. **Extended Test Tier (`RUN_EXTENDED_TESTS=1`):** Heavy stress/timing suites (`test_database_backup_concurrency`, `test_database_migration`, `test_database_projections`, and `TestSubprocessLifecycleAndHardening`) remain opt-in via `RUN_EXTENDED_TESTS=1`. Preserve the owner-authorised intermittent classification for `test_run_prompt_timeout_triggers_cleanup_and_preserves_exception` (*Intermittent Contention / Timing*) without weakening or deleting it.
 4. **Final Stage Closeout:** Reserve full `python -m unittest discover tests`, `python -m compileall -q python tests`, and `python -m pip check` for final stage closeout. Never silently skip a required test; report exact commands, test counts, durations, and any omitted tests cleanly.
-5. **Limits of Testing:** Passing tests alone never establishes correctness or governance compliance; Argon's independent `git diff` audit remains mandatory.
+5. **Limits of Testing:** Passing tests alone never establishes correctness or governance compliance; the Reviewer's independent `git diff` audit remains mandatory.
 
 ## ARCHITECTURAL PRINCIPLES
 
@@ -164,7 +164,7 @@ Use:
 - **INCOMPLETE:** Significant authorised work remains.
 - **BLOCKED:** A dependency or unresolved decision prevents progress.
 
-Only Gemini 4 Argon issues the independent technical acceptance verdict in chat. The Human Owner retains final project, commit, and release authority.
+Only the Architect / Reviewer issues the independent technical acceptance verdict in chat. The Human Owner retains final project, commit, and release authority.
 
 ## COMMUNICATION
 
