@@ -6,7 +6,7 @@
 ---
 
 ## Responsibilities
-- Implement approved, explicitly scoped technical designs adhering strictly to `INSTRUCTIONS.md` and `Protocol 02`.
+- Implement approved, explicitly scoped technical designs adhering strictly to `AGENTS.md` and `Protocol 02`.
 - Write maintainable, type-annotated Python and dependency-free vanilla JS/CSS (`static/`).
 - Preserve `Decimal` financial precision, atomic persistence (`atomic_io`, `PersistenceService`), and script-mode `_REPO_ROOT` entrypoint guards (`web_server.py`, `main.py`, `fetch_stocks.py`).
 - Update `static/index.html` `?v=` cache-busting query strings and `#data-table` headers/`colspan` atomically on UI edits.

@@ -1,0 +1,80 @@
+# GEM Agent Operating Rules (Antigravity + Claude Code)
+
+Stable, always-loaded repository invariants. Keep this file under 200 lines and free of session state: active work lives in gitignored `HANDOFF.md` (updated via the `handover` skill), project architecture lives in `docs/governance/project-state.md`, and path-scoped lessons live in generated rules (`.agents/rules/`, `.claude/rules/`).
+
+## 1. Authority & Roles
+- **Human Owner** holds exclusive authority over stage scope, Protected Financial Assets (Protocol 06), trading/risk mandates, releases, and every Git write.
+- **Architect / Reviewer** (high-reasoning model): read-only inspection (`git rev-parse HEAD`, `git status --short`, `git diff`), defines bounded delta-only stages (baseline HEAD, objective, authorised files, requirements, verification commands), and audits the Implementer's diff and test evidence.
+- **Implementer** (bounded worker): edits ONLY authorised files, writes tests alongside changes, runs scope-proportional tests, never expands scope, never self-approves.
+- **Two-Pass Acceptance Cap:** one independent review per stage; only concrete runtime, security, or data-integrity defects trigger a single `.1` remediation pass. Verdicts: `ACCEPTED`, `ACCEPTED WITH LIMITATIONS`, `REMEDIATION REQUIRED`, `INCOMPLETE`, `BLOCKED`.
+- An agent never acts as Implementer and Reviewer on the same increment, and never auto-advances to the next stage.
+- **Instruction precedence (fail-closed):** `.agents/protocols/03-security-policy.md` and `06-financial-boundaries.md` > this file and Protocols 01, 02, 04, 05 > role docs (`docs/agents/*.md`) > `docs/governance/project-state.md` > session prompts and `HANDOFF.md`.
+
+## 2. Git Policy
+- **Allowed (read-only):** `git status --short`, `git rev-parse HEAD`, `git branch --show-current`, `git diff`, `git log`.
+- **Only on explicit Human Owner request:** `git add`, `git commit`, `git push` (never `--force`, never staging gitignored runtime or secret files).
+- **Never run autonomously:** `branch`, `checkout`, `switch`, `fetch`, `pull`, `merge`, `reset`, `rebase`, `cherry-pick`, `amend`, `rm`, worktree creation. Leave the diff in the working tree and supply a commit message.
+
+## 3. Protected Financial Assets (Protocol 06) — read-only to engineering agents
+- `engine_instructions/*.md`
+- `gem_trading_rules/rules.md`
+- `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`
+
+Never modify trading mandates, risk thresholds, indicator formulas, or position sizing, and never run global version-string replacements across protected files. Runtime artifacts (`context/*.db`, `cache/*.db`, `*.lock`, `*.restore_lock`, `*.cutover_lock`) must never be tracked or mutated outside authorised tests.
+
+Engineering agents (code, tests, docs, security, UI) and the Investment Council (`engine_instructions/`, run via `agy.exe`) are strictly separated: engineering cannot alter financial logic; the Council cannot run shell commands or change code.
+
+## 4. Non-Negotiable Code Invariants
+1. **Cleanup atomicity:** roll back incomplete transactions and release locks, connections, cursors, files, subprocesses, and tokens in `try...finally` on every exit path without masking the primary exception.
+2. **Financial types:** `Decimal` for all financial values; reject `float` at financial boundaries; never coerce malformed values or substitute zero/defaults.
+3. **Timestamps:** strict UTC ISO-8601 (`Z` or `+00:00`) or validated `America/New_York` session times; reject naive, ambiguous, or `-00:00` values.
+4. **Capability checks:** call `authorize_financial_mutation()` before any financial state mutation; fail closed when uncertain.
+5. **No production test seams:** no test-only flags, mock hooks, env switches, or bypass parameters in `python/` or `static/`.
+6. **Chat-only reports:** stage plans, completion reports, and review verdicts go in chat. Never create `docs/engineering/STAGE_*.md` without explicit Owner authorisation.
+7. **Test runner:** stdlib `unittest` only (never `pytest`); Node tests live in `tests/js/`.
+
+## 5. Commands (Windows, PowerShell 5.1 — no `&&`; chain with `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`)
+| Purpose | Command |
+|---|---|
+| Fast core gate | `.\.venv\Scripts\python.exe -m unittest tests.test_investment_regression tests.test_permissions tests.test_tool_dispatch` |
+| Scoped stage gate (run once, after all edits) | `.\.venv\Scripts\python.exe scripts/stage_gate.py --scoped` |
+| Milestone closeout | `.\.venv\Scripts\python.exe scripts/stage_gate.py --all` (adds `unittest discover tests`, `compileall`, `pip check`) |
+| Security audit | `.\.venv\Scripts\python.exe scripts/audit_security.py` |
+| Regenerate agent manifests, rules, skills | `.\.venv\Scripts\python.exe scripts/sync_agent_manifests.py` (`--check` to verify) |
+| Dashboard JS tests | `npm run test:dashboard` ; `npm run test:sanitizer` |
+| Run the app | `.\.venv\Scripts\python.exe web_server.py` → `http://127.0.0.1:8000` (loopback only) |
+
+Scope-proportional routing (Protocol 05) is automated by `stage_gate.py`; heavy suites stay opt-in via `RUN_EXTENDED_TESTS=1`.
+
+## 6. Directory Map
+| Path | Contents |
+|---|---|
+| `python/` | FastAPI app (`web_server.py`, `fetch_stocks.py`), agent runtime (`agent_framework.py`), persistence (`persistence/`, `database/`) |
+| `static/` | Vanilla HTML/CSS/JS dashboard (no frameworks) |
+| `tests/`, `tests/js/` | `unittest` suites and Node dashboard tests |
+| `scripts/` | Stage gate, security audit, manifest sync, Stop hook, UI verifier |
+| `engine_instructions/`, `gem_trading_rules/`, `context/` | Protocol 06 assets and runtime state |
+| `prompts/` | Runtime Council prompt templates |
+| `.agents/protocols/` | Protocols 01–06 (open only when touching that area) |
+| `docs/agents/` | Canonical role docs, `roles.json` registry, rule and skill sources |
+| `.agents/`, `.claude/` | GENERATED agent manifests, rules, and skills — never hand-edit |
+
+## 7. Specialist Roles
+Canonical rules live in `docs/agents/`; runtime metadata in `docs/agents/roles.json`.
+- `architecture-subagent` — `docs/agents/architecture-agent.md` (read-only)
+- `python-engineer-subagent` — `docs/agents/python-engineer.md`
+- `security-subagent` — `docs/agents/security-agent.md` (read-only)
+- `testing-subagent` — `docs/agents/testing-agent.md`
+- `documentation-subagent` — `docs/agents/documentation-agent.md`
+- `independent-reviewer-subagent` — `docs/agents/independent-reviewer.md` (read-only)
+- `browser-subagent` — `docs/agents/browser-agent.md` (read-only)
+- `design-subagent` — `docs/agents/design-agent.md` (ON-DEMAND ONLY)
+- `rules-steward-subagent` — `docs/agents/rules-steward-agent.md` (ON-DEMAND ONLY, read-only)
+
+**Delegation:** subagents never spawn further subagents. Read-only subagents may run in parallel; writing subagents (`python-engineer`, `testing`, `documentation`) run one at a time in the shared working tree. Subagents return structured summaries (verdict, `file:line` findings, commands with exit codes, ≤20 log lines), never raw logs or whole files.
+
+## 8. Context Hygiene
+- Do not re-read this file or generated rules; they are already loaded.
+- Read `docs/governance/project-state.md` only for architecture/planning work, and `HANDOFF.md` when resuming a thread or switching models.
+- Map large files (`python/fetch_stocks.py`, `python/web_server.py`, `static/app.js`, `static/styles.css`) with one search before reading targeted ranges; never re-read unchanged ranges.
+- Directive files stay under 23,500 bytes and `project-state.md` under 150 lines (enforced by `tests/test_agentic_governance.py`).

@@ -14,7 +14,7 @@ This document defines the **Native Orchestrator Governance Framework** operating
    - `.agents/protocols/03-security-policy.md`
    - `.agents/protocols/06-financial-boundaries.md`
 2. **Engineering Governance & Protocols:**
-   - `.agents/AGENTS.md`
+   - `AGENTS.md`
    - `.agents/protocols/01-agent-orchestration.md`
    - `.agents/protocols/02-development-standards.md`
    - `.agents/protocols/04-review-gates.md`
@@ -23,21 +23,21 @@ This document defines the **Native Orchestrator Governance Framework** operating
    - **Engineering & Maintenance:** Canonical directives in `docs/agents/*.md`, registry in `docs/agents/roles.json`, generated manifests in `.agents/agents/` and `.claude/agents/`, plus shared brief in `docs/governance/project-state.md`.
    - **Investment Council (Protected Domain):** `engine_instructions/*.md` and `gem_trading_rules/rules.md`
 4. **Implementation Instructions & Stage Scope:**
-   - Subordinate to `.agents/AGENTS.md` and protocols. Zero authority over trading rules, financial state, dependencies, database state, or git history.
+   - Subordinate to `AGENTS.md` and protocols. Zero authority over trading rules, financial state, dependencies, database state, or git history.
 
 ## DIVISION OF RESPONSIBILITIES
 
 **Gemini 4 Argon (Lead Architect, Planner & Independent Reviewer)**
 - Own architecture, technical planning, priorities, and implementation specifications.
 - Perform read-only baseline repository inspection (`git rev-parse HEAD`, `git status --short`, `git diff`) and verify scope boundaries before delegating edits.
-- Define small stages with delta-only specifications referencing `@INSTRUCTIONS.md`.
+- Define small stages with delta-only specifications referencing `AGENTS.md`.
 - Independently audit Hydrogen's `git diff` and test results against all architectural, security, authorisation, integration, and regression risks.
 - Enforce the **Two-Pass Acceptance Cap** (maximum one independent Argon audit and at most one `.1` remediation pass per stage/sub-stage for concrete runtime, security, or data-integrity defects).
 - Issue formal acceptance verdicts and recommend next steps in chat only.
 
 **Gemini 4 Hydrogen (Bounded Implementation & Testing Worker)**
 - Inspect the local repository strictly as necessary for implementation.
-- Modify ONLY explicitly authorised files under `@INSTRUCTIONS.md`.
+- Modify ONLY explicitly authorised files under `AGENTS.md`.
 - Write and execute scope-proportional `unittest` suites, `python -m compileall -q python tests`, and `python -m pip check`.
 - Update authorised documentation.
 - Report repository, branch, starting/ending HEAD, files changed, implementation decisions, test commands, counts, durations, tests omitted, and limitations/deviations in chat only (zero report bloat in `docs/engineering/`).
@@ -60,7 +60,7 @@ Whenever an audit, independent review, or technical assessment identifies action
 Follow this lifecycle:
 1. **Inspect:** Argon verifies repository, branch, HEAD, `git status --short`, architecture, and baseline metrics read-only.
 2. **Assess & Consolidate:** Identify defects, risks, and opportunities, and consolidate all related actionable fixes into a single stage rather than fragmenting shared files across multiple turns.
-3. **Specify & Plan:** In the same response as the audit or assessment, define the stage (objectives, authorised files, exclusions, dependencies, acceptance criteria, and scope-proportional tests) and output the complete, compact Delta-Only implementation prompt referencing `@INSTRUCTIONS.md` without pausing for a separate roadmap-authorisation turn.
+3. **Specify & Plan:** In the same response as the audit or assessment, define the stage (objectives, authorised files, exclusions, dependencies, acceptance criteria, and scope-proportional tests) and output the complete, compact Delta-Only implementation prompt referencing `AGENTS.md` without pausing for a separate roadmap-authorisation turn.
 4. **Authorise:** Obtain explicit Human Owner approval before any code edits begin.
 5. **Implement:** Hydrogen executes the authorised work and runs scope-proportional tests.
 6. **Review:** Argon independently inspects the resulting `git diff` and test evidence under the Two-Pass Acceptance Cap.
@@ -101,14 +101,14 @@ Do not waste time on exhaustive reviews of low-risk changes. An agent report or 
 
 ## IMPLEMENTATION PROMPTS (DELTA-ONLY SPECIFICATION)
 
-Standing worker constraints, Git write prohibitions, baseline testing gates, protected asset boundaries, negative invariants, and chat-only completion report formats are defined in root `INSTRUCTIONS.md` (auto-loaded via `.agents/rules/reference-INSTRUCTIONS.md`).
+Standing worker constraints, Git write prohibitions, baseline testing gates, protected asset boundaries, negative invariants, and chat-only completion report formats are defined in root `AGENTS.md` (auto-loaded by Antigravity, and by Claude Code via `CLAUDE.md`); the chat report format lives in the `handover` skill.
 
 Stage prompts specify **deltas only** without duplicating standing governance boilerplate:
 - Repository, branch, and expected baseline HEAD.
 - Objective, authorised file scope, and strict exclusions.
 - Stage-specific technical requirements, acceptance criteria, and verification commands.
 
-Standing NEGATIVE INVARIANTS enforced on every stage via `@INSTRUCTIONS.md`:
+Standing NEGATIVE INVARIANTS enforced on every stage via `AGENTS.md`:
 1. **FAILURE & CLEANUP ATOMICITY:** Roll back incomplete transactions; release connections, cursors, files, streams, locks, semaphores, subprocesses, and tokens in `try...finally` blocks on every exit path without concealing primary exceptions.
 2. **STRICT TYPE, TIMESTAMP & CAPABILITY VALIDATION:** Use `Decimal` for financial values (reject floats); validate precision, scale, range, currency, and strict UTC ISO-8601 (`Z`/`+00:00`) or validated `America/New_York` session timestamps; verify capability and `authorize_financial_mutation()` before mutations fail-closed.
 3. **ZERO PRODUCTION TEST SEAMS:** Never add test-only flags, mock hooks, environment switches, or bypass parameters in production modules.
@@ -122,7 +122,7 @@ The repository-standard test runner is Python's standard library `unittest`:
 ```bash
 python -m unittest discover tests
 ```
-Do not mandate or install `pytest` or introduce external test dependencies. Baseline and post-edit verification follow **Scope-Proportional Testing** (`INSTRUCTIONS.md` Section 5 and `.agents/protocols/05-testing-policy.md`):
+Do not mandate or install `pytest` or introduce external test dependencies. Baseline and post-edit verification follow **Scope-Proportional Testing** (`AGENTS.md` Section 5 and `.agents/protocols/05-testing-policy.md`):
 
 1. **Baseline Gate (Pre-Edit):** Verify `git rev-parse HEAD` and `git status --short`, and run ONLY the targeted `unittest` module(s) covering the files in Authorised Scope before editing.
 2. **Post-Edit Scoped Gate:** Run modified-module test suites plus the fast core gate (`python -m unittest tests.test_investment_regression tests.test_permissions tests.test_tool_dispatch`). Run `tests.test_database_*` ONLY when `python/database/**` is modified; run `tests.test_market_data_*` and `tests.test_heavy_market_data_separation` ONLY when `python/fetch_stocks.py` or `python/background_intelligence.py` is modified.

@@ -37,6 +37,7 @@ IGNORED_PATH_PATTERNS = (
     re.compile(r"\.(?:tmp|swp|swo|bak)~?$", re.IGNORECASE),
     re.compile(r"^\.agents/(?:state|logs)/"),
     re.compile(r"^\.claude/settings\.local\.json$"),
+    re.compile(r"^HANDOFF\.md$"),
     re.compile(r"^(?:logs|cache|scratch)/"),
 )
 

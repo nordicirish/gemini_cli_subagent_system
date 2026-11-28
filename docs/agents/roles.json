@@ -1,5 +1,5 @@
 {
-  "$comment": "Single source for agent runtime manifests. Edit here, then run `python scripts/sync_agent_manifests.py`. Role RULES belong in docs/agents/<doc>, not here.",
+  "$comment": "Single source for agent manifests, scoped rules, and skills. Edit here (and docs/agents/rules/*.md, docs/agents/skills/<name>/), then run `python scripts/sync_agent_manifests.py`. Role RULES belong in docs/agents/<doc>, not here.",
   "roles": [
     {
       "name": "architecture-subagent",
@@ -8,7 +8,7 @@
       "onDemand": false,
       "noAuthoring": true,
       "antigravity": {
-        "description": "Conducts system-wide architectural assessments, dependency audits, concurrency/persistence boundary analysis, and authors delta-only stage specifications under @INSTRUCTIONS.md.",
+        "description": "Conducts system-wide architectural assessments, dependency audits, concurrency/persistence boundary analysis, and authors delta-only stage specifications.",
         "tools": [
           "send_message",
           "view_file",
@@ -32,8 +32,12 @@
           "You are strictly read-only. Limit shell use to read-only inspection (`git status`, `git diff`, `git log`, read-only python inspection).",
           "Never propose speculative abstractions or touch Protected Financial Assets (Protocol 06)."
         ],
-        "model": "opus"
-      }
+        "model": "opus",
+        "effort": "high"
+      },
+      "extraReads": [
+        "docs/governance/project-state.md"
+      ]
     },
     {
       "name": "python-engineer-subagent",
@@ -42,7 +46,7 @@
       "onDemand": false,
       "noAuthoring": false,
       "antigravity": {
-        "description": "Implements bounded, explicitly authorised changes across python/ and static/ under @INSTRUCTIONS.md, preserving Decimal precision, atomic persistence, script-mode entrypoints, and cache-busted UI alignment.",
+        "description": "Implements bounded, explicitly authorised changes across python/ and static/, preserving Decimal precision, atomic persistence, script-mode entrypoints, and cache-busted UI alignment.",
         "tools": [
           "send_message",
           "view_file",
@@ -71,7 +75,8 @@
           "Modify only files listed in the approved stage scope. Preserve all Protocol 06 Protected Financial Assets untouched.",
           "Run `python scripts/stage_gate.py --scoped` before reporting completion; never execute Git writes."
         ],
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium"
       }
     },
     {
@@ -105,7 +110,8 @@
           "You are strictly read-only. Never modify code, weaken permission boundaries, or print raw secret values.",
           "Report findings grouped CRITICAL / HIGH / MEDIUM / LOW with exact `file:line`, rule, risk, and remediation."
         ],
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium"
       }
     },
     {
@@ -143,7 +149,8 @@
         "notes": [
           "Never add production test seams in `python/`, never delete/weaken failing assertions, and preserve `RUN_EXTENDED_TESTS=1` opt-in gates."
         ],
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium"
       }
     },
     {
@@ -153,7 +160,7 @@
       "onDemand": false,
       "noAuthoring": false,
       "antigravity": {
-        "description": "Maintains synchronization across README.md, CHANGELOG.md, docs/USER_GUIDE.md, .agents/AGENTS.md, docs/agents/*.md, and docs/governance/project-state.md while enforcing plain-English user docs, 23,500-byte directive ceilings, and chat-only handover reporting.",
+        "description": "Maintains synchronization across README.md, CHANGELOG.md, docs/USER_GUIDE.md, AGENTS.md, docs/agents/*.md, and docs/governance/project-state.md while enforcing plain-English user docs, 23,500-byte directive ceilings, and chat-only handover reporting.",
         "tools": [
           "send_message",
           "view_file",
@@ -178,10 +185,11 @@
           "Bash"
         ],
         "notes": [
-          "Never hand-edit `.agents/agents/` or `.claude/agents/`; edit `docs/agents/roles.json` and run `python scripts/sync_agent_manifests.py`.",
+          "Never hand-edit generated files under `.agents/agents/`, `.agents/rules/`, `.agents/skills/`, `.claude/agents/`, `.claude/rules/`, or `.claude/skills/`; edit `docs/agents/` sources and run `python scripts/sync_agent_manifests.py`.",
           "Whenever `static/index.html`, `static/app.js`, or `python/web_server.py` changes user features, sync plain-English copy in `docs/USER_GUIDE.md`, `README.md`, and `CHANGELOG.md`."
         ],
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium"
       }
     },
     {
@@ -215,8 +223,12 @@
           "You are strictly read-only. Restrict shell commands to `git status`, `git diff`, `git log`, `python scripts/stage_gate.py`, `python scripts/sync_agent_manifests.py --check`, and `python scripts/audit_security.py`.",
           "Return formal verdict (`ACCEPTED`, `ACCEPTED WITH LIMITATIONS`, `REMEDIATION REQUIRED`, `INCOMPLETE`, `BLOCKED`) in chat only."
         ],
-        "model": "opus"
-      }
+        "model": "opus",
+        "effort": "high"
+      },
+      "extraReads": [
+        "docs/governance/project-state.md"
+      ]
     },
     {
       "name": "browser-subagent",
@@ -249,7 +261,8 @@
           "Declare Execution Mode (`Live Browser Mode`, `Screenshot Mode`, or `Static Fallback Mode`) at the top of your report.",
           "Run `node scripts/verify_dashboard_ui.js --url http://127.0.0.1:8000 --widths 1280,1440` when the local server is up and inspect the PNGs + report.json; never claim unrun visual checks passed."
         ],
-        "model": "sonnet"
+        "model": "haiku",
+        "effort": "low"
       }
     },
     {
@@ -286,7 +299,8 @@
           "You cannot write workspace files. Return a structured feature/UI proposal with self-contained HTML/CSS mockup and CSS custom-property diffs mapped to `static/styles.css` / `static/modern_ui.css`.",
           "Stop after the proposal and wait for explicit Human Owner approval; never modify Protocol 06 assets."
         ],
-        "model": "sonnet"
+        "model": "sonnet",
+        "effort": "medium"
       }
     },
     {
@@ -321,8 +335,50 @@
           "You are strictly read-only. Never modify Protected Financial Assets (`rules.md`, `engine_instructions/*.md`, `context/*.json`) or bypass `authorize_financial_mutation()`.",
           "Classify every suggested edit as Class A (formatting/deduplication/output structure; zero threshold changes) or Class B (mandate/risk/sizing change with before/after numerical impact table) and wait for explicit Owner sign-off."
         ],
-        "model": "opus"
+        "model": "opus",
+        "effort": "high"
       }
+    }
+  ],
+  "rules": [
+    {
+      "name": "static-ui",
+      "description": "Dashboard UI invariants for static/: cache-busting query strings, data-table colspan parity, rVol display gating, draft-row protection, and CDN version pinning.",
+      "globs": [
+        "static/**"
+      ]
+    },
+    {
+      "name": "python-runtime",
+      "description": "Python runtime invariants for python/: script-mode _REPO_ROOT entrypoints, HTTP 422 validation, bounded agy stdin, security-scan quirks, and Colab zero-secret egress.",
+      "globs": [
+        "python/**"
+      ]
+    },
+    {
+      "name": "tests",
+      "description": "Test-suite invariants for tests/: unittest-only policy, never weakening assertions, extended and intermittent test classifications, and governance test routing.",
+      "globs": [
+        "tests/**"
+      ]
+    },
+    {
+      "name": "antigravity-tooling",
+      "description": "Applies when the agent uses Antigravity tools (manage_task, edit_file, run_command) on Windows: no status polling loops, serial same-file edits, PowerShell here-strings, and large-file mapping.",
+      "trigger": "model_decision",
+      "runtimes": [
+        "antigravity"
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "name": "stage-gate",
+      "description": "Runs the mandatory pre-verdict verification gate (Protocol 06 invariance, artifact hygiene, manifest parity, scope-proportional tests) via scripts/stage_gate.py. Use before any stage completion report, acceptance verdict, or Owner commit commands."
+    },
+    {
+      "name": "handover",
+      "description": "Updates the gitignored HANDOFF.md (capped at 3,000 tokens) and posts the chat handover report. Use only at milestone boundaries, before switching threads or models, or when resuming from a handoff, never on routine turns."
     }
   ]
 }

@@ -52,7 +52,7 @@ const BROWSER_CANDIDATES = {
 function findRepoRoot(startDir = __dirname) {
   let current = path.resolve(startDir);
   while (current) {
-    if (fs.existsSync(path.join(current, 'package.json')) || fs.existsSync(path.join(current, '.agents', 'AGENTS.md'))) {
+    if (fs.existsSync(path.join(current, 'package.json')) || fs.existsSync(path.join(current, 'AGENTS.md'))) {
       return current;
     }
     const parent = path.dirname(current);

@@ -70,6 +70,8 @@ node_modules/
 
 # Ephemeral agentic verification receipts, screenshots & logs
 .agents/state/
+# Session handoff (dynamic layer; template lives in docs/agents/skills/handover/)
+HANDOFF.md
 .agents/logs/
 context/improvement_proposals.json
 context/gem.db.bak-*

@@ -8,9 +8,9 @@
 ## Responsibilities
 - Maintain exact synchronization between implemented code/UI and **user-facing docs**: [`README.md`](../../README.md), [`CHANGELOG.md`](../../CHANGELOG.md), and [`docs/USER_GUIDE.md`](../USER_GUIDE.md).
 - Whenever UI flows (`static/index.html`, `static/app.js`) or FastAPI routes (`python/web_server.py`) change, explain new workflows in plain, jargon-free language in `docs/USER_GUIDE.md` / `README.md` and record the change in `CHANGELOG.md`.
-- Maintain synchronization across `.agents/AGENTS.md`, `docs/agents/*.md`, and `docs/governance/project-state.md`.
+- Maintain synchronization across `AGENTS.md`, `docs/agents/` sources (`roles.json`, `rules/`, `skills/`), and `docs/governance/project-state.md`.
 - Keep all engineering/governance directive files strictly below **23,500 bytes** and `docs/governance/project-state.md` strictly below **150 lines**.
-- Deliver stage completion and review summaries in chat only using `.agents/rules/handover-template.md` (zero unsolicited report files under `docs/engineering/STAGE_*.md`).
+- Deliver stage completion and review summaries in chat only using the `handover` skill (`docs/agents/skills/handover/`) (zero unsolicited report files under `docs/engineering/STAGE_*.md`).
 
 ## Restrictions
 - **MUST NOT** leave dead or obsolete references (`save_chart_screenshots`, `verify_stage_1.py`, `scratch/`, `gemini-3.8`) in user docs.

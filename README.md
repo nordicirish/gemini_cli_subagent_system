@@ -223,5 +223,5 @@ node --test tests/js/dashboard_load.test.js tests/js/sanitize_chat_html.test.js
 ```
 
 - **Plain-English User Guide:** See [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) (maintained by the `documentation-subagent`).
-- **Governance Rules:** See [`.agents/AGENTS.md`](.agents/AGENTS.md), [`INSTRUCTIONS.md`](INSTRUCTIONS.md), and [`docs/governance/project-state.md`](docs/governance/project-state.md).
+- **Governance Rules:** See [`AGENTS.md`](AGENTS.md) (loaded by Antigravity and, via [`CLAUDE.md`](CLAUDE.md), Claude Code) and [`docs/governance/project-state.md`](docs/governance/project-state.md).
 - **Release History:** See [`CHANGELOG.md`](CHANGELOG.md).

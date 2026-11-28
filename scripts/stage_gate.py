@@ -161,15 +161,25 @@ def check_artifact_hygiene(repo_root: Path, changed_files: Sequence[str]) -> Dic
 def directive_files_to_check(repo_root: Path) -> List[Path]:
     """Collect all active governance and agent directive files subject to the 23,500-byte ceiling."""
     candidates: List[Path] = [
-        repo_root / ".agents" / "AGENTS.md",
+        repo_root / "AGENTS.md",
+        repo_root / "CLAUDE.md",
         repo_root / "INSTRUCTIONS.md",
         repo_root / "docs" / "governance" / "AI_DEVELOPMENT_MANAGEMENT.md",
         repo_root / "docs" / "governance" / "project-state.md",
-        repo_root / ".agents" / "skills" / "stage-gate" / "SKILL.md",
     ]
-    for folder in (repo_root / "docs" / "agents", repo_root / ".claude" / "agents"):
+    md_folders = (
+        repo_root / "docs" / "agents",
+        repo_root / "docs" / "agents" / "rules",
+        repo_root / ".claude" / "agents",
+        repo_root / ".agents" / "rules",
+        repo_root / ".claude" / "rules",
+    )
+    for folder in md_folders:
         if folder.is_dir():
             candidates.extend(sorted(p for p in folder.iterdir() if p.is_file() and p.suffix == ".md"))
+    for folder in (repo_root / "docs" / "agents" / "skills", repo_root / ".agents" / "skills", repo_root / ".claude" / "skills"):
+        if folder.is_dir():
+            candidates.extend(sorted(p / "SKILL.md" for p in folder.iterdir() if (p / "SKILL.md").is_file()))
     ag_dir = repo_root / ".agents" / "agents"
     if ag_dir.is_dir():
         for entry in sorted(ag_dir.iterdir()):
@@ -275,7 +285,7 @@ def select_test_targets(changed_files: Sequence[str], mode: str = "scoped") -> T
     any_python = any(p.startswith("python/") and p.endswith(".py") for p in normalized)
     any_governance = any(
         p.startswith((".agents/", ".claude/", "docs/agents/", "docs/governance/", "scripts/"))
-        or p in ("INSTRUCTIONS.md", ".gitignore")
+        or p in ("AGENTS.md", "CLAUDE.md", "INSTRUCTIONS.md", ".gitignore")
         for p in normalized
     )
     any_ui = any(p.startswith(("static/", "tests/js/")) or p == "package.json" for p in normalized)

@@ -22,7 +22,7 @@ This protocol mandates independent verification and fail-closed quality gates be
    - Code implemented strictly within the approved task scope.
    - Zero modifications to out-of-scope files.
 2. **Gate 2 — Automated Verification (Scope-Proportional Testing):**
-   - Execution of automated verification satisfying the scope-proportional test plan defined in Protocol 05 and `@INSTRUCTIONS.md`:
+   - Execution of automated verification satisfying the scope-proportional test plan defined in Protocol 05 and `AGENTS.md`:
      - Targeted baseline tests covering authorised files prior to edits.
      - Modified-module test suites plus the fast core gate (`python -m unittest tests.test_investment_regression tests.test_permissions tests.test_tool_dispatch`) post-edit.
      - Domain-scoped suites (`tests.test_database_*` only when `python/database/**` is modified; `tests.test_market_data_*` and `tests.test_heavy_market_data_separation` only when `python/fetch_stocks.py` or `python/background_intelligence.py` is modified).

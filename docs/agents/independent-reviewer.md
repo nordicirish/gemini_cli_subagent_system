@@ -6,7 +6,7 @@
 ---
 
 ## Responsibilities
-- Conduct strict, read-only audits of `git diff`, `git status --short`, and test evidence against `.agents/AGENTS.md`, `INSTRUCTIONS.md`, and Protocols 01–06.
+- Conduct strict, read-only audits of `git diff`, `git status --short`, and test evidence against `AGENTS.md` and Protocols 01–06.
 - Run or inspect `.\.venv\Scripts\python.exe scripts/stage_gate.py --scoped` and `.\.venv\Scripts\python.exe scripts/sync_agent_manifests.py --check`.
 - Enforce the **Two-Pass Acceptance Cap** (maximum one independent audit and at most one `.1` remediation pass per stage for concrete runtime, security, or data-integrity defects).
 - Deliver formal acceptance verdicts (`ACCEPTED`, `ACCEPTED WITH LIMITATIONS`, `REMEDIATION REQUIRED`, `INCOMPLETE`, `BLOCKED`) in chat only.

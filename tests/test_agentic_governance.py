@@ -97,6 +97,54 @@ class TestAgenticManifestsAndCeilings(unittest.TestCase):
         )
 
 
+    def test_static_prefix_is_lean_and_cross_tool(self):
+        agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertLess(len(agents_md.splitlines()), 200, "root AGENTS.md must stay under 200 lines")
+        self.assertEqual((ROOT / "CLAUDE.md").read_text(encoding="utf-8").strip(), "@AGENTS.md")
+        self.assertFalse((ROOT / ".agents" / "AGENTS.md").exists(), "legacy .agents/AGENTS.md must not return")
+        for line in agents_md.splitlines():
+            for token in line.split():
+                if token.startswith("@") and not token.startswith("@'"):
+                    self.fail(f"root AGENTS.md must not contain bare @imports: {line!r}")
+
+    def test_no_always_on_rules_and_handoff_is_gitignored(self):
+        for rule in sorted((ROOT / ".agents" / "rules").glob("*.md")):
+            self.assertNotIn("trigger: always_on", rule.read_text(encoding="utf-8"), rule.name)
+        proc = subprocess.run(["git", "check-ignore", "-q", "HANDOFF.md"], cwd=ROOT)
+        self.assertEqual(proc.returncode, 0, "HANDOFF.md must be gitignored")
+        self.assertTrue(hook_stop_verify.is_ignored_path("HANDOFF.md"))
+        template = ROOT / "docs" / "agents" / "skills" / "handover" / "HANDOFF.template.md"
+        self.assertLess(template.stat().st_size, 12_000, "HANDOFF template must leave room under the 3,000-token cap")
+
+    def test_rules_and_skills_are_mirrored_for_both_runtimes(self):
+        registry = sync_agent_manifests.load_registry(ROOT)
+        for skill in registry["skills"]:
+            for rel_dir in sync_agent_manifests.SKILL_DIRS.values():
+                text = (ROOT / rel_dir / skill["name"] / "SKILL.md").read_text(encoding="utf-8")
+                self.assertTrue(text.startswith(f"---\nname: {skill['name']}\ndescription: "), rel_dir)
+        for rule in registry["rules"]:
+            for runtime in sync_agent_manifests.rule_runtimes(rule):
+                path = ROOT / sync_agent_manifests.RULE_DIRS[runtime] / f"{rule['name']}.md"
+                self.assertTrue(path.is_file(), path)
+        for role in registry["roles"]:
+            self.assertIn(role["claude"].get("effort"), sync_agent_manifests.VALID_EFFORTS, role["name"])
+            self.assertNotIn("model", role["antigravity"], role["name"])
+
+    def test_generated_frontmatter_is_valid_yaml(self):
+        try:
+            import yaml  # transitive dependency; not required for the app
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        registry = sync_agent_manifests.load_registry(ROOT)
+        for rel_path, content in sync_agent_manifests.generated_targets(registry, ROOT):
+            if not content.startswith("---\n"):
+                continue
+            front = yaml.safe_load(content.split("---\n")[1])
+            self.assertIsInstance(front, dict, rel_path)
+            if "description" in front:
+                self.assertIsInstance(front["description"], str, rel_path)
+
+
 class TestStageGateAndStopHook(unittest.TestCase):
     def test_protocol_05_test_routing(self):
         mods_py, js_py = stage_gate.select_test_targets(["python/tools.py"], mode="scoped")
@@ -115,8 +163,10 @@ class TestStageGateAndStopHook(unittest.TestCase):
         self.assertIn("tests.test_chat_sanitizer", mods_ui)
         self.assertEqual(js_ui, ["tests/js/dashboard_load.test.js", "tests/js/sanitize_chat_html.test.js"])
 
-        mods_gov, _ = stage_gate.select_test_targets([".agents/AGENTS.md", "scripts/stage_gate.py"], mode="scoped")
+        mods_gov, _ = stage_gate.select_test_targets(["AGENTS.md", "scripts/stage_gate.py"], mode="scoped")
         self.assertIn("tests.test_agentic_governance", mods_gov)
+        mods_claude, _ = stage_gate.select_test_targets(["CLAUDE.md"], mode="scoped")
+        self.assertIn("tests.test_agentic_governance", mods_claude)
 
     def test_user_docs_parity_check_passes_clean_and_flags_stale_refs(self):
         clean = stage_gate.check_user_docs_parity(ROOT, ["README.md"])
