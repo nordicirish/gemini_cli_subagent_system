@@ -67,6 +67,8 @@ const API = {
                 { event_id: 'evt-2', rule_id: 'trg-2', ticker: 'NVDA', severity: 'info', label: 'Stale Support', message: 'NVDA: Stale Support Trigger' },
                 { event_id: 'evt-3', rule_id: 'trg-3', ticker: 'PLTR', severity: 'info', label: 'Minor Bounce', message: 'PLTR: Minor Bounce' },
                 { event_id: 'evt-4', rule_id: 'trg-4', ticker: 'PLTR', severity: 'critical', label: 'Stop Breach', message: 'PLTR: Stop Breach' },
+                { event_id: 'evt-n1', rule_id: 'news_monitor:abc', ticker: '', severity: 'warning', source: 'news_monitor', news_category: 'political', url: 'https://example.com/tariffs', torque_score: 7, direction: 'macro_risk', feed: 'Treasury/USTR', message: 'New chip tariffs announced' },
+                { event_id: 'evt-n2', rule_id: 'news_monitor:def', ticker: '', severity: 'info', source: 'news_monitor', news_category: 'sec_filing', url: 'javascript:alert(1)', torque_score: 5, feed: 'SEC 8-K', message: '8-K filed <img src=x onerror=alert(1)>' },
             ],
             active_rules_count: 1,
             unacknowledged_count: 2,
@@ -80,6 +82,12 @@ const API = {
             { event_id: 'evt-1', rule_id: 'trg-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00)' },
         ],
         sentinel: { enabled: false, provider: 'gemini_free', interval_sec: 600, model_chain: ['gemini-2.5-flash-lite'], api_key_configured: true, last_run: { model_used: 'gemini-2.0-flash-lite', fallback_count: 1 } },
+        news_monitor: {
+            config: { enabled: true, interval_sec: 600, use_llm: true },
+            api_key_configured: false,
+            last_poll: { status: 'OK', finished_at_utc: '2026-11-24T15:30:00Z', new: 4, alerts_emitted: 1, feed_errors: {} },
+            recent_hits: [{ category: 'political', torque_score: 7, one_line_summary: 'Tariffs on chips <b>now</b>', url: 'https://example.com/tariffs', affected_tickers: ['NVDA'] }],
+        },
     },
     '/api/alert_sentinel': { enabled: false, provider: 'gemini_free', interval_sec: 600, model_chain: ['gemini-2.5-flash-lite'], api_key_configured: true, last_run: { model_used: 'gemini-2.0-flash-lite', fallback_count: 1 } },
     '/api/proposals': { status: 'success', proposals: [] },
@@ -203,6 +211,7 @@ const API = {
             quant_scout: { loaded: true, freshness: { fresh: true, stale: false } },
             sec_nlp: { loaded: false },
             backtest_evidence: { loaded: true, freshness: { fresh: true, stale: false } },
+            news_digest: { loaded: true, item_count: 3, freshness: { fresh: true, stale: false, age_hours: 2.5, ttl_hours: 24 } },
         },
         pipeline: {
             state: 'setup_required',
@@ -235,6 +244,23 @@ const API = {
                     rationale: 'OOS improvement <img src=x onerror=alert(1)>',
                 },
             ],
+        },
+    },
+    '/api/colab/artifacts/news_digest': {
+        artifact_type: 'news_digest',
+        loaded: true,
+        freshness: { fresh: true, stale: false, age_hours: 2.5, ttl_hours: 24.0 },
+        data: {
+            schema_version: '2.0',
+            generated_at_utc: '2026-11-26T18:00:00Z',
+            model_used: 'google/gemma-4-26b-a4b-it+ProsusAI/finbert',
+            universe_size: 550,
+            lookback_hours: 48,
+            tickers: {
+                SMCI: { finbert_sentiment: 0.4, headline_count: 4, top_headline: 'SMCI headline', one_line_summary: 'Server demand lifts outlook <img src=x onerror=alert(1)>', sentiment_score: 0.62, catalyst_type: 'guidance', earnings_call_tone: 'n/a', llm_reviewed: true },
+                NVDA: { finbert_sentiment: 0.7, headline_count: 6, top_headline: 'NVIDIA beats', one_line_summary: 'NVIDIA beat estimates and raised guidance.', sentiment_score: 0.8, catalyst_type: 'earnings', earnings_call_tone: 'bullish', llm_reviewed: true },
+                AMD: { finbert_sentiment: -0.35, headline_count: 2, top_headline: 'AMD slips on downgrade' },
+            },
         },
     },
     '/api/colab/artifacts/quant_scout': {
@@ -585,6 +611,30 @@ async function main() {
         assert(rulesList && rulesList.textContent.includes('NVDA') && rulesList.textContent.includes('sentinel'), 'armed trigger missing from sidebar');
         const sentinelStatus = window.document.getElementById('sentinel-status-text');
         assert(sentinelStatus && sentinelStatus.textContent.includes('gemini-2.0-flash-lite'), 'sentinel fallback model status missing');
+    });
+    check('News alerts: category pills, safe source links, Ack button, and monitor controls', () => {
+        const alertsList = window.document.getElementById('alerts-view-list');
+        const newsItems = [...alertsList.querySelectorAll('.alert-item.news-alert')];
+        assert.strictEqual(newsItems.length, 2, `expected 2 news alerts, got ${newsItems.length}`);
+        const policy = newsItems.find((el) => el.dataset.eventId === 'evt-n1');
+        const filing = newsItems.find((el) => el.dataset.eventId === 'evt-n2');
+        assert(policy && policy.querySelector('.news-cat-pill.political').textContent === 'POLICY', 'POLICY pill missing');
+        const link = policy.querySelector('a.news-source-link');
+        assert(link && link.getAttribute('href') === 'https://example.com/tariffs', 'source link missing');
+        assert.strictEqual(link.getAttribute('rel'), 'noopener noreferrer');
+        assert.strictEqual(link.getAttribute('target'), '_blank');
+        assert(policy.querySelector('.alert-dismiss-btn'), 'news alert must keep the Ack button');
+        assert(filing && filing.querySelector('.news-cat-pill.sec_filing').textContent === '8-K', '8-K pill missing');
+        assert(!filing.querySelector('a'), 'javascript: URLs must never become links');
+        assert(!filing.querySelector('img') && filing.textContent.includes('<img'), 'news message must be escaped');
+
+        const toggle = window.document.getElementById('news-monitor-toggle-btn');
+        assert(toggle && toggle.textContent === 'ON' && toggle.getAttribute('aria-pressed') === 'true', 'news monitor toggle should show ON');
+        assert.strictEqual(window.document.getElementById('news-monitor-interval-select').value, '600');
+        const statusTxt = window.document.getElementById('news-monitor-status-text').textContent;
+        assert(statusTxt.includes('4 new') && statusTxt.includes('local rules'), `unexpected news status: ${statusTxt}`);
+        const hits = window.document.getElementById('news-monitor-hits');
+        assert(hits.querySelector('.news-cat-pill.political') && !hits.querySelector('b'), 'recent hits must render escaped with a category pill');
     });
     check('Phase 3 UI: Quant & Backtest panel and SEC 72h dilution badge render cleanly', () => {
         const quantPanel = window.document.getElementById('analytics-quant-panel');
@@ -939,6 +989,30 @@ async function main() {
         secNlpBtn.click();
         await new Promise((r) => setTimeout(r, 40));
     }
+    const newsDigestBtn = window.document.getElementById('colab-run-news-digest-btn');
+    if (newsDigestBtn) {
+        newsDigestBtn.click();
+        await new Promise((r) => setTimeout(r, 40));
+    }
+    check('Stage 3: News & Earnings Digest in Stock Finder, Today\'s Brief, and the Research job card', () => {
+        const smciRow = [...window.document.querySelectorAll('#scout-rankings-tbody tr')].find((tr) => tr.textContent.includes('SMCI'));
+        const line = smciRow && smciRow.querySelector('.digest-line');
+        assert(line && line.textContent.includes('Server demand lifts outlook'), 'digest summary missing from Stock Finder row');
+        assert(line.querySelector('.digest-sent-pill.pos') && line.textContent.includes('+0.62'), 'positive sentiment pill missing');
+        assert(!line.querySelector('img'), 'digest summary must be escaped');
+
+        const box = window.document.getElementById('universe-catalysts');
+        assert(box && !box.hidden, "Today's catalysts block should be visible");
+        const ucText = box.textContent;
+        assert(ucText.includes('AMD') && ucText.includes('AMD slips on downgrade'), 'watchlist name with Stage-A fallback text missing');
+        assert(box.querySelector('.digest-sent-pill.neg'), 'negative sentiment pill missing');
+        assert(!ucText.includes('SMCI'), 'non-held, non-watchlist names stay out of Today');
+
+        const meta = window.document.getElementById('colab-news-digest-meta');
+        assert(meta && meta.textContent.includes('Fresh') && meta.textContent.includes('gemma-4-26b'), `digest freshness/model missing: ${meta && meta.textContent}`);
+        const post = colabJobPosts.find((p) => p.path === '/api/colab/jobs/news_digest');
+        assert(post, 'Run News & Earnings Digest should POST /api/colab/jobs/news_digest');
+    });
     check('Stage M3: SEC NLP risk badge escapes snippets and L4 7B LLM toggle sends use_llm option', () => {
         const nlpBadge = window.document.querySelector('.sec-nlp-badge.risk-high');
         assert(nlpBadge && nlpBadge.textContent === 'Filing risk 72', `Unexpected SEC NLP badge: ${nlpBadge && nlpBadge.textContent}`);

@@ -40,7 +40,11 @@ VALID_METRICS: Set[str] = {
 VALID_OPS: Set[str] = {">=", "<=", "crosses_above", "crosses_below"}
 VALID_TARGET_REFS: Set[str] = {"vwap", "hod", "fib_next", "fib_cap", "gamma_flip"}
 VALID_SEVERITIES: Set[str] = {"critical", "warning", "info"}
-VALID_SOURCES: Set[str] = {"manual", "council", "sentinel"}
+VALID_SOURCES: Set[str] = {"manual", "council", "sentinel", "news_monitor"}
+# Sources allowed to inject non-rule events through record_external_event().
+EXTERNAL_EVENT_SOURCES: Set[str] = {"news_monitor"}
+VALID_NEWS_CATEGORIES: Set[str] = {"macro", "political", "sec_filing", "stock", "sector"}
+VALID_NEWS_DIRECTIONS: Set[str] = {"bullish", "bearish", "mixed", "macro_risk"}
 
 MAX_RULES_PER_TICKER = 6
 MAX_TOTAL_RULES = 40
@@ -807,6 +811,77 @@ class AlertMonitor:
                 self._persist()
 
         return emitted
+
+    def record_external_event(
+        self,
+        *,
+        source: str,
+        dedupe_key: str,
+        message: str,
+        severity: str = "info",
+        ticker: str = "",
+        label: str = "",
+        extra: Optional[Dict[str, Any]] = None,
+        now_ts: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Inject a non-rule event (e.g. a news alert) into the shared ack/badge/persistence pipeline.
+
+        Idempotent per (source, dedupe_key): returns None if that event was already recorded.
+        Only allowlisted `extra` fields are kept (category, http(s) url, torque, direction, feed, headline).
+        """
+        norm_source = str(source or "").strip().lower()
+        if norm_source not in EXTERNAL_EVENT_SOURCES:
+            raise ValueError(f"Unsupported external event source: {source!r}")
+        key = re.sub(r"[^A-Za-z0-9_\-:.]", "", str(dedupe_key or ""))[:64]
+        if not key:
+            raise ValueError("dedupe_key is required")
+        sev = str(severity or "info").strip().lower()
+        if sev not in VALID_SEVERITIES:
+            sev = "info"
+        rule_id = f"{norm_source}:{key}"
+        ts = time.time() if now_ts is None else float(now_ts)
+        event: Dict[str, Any] = {
+            "event_id": f"evt-{uuid.uuid4().hex[:10]}",
+            "rule_id": rule_id,
+            "ticker": _normalize_ticker(ticker) if ticker else "",
+            "label": str(label or norm_source)[:80],
+            "severity": sev,
+            "source": norm_source,
+            "metric": "news" if norm_source == "news_monitor" else norm_source,
+            "op": None,
+            "observed_value": None,
+            "target_value": None,
+            "market_status": "UNKNOWN",
+            "message": " ".join(str(message or "").split())[:220],
+            "triggered_at_utc": _utc_now_iso(ts),
+            "acknowledged": False,
+        }
+        ex = extra if isinstance(extra, dict) else {}
+        cat = str(ex.get("news_category") or "").strip().lower()
+        if cat in VALID_NEWS_CATEGORIES:
+            event["news_category"] = cat
+            event["op"] = cat
+        url = str(ex.get("url") or "").strip()
+        if url and len(url) <= 600 and re.match(r"^https?://[^\s\"'<>]+$", url):
+            event["url"] = url
+        torque = _safe_float(ex.get("torque_score"))
+        if torque is not None:
+            event["torque_score"] = int(max(1, min(10, round(torque))))
+            event["observed_value"] = event["torque_score"]
+        direction = str(ex.get("direction") or "").strip().lower()
+        if direction in VALID_NEWS_DIRECTIONS:
+            event["direction"] = direction
+        for fld, cap in (("feed", 60), ("headline", 240)):
+            if ex.get(fld):
+                event[fld] = " ".join(str(ex[fld]).split())[:cap]
+
+        with self._lock:
+            if any(ev.get("rule_id") == rule_id for ev in self._events):
+                return None
+            self._events.insert(0, event)
+            self._events = self._events[:MAX_EVENTS]
+            self._persist()
+        return dict(event)
 
     def get_dashboard_payload(self) -> Dict[str, Any]:
         with self._lock:

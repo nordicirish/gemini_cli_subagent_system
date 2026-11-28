@@ -33,10 +33,22 @@ try:
     from colab_workers.quant_scout_worker import infer_sector_for_ticker, is_excluded_non_stock_ticker
     from colab_workers.walk_forward_worker import rule_deltas_improve_baseline
     from colab_workers.sec_nlp_worker import LLM_REVIEW_FLAGS, LLM_SUMMARY_MAX_CHARS
+    from colab_workers.news_digest_worker import (
+        CATALYST_TYPES as NEWS_CATALYST_TYPES,
+        EARNINGS_TONES as NEWS_EARNINGS_TONES,
+        SUMMARY_MAX_CHARS as NEWS_SUMMARY_MAX_CHARS,
+        TOP_HEADLINE_MAX_CHARS as NEWS_TOP_HEADLINE_MAX_CHARS,
+    )
 except ImportError:
     from python.colab_workers.quant_scout_worker import infer_sector_for_ticker, is_excluded_non_stock_ticker
     from python.colab_workers.walk_forward_worker import rule_deltas_improve_baseline
     from python.colab_workers.sec_nlp_worker import LLM_REVIEW_FLAGS, LLM_SUMMARY_MAX_CHARS
+    from python.colab_workers.news_digest_worker import (
+        CATALYST_TYPES as NEWS_CATALYST_TYPES,
+        EARNINGS_TONES as NEWS_EARNINGS_TONES,
+        SUMMARY_MAX_CHARS as NEWS_SUMMARY_MAX_CHARS,
+        TOP_HEADLINE_MAX_CHARS as NEWS_TOP_HEADLINE_MAX_CHARS,
+    )
 
 
 CALIBRATION_SCHEMA_VERSION = "1.0"
@@ -51,6 +63,7 @@ ARTIFACT_REGISTRY: Dict[str, Tuple[str, float]] = {
     "quant_scout": ("colab_scout_candidates.json", 48.0),
     "sec_nlp": ("colab_sec_nlp.json", 72.0),
     "backtest_evidence": ("colab_backtest_evidence.json", 168.0),
+    "news_digest": ("colab_news_digest.json", 24.0),
 }
 
 _VALID_DEALER_FLOW_REGIMES = frozenset({
@@ -806,11 +819,97 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
     return out
 
 
+NEWS_DIGEST_MAX_TICKERS = 1000
+# Strings longer than this are rejected outright (fail closed); shorter ones are sanitized + capped.
+_NEWS_STRING_HARD_LIMIT = 400
+_NEWS_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _sanitize_news_string(val: Any, field: str, cap: int) -> str:
+    if not isinstance(val, str):
+        raise ValueError(f"{field} must be a string.")
+    if len(val) > _NEWS_STRING_HARD_LIMIT:
+        raise ValueError(f"{field} exceeds {_NEWS_STRING_HARD_LIMIT} characters.")
+    clean = " ".join(_NEWS_CTRL_RE.sub(" ", val).split())[:cap]
+    if not clean:
+        raise ValueError(f"{field} must be non-empty.")
+    return clean
+
+
+def _validate_news_digest_artifact(payload: Any) -> Dict[str, Any]:
+    """Fail-closed validation for Schema v2.0 News & Earnings-Call Digest (500+ tickers)."""
+    out = _validate_v2_envelope(payload, frozenset({"model_used", "universe_size", "lookback_hours", "tickers"}))
+    model_used = payload.get("model_used")
+    if not isinstance(model_used, str) or not model_used.strip():
+        raise ValueError("news_digest.model_used must be a non-empty string.")
+    out["model_used"] = _sanitize_news_string(model_used, "news_digest.model_used", 120)
+    if not _is_valid_int(payload.get("universe_size"), 1, 5000):
+        raise ValueError("news_digest.universe_size must be an integer in [1, 5000].")
+    out["universe_size"] = int(payload["universe_size"])
+    if not _is_valid_int(payload.get("lookback_hours"), 1, 336):
+        raise ValueError("news_digest.lookback_hours must be an integer in [1, 336].")
+    out["lookback_hours"] = int(payload["lookback_hours"])
+
+    raw_tickers = payload.get("tickers")
+    if not isinstance(raw_tickers, dict) or len(raw_tickers) > NEWS_DIGEST_MAX_TICKERS:
+        raise ValueError(f"news_digest.tickers must be a dictionary of at most {NEWS_DIGEST_MAX_TICKERS} entries.")
+
+    required = {"finbert_sentiment", "headline_count"}
+    allowed = required | {"top_headline", "one_line_summary", "sentiment_score", "catalyst_type", "earnings_call_tone", "llm_reviewed"}
+    cleaned: Dict[str, Dict[str, Any]] = {}
+    for raw_sym, entry in raw_tickers.items():
+        sym = str(raw_sym or "").strip().upper()
+        if not _TICKER_RE.match(sym) or sym.startswith("^"):
+            raise ValueError(f"Invalid ticker symbol in news_digest: {raw_sym!r}")
+        if not isinstance(entry, dict):
+            raise ValueError(f"news_digest.tickers[{sym}] must be a dictionary.")
+        unknown = set(entry.keys()) - allowed
+        if unknown:
+            raise ValueError(f"Unknown field(s) in news_digest.tickers[{sym}]: {sorted(unknown)}")
+        missing = required - set(entry.keys())
+        if missing:
+            raise ValueError(f"Missing required field(s) in news_digest.tickers[{sym}]: {sorted(missing)}")
+        clean_entry: Dict[str, Any] = {}
+        for fk in ("finbert_sentiment", "sentiment_score"):
+            if fk in entry and entry[fk] is not None:
+                if not _is_valid_number(entry[fk], -1.0, 1.0):
+                    raise ValueError(f"news_digest.tickers[{sym}].{fk} must be finite in [-1.0, 1.0].")
+                clean_entry[fk] = round(float(entry[fk]), 4)
+        if "finbert_sentiment" not in clean_entry:
+            raise ValueError(f"news_digest.tickers[{sym}].finbert_sentiment is required.")
+        if not _is_valid_int(entry["headline_count"], 0, 500):
+            raise ValueError(f"news_digest.tickers[{sym}].headline_count must be an integer in [0, 500].")
+        clean_entry["headline_count"] = int(entry["headline_count"])
+        if entry.get("top_headline") is not None:
+            clean_entry["top_headline"] = _sanitize_news_string(entry["top_headline"], f"news_digest.tickers[{sym}].top_headline", NEWS_TOP_HEADLINE_MAX_CHARS)
+        if entry.get("one_line_summary") is not None:
+            clean_entry["one_line_summary"] = _sanitize_news_string(entry["one_line_summary"], f"news_digest.tickers[{sym}].one_line_summary", NEWS_SUMMARY_MAX_CHARS)
+        if entry.get("catalyst_type") is not None:
+            if entry["catalyst_type"] not in NEWS_CATALYST_TYPES:
+                raise ValueError(f"news_digest.tickers[{sym}].catalyst_type must be one of {list(NEWS_CATALYST_TYPES)}.")
+            clean_entry["catalyst_type"] = entry["catalyst_type"]
+        if entry.get("earnings_call_tone") is not None:
+            if entry["earnings_call_tone"] not in NEWS_EARNINGS_TONES:
+                raise ValueError(f"news_digest.tickers[{sym}].earnings_call_tone must be one of {list(NEWS_EARNINGS_TONES)}.")
+            clean_entry["earnings_call_tone"] = entry["earnings_call_tone"]
+        if "llm_reviewed" in entry:
+            if not isinstance(entry["llm_reviewed"], bool):
+                raise ValueError(f"news_digest.tickers[{sym}].llm_reviewed must be a boolean.")
+            clean_entry["llm_reviewed"] = entry["llm_reviewed"]
+        cleaned[sym] = clean_entry
+    out["tickers"] = cleaned
+    return out
+
+
+validate_news_digest_artifact = _validate_news_digest_artifact
+
+
 _ARTIFACT_VALIDATORS = {
     "vol_surface": validate_vol_surface_artifact,
     "quant_scout": validate_quant_scout_artifact,
     "sec_nlp": validate_sec_nlp_artifact,
     "backtest_evidence": validate_backtest_evidence_artifact,
+    "news_digest": validate_news_digest_artifact,
 }
 
 

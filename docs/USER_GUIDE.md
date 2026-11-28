@@ -89,6 +89,12 @@ The **Portfolio** view shows a **Positions** table — shares, average cost (€
 
 The **Alerts** view lists every active alert in a readable, stationary list — acknowledge each with **×** once reviewed. Below it you can arm **price & indicator triggers** (ticker, metric, condition, level) and turn on **⚡ Auto-tune alerts**, which re-tunes triggers to current price levels on a schedule (default engine: local rules, no AI). Advanced engine choices are tucked under **Engine settings**.
 
+**📰 News alerts (optional, off by default).** Turn the **ON/OFF** toggle in the *News alerts* box to have GEM watch public news for you while the dashboard is running. Pick **Check every** 5, 10, 15 (default), 20 or 30 minutes, or press **📰 Check News Now** for an immediate check. By default it only runs on weekdays from 04:00 to 20:00 Eastern.
+- **Where it looks:** Federal Reserve, White House, FDA and SEC 8-K filings, trade-policy and presidential-remarks news, Yahoo Finance headlines for your holdings and watchlist, and Finnhub news if you have set a Finnhub key.
+- **What it flags:** headlines that mention your tickers or company names, or high-impact topics such as tariffs, sanctions, export controls, executive orders, Fed meetings, offerings, trading halts, downgrades and guidance. Repeats are hidden for 72 hours.
+- **How it is scored:** items that look important are rated 1–10 by the free Gemini model using only the public headline text. Your holdings, shares, cost and cash are never sent. Without a Gemini key a simpler built-in scorer is used, and it will raise fewer alerts.
+- **What you see:** strong items (7 or higher, or 5 or higher on a stock you hold) show in the top alert bar and the Alerts list with a pill (**MACRO**, **POLICY**, **8-K**, **STOCK**, **SECTOR**), a **↗** link to the source, and the usual **×** to acknowledge. The box also lists recent market-moving headlines.
+
 ![Alerts view](images/ui-alerts.png)
 
 ---
@@ -98,6 +104,7 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 - Click **▶ Refresh All Cloud Insights** to run four Google Colab steps with live progress: **⚡ Options Flow**, **📑 Filing Risk**, **🔭 Stock Finder**, and **📊 Strategy Check**. (It no longer starts automatically — set `COLAB_AUTO_RUN_ON_STARTUP=1` if you want that.)
 - The status pill shows **Cloud: Ready** or **Cloud: Setup needed**; one-time setup steps are under a collapsed *show steps* section.
 - **Deeper AI review of filings** (checkbox) adds an *advisory* plain-English read of each stock's SEC filings from an open-weight model (Qwen2.5-7B) running on a Colab L4 GPU. It appears in the **Filing risk** badge tooltip and the Stock Inspector as *"AI filing read (advisory)"*. It never changes the filing risk score; when the AI and the rule-based score differ by more than 30 points you'll see **⚠ Models disagree — read the filing**. If no suitable GPU is available, the scan runs without it and says so.
+- **📰 Run News & Earnings Digest (L4)** is a separate, manual cloud job (about 10–15 minutes, uses Colab compute units). It is not part of *Refresh All Cloud Insights*. It reads headlines for 500+ stocks, then writes a short plain-English summary, a sentiment score and (where available) the tone of the earnings call for the most relevant 40–60. A status line shows how fresh it is and which model was used. Only ticker symbols are sent — never your shares, cost or cash. Results show in the **Stock Finder** notes column and in a **📰 Universe Catalysts & Earnings Tone** block in Today's Brief, and the AI Council can read them. If no GPU model is available, or the first model download uses up the time window, it falls back to a simpler headline score instead of failing.
 - **Suggested Rule Tweaks** are read-only until you approve them. **Offline Colab Calibration (JSON)** lets you export/import results without a live connection.
 
 ---
@@ -107,6 +114,7 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 Click **💬 Ask AI Council** (or press `C`). The Council opens as a **side panel**, so you can keep using the table, charts and views while you read. Click **⤢ Expand** for a full-screen reading view (GEM remembers your choice).
 
 - Use the quick-prompt chips or ask in plain English.
+- The Council can also search your past trade lessons and Council decisions by meaning (a local, private search — nothing leaves your computer). It works out of the box; for better matching, optionally run `pip install fastembed`.
 - Every verdict is labelled **AI Advisory** (e.g. *AI Advisory: Hold*) with *"Advisory only — no order placed"*.
 - Suggested portfolio or rule changes appear as **Proposal Cards** you can inspect, edit, **Apply**, or **Discard** — nothing changes automatically.
 - Reloading the page keeps your current conversation; opening a new browser session archives it under **SESSIONS** and starts fresh.

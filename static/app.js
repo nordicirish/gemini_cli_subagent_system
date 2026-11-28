@@ -1765,6 +1765,12 @@ async function pollData() {
                     const evId = _escAlertHtml(ev.event_id || '');
                     const evTicker = _escAlertHtml(String(ev.ticker || '').trim().toUpperCase());
                     const evMsg = _escAlertHtml(_stripRuleIds(ev.message || `${ev.ticker || ''} triggered`));
+                    if (ev.source === 'news_monitor') {
+                        alertsHtml += _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg);
+                        alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}`);
+                        _notifyNewAlertEvent(ev);
+                        return;
+                    }
                     alertsHtml += `<div class="alert-item ${sev}" data-event-id="${evId}" data-ticker="${evTicker}"><span>${icon} ${evMsg}</span><button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
                     alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}`);
                     _notifyNewAlertEvent(ev);
@@ -2100,6 +2106,127 @@ function _notifyNewAlertEvent(ev) {
     } catch (_) { /* ignore audio context restrictions */ }
 }
 
+// ─── News alert monitor (macro / policy / 8-K / stock headlines) ───
+const NEWS_CATEGORY_LABELS = { macro: 'MACRO', political: 'POLICY', sec_filing: '8-K', stock: 'STOCK', sector: 'SECTOR' };
+let _newsMonitorStateCache = null;
+
+function _safeHttpUrl(raw) {
+    const s = String(raw || '').trim();
+    return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
+}
+
+function _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg) {
+    const catKey = Object.prototype.hasOwnProperty.call(NEWS_CATEGORY_LABELS, ev.news_category) ? ev.news_category : 'sector';
+    const pill = `<span class="news-cat-pill ${catKey}" title="${_escAlertHtml(ev.feed || 'News')}">${NEWS_CATEGORY_LABELS[catKey]}</span>`;
+    const url = _safeHttpUrl(ev.url);
+    const link = url
+        ? `<a class="news-source-link" href="${_escAlertHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open source: ${_escAlertHtml(ev.feed || 'article')}">↗</a>`
+        : '';
+    const torque = Number.isFinite(Number(ev.torque_score)) ? ` title="Torque ${Number(ev.torque_score)}/10${ev.direction ? ` · ${_escAlertHtml(ev.direction)}` : ''}"` : '';
+    return `<div class="alert-item ${sev} news-alert" data-event-id="${evId}" data-ticker="${evTicker}">${pill}<span${torque}>📰 ${evMsg}</span>${link}<button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
+}
+
+function renderNewsMonitorStatus(nm) {
+    if (!nm || typeof nm !== 'object') return;
+    _newsMonitorStateCache = nm;
+    const cfg = nm.config || {};
+    const toggleBtn = document.getElementById('news-monitor-toggle-btn');
+    const intervalSel = document.getElementById('news-monitor-interval-select');
+    const statusText = document.getElementById('news-monitor-status-text');
+    const hitsEl = document.getElementById('news-monitor-hits');
+    const enabled = Boolean(cfg.enabled);
+    if (toggleBtn) {
+        toggleBtn.textContent = enabled ? 'ON' : 'OFF';
+        toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        toggleBtn.classList.toggle('active', enabled);
+    }
+    if (intervalSel && cfg.interval_sec && document.activeElement !== intervalSel) intervalSel.value = String(cfg.interval_sec);
+    if (statusText) {
+        const last = nm.last_poll || {};
+        const scorer = nm.api_key_configured && cfg.use_llm !== false ? 'Gemini free tier' : 'local rules (no API key)';
+        let txt;
+        if (last.status === 'SKIPPED' && last.skipped_reason) txt = `Idle (${last.skipped_reason.replace(/_/g, ' ')})`;
+        else if (last.finished_at_utc) txt = `Last check ${new Date(last.finished_at_utc).toLocaleTimeString()} · ${Number(last.new || 0)} new · ${Number(last.alerts_emitted || 0)} alerts`;
+        else txt = enabled ? 'Waiting for first check…' : 'Off — headlines are not being checked';
+        const errN = last.feed_errors ? Object.keys(last.feed_errors).length : 0;
+        statusText.textContent = `${txt} · scoring: ${scorer}${errN ? ` · ${errN} feed(s) unreachable` : ''}`;
+    }
+    if (hitsEl) {
+        const hits = Array.isArray(nm.recent_hits) ? nm.recent_hits.slice(0, 6) : [];
+        if (!hits.length) {
+            hitsEl.innerHTML = '<span class="empty-msg">No market-moving headlines yet.</span>';
+        } else {
+            hitsEl.innerHTML = hits.map((h) => {
+                const catKey = Object.prototype.hasOwnProperty.call(NEWS_CATEGORY_LABELS, h.category) ? h.category : 'sector';
+                const url = _safeHttpUrl(h.url);
+                const text = _escAlertHtml(h.one_line_summary || h.title || '');
+                const body = url ? `<a href="${_escAlertHtml(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+                const tks = Array.isArray(h.affected_tickers) && h.affected_tickers.length ? ` <span class="news-hit-tickers">${_escAlertHtml(h.affected_tickers.slice(0, 3).join(', '))}</span>` : '';
+                return `<div class="news-hit-row"><span class="news-cat-pill ${catKey}">${NEWS_CATEGORY_LABELS[catKey]}</span><span class="news-hit-torque" title="Torque score (1-10)">${Number(h.torque_score) || '–'}</span><span class="news-hit-text">${body}${tks}</span></div>`;
+            }).join('');
+        }
+    }
+}
+
+async function saveNewsMonitorConfig(overrides = {}) {
+    const intervalSel = document.getElementById('news-monitor-interval-select');
+    const statusEl = document.getElementById('alerts-panel-status');
+    const payload = { interval_sec: intervalSel ? Number(intervalSel.value) : 900, ...overrides };
+    try {
+        const res = await fetch(`${API_BASE}/news_alerts/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        if (data.news_monitor) renderNewsMonitorStatus(data.news_monitor);
+    } catch (e) {
+        showFeedback(null, '', e.message || 'Failed to update news alerts', true, statusEl);
+    }
+}
+
+async function runNewsMonitorNow() {
+    const btn = document.getElementById('news-monitor-run-btn');
+    const statusEl = document.getElementById('alerts-panel-status');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch(`${API_BASE}/news_alerts/run`, { method: 'POST' });
+        const data = await res.json();
+        if (data.news_monitor) renderNewsMonitorStatus(data.news_monitor);
+        const out = data.outcome || {};
+        if (out.status === 'OK' || out.status === 'DEGRADED') {
+            showFeedback(null, '', `Checked ${Number(out.fetched || 0)} headline(s): ${Number(out.new || 0)} new, ${Number(out.alerts_emitted || 0)} alerts.`, false, statusEl);
+        } else {
+            showFeedback(null, '', out.skipped_reason || 'News check did not run.', true, statusEl);
+        }
+        pollData();
+    } catch (e) {
+        showFeedback(null, '', e.message || 'News check failed.', true, statusEl);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+const _newsToggleBtn = document.getElementById('news-monitor-toggle-btn');
+if (_newsToggleBtn) _newsToggleBtn.addEventListener('click', () => saveNewsMonitorConfig({ enabled: !(_newsMonitorStateCache && _newsMonitorStateCache.config && _newsMonitorStateCache.config.enabled) }));
+const _newsIntervalSel = document.getElementById('news-monitor-interval-select');
+if (_newsIntervalSel) _newsIntervalSel.addEventListener('change', () => saveNewsMonitorConfig());
+const _newsRunBtn = document.getElementById('news-monitor-run-btn');
+if (_newsRunBtn) _newsRunBtn.addEventListener('click', runNewsMonitorNow);
+
+// Refresh the news panel while the Alerts view is on screen (fired alerts arrive via pollData()).
+setInterval(async () => {
+    const view = document.getElementById('view-alerts');
+    if (document.visibilityState !== 'visible' || !view || view.hidden) return;
+    try {
+        const res = await fetch(`${API_BASE}/news_alerts`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.news_monitor) renderNewsMonitorStatus(data.news_monitor);
+    } catch (e) { /* offline: keep last state */ }
+}, 60000);
+
 function renderAlertRules(rules) {
     const container = document.getElementById('alerts-rules-container');
     const countPill = document.getElementById('alerts-active-count');
@@ -2191,6 +2318,7 @@ async function fetchAlertsAndSentinel() {
         const data = await res.json();
         if (Array.isArray(data.rules)) renderAlertRules(data.rules);
         if (data.sentinel) renderSentinelStatus(data.sentinel);
+        if (data.news_monitor) renderNewsMonitorStatus(data.news_monitor);
     } catch (e) { console.error('Failed to load alerts & sentinel status:', e); }
 }
 
@@ -3351,6 +3479,7 @@ window._briefActionClick = _briefActionClick;
 function renderActionBrief(state, analytics) {
     const listEl = document.getElementById('action-brief-list');
     if (!listEl) return;
+    renderUniverseCatalysts();
     const st = state && typeof state === 'object' ? state : (_lastRenderState || {});
     const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
     const tickers = Array.isArray(st.tickers) ? st.tickers : [];
@@ -3526,6 +3655,93 @@ function _scoutSectorMatches(candidateSector, filterVal) {
     return Array.isArray(children) && children.some((c) => c.toLowerCase() === cand.toLowerCase());
 }
 
+// ─── Colab News & Earnings Digest (Stage 3): Stock Finder lines, Today's catalysts, Research meta ───
+let _lastNewsDigest = null;
+const NEWS_CATALYST_LABELS = {
+    earnings: 'Earnings', guidance: 'Guidance', sec_filing: 'SEC filing', analyst: 'Analyst call',
+    macro_sector: 'Macro / sector', product_contract: 'Product / contract', none: 'No clear catalyst',
+};
+
+function _digestEntry(sym) {
+    const t = _lastNewsDigest && _lastNewsDigest.tickers;
+    return t && Object.prototype.hasOwnProperty.call(t, sym) ? t[sym] : null;
+}
+
+function _sentimentPillHtml(val) {
+    const n = Number(val);
+    if (val === null || val === undefined || !Number.isFinite(n)) return '';
+    const cls = n >= 0.15 ? 'pos' : (n <= -0.15 ? 'neg' : 'neu');
+    const word = cls === 'pos' ? 'Positive' : (cls === 'neg' ? 'Negative' : 'Neutral');
+    return `<span class="digest-sent-pill ${cls}" title="News sentiment ${n.toFixed(2)} (−1 to +1)">${word} ${n >= 0 ? '+' : ''}${n.toFixed(2)}</span>`;
+}
+
+function _newsDigestLineHtml(sym) {
+    const e = _digestEntry(sym);
+    if (!e) return '';
+    const text = e.one_line_summary || e.top_headline;
+    if (!text) return '';
+    const sent = e.sentiment_score != null ? e.sentiment_score : e.finbert_sentiment;
+    return `<div class="digest-line">${_sentimentPillHtml(sent)} <span>${_escAlertHtml(text)}</span></div>`;
+}
+
+async function fetchNewsDigest() {
+    try {
+        const res = await fetch(`${API_BASE}/colab/artifacts/news_digest`);
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (!payload || !payload.data || typeof payload.data !== 'object') return;
+        _lastNewsDigest = { ...payload.data, _stale: Boolean(payload.freshness && payload.freshness.stale) };
+        renderScoutRankingsModal();
+        renderUniverseCatalysts();
+    } catch (_) {}
+}
+
+function renderNewsDigestMeta(status) {
+    const el = document.getElementById('colab-news-digest-meta');
+    if (!el) return;
+    if (!status || !status.loaded) {
+        el.textContent = 'News digest: not run yet';
+        el.className = 'colab-digest-meta';
+        return;
+    }
+    const fr = status.freshness || {};
+    const age = Number.isFinite(Number(fr.age_hours)) && fr.age_hours !== null ? `${Number(fr.age_hours).toFixed(1)}h ago` : 'age unknown';
+    const model = (_lastNewsDigest && _lastNewsDigest.model_used) || '';
+    el.textContent = `News digest: ${fr.stale ? 'Stale' : 'Fresh'} · ${age} · ${Number(status.item_count || 0)} tickers${model ? ` · ${model}` : ''}`;
+    el.className = `colab-digest-meta ${fr.stale ? 'is-stale' : 'is-fresh'}`;
+}
+
+function renderUniverseCatalysts() {
+    const box = document.getElementById('universe-catalysts');
+    const list = document.getElementById('universe-catalysts-list');
+    const meta = document.getElementById('universe-catalysts-meta');
+    if (!box || !list) return;
+    const tickers = _lastNewsDigest && _lastNewsDigest.tickers ? _lastNewsDigest.tickers : null;
+    if (!tickers) { box.hidden = true; return; }
+    const positions = (_lastQuantAnalytics && Array.isArray(_lastQuantAnalytics.positions)) ? _lastQuantAnalytics.positions : [];
+    const held = new Set(positions.map((p) => String(p.ticker || '').toUpperCase()).filter(Boolean));
+    const focus = new Set([...held, ...(_currentWatchlistSet || [])]);
+    const sentOf = (e) => Number(e.sentiment_score != null ? e.sentiment_score : e.finbert_sentiment) || 0;
+    const rows = [...focus]
+        .filter((sym) => tickers[sym] && (tickers[sym].one_line_summary || tickers[sym].top_headline))
+        .map((sym) => ({ sym, e: tickers[sym], s: sentOf(tickers[sym]) }))
+        .sort((a, b) => (Number(held.has(b.sym)) - Number(held.has(a.sym))) || (Math.abs(b.s) - Math.abs(a.s)) || a.sym.localeCompare(b.sym))
+        .slice(0, 6);
+    if (!rows.length) { box.hidden = true; return; }
+    box.hidden = false;
+    if (meta) {
+        const gen = _lastNewsDigest.generated_at_utc ? String(_lastNewsDigest.generated_at_utc).replace('T', ' ').replace('Z', ' UTC') : '';
+        meta.textContent = `${_lastNewsDigest._stale ? 'Stale · ' : ''}${gen}`;
+    }
+    list.innerHTML = rows.map(({ sym, e }) => {
+        const cat = Object.prototype.hasOwnProperty.call(NEWS_CATALYST_LABELS, e.catalyst_type) ? NEWS_CATALYST_LABELS[e.catalyst_type] : '';
+        const tone = e.earnings_call_tone && e.earnings_call_tone !== 'n/a' ? `Earnings tone: ${_escAlertHtml(e.earnings_call_tone)}` : '';
+        const tags = [cat, tone].filter(Boolean).join(' · ');
+        return `<div class="uc-row"><strong class="uc-sym">${_escAlertHtml(sym)}</strong>${_sentimentPillHtml(e.sentiment_score != null ? e.sentiment_score : e.finbert_sentiment)}<span class="uc-text">${_escAlertHtml(e.one_line_summary || e.top_headline)}${tags ? ` <em class="uc-tags">${tags}</em>` : ''}</span></div>`;
+    }).join('');
+}
+window.renderUniverseCatalysts = renderUniverseCatalysts;
+
 function renderScoutRankingsModal() {
     const tbody = document.getElementById('scout-rankings-tbody');
     const sectorSel = document.getElementById('scout-modal-sector-filter');
@@ -3638,6 +3854,7 @@ function renderScoutRankingsModal() {
                 <td class="scout-notes-cell">
                     <div><span class="scout-cluster-pill">${cluster}</span></div>
                     <div>${rationale}</div>
+                    ${_newsDigestLineHtml(rawSym)}
                 </td>
                 <td>
                     <div class="scout-action-cell">
@@ -3851,6 +4068,10 @@ async function fetchColabMcpStatus() {
         if (data && data.artifacts && data.artifacts.backtest_evidence && data.artifacts.backtest_evidence.loaded) {
             await fetchBacktestEvidence();
         }
+        if (data && data.artifacts && data.artifacts.news_digest && data.artifacts.news_digest.loaded) {
+            await fetchNewsDigest();
+        }
+        renderNewsDigestMeta(data && data.artifacts ? data.artifacts.news_digest : null);
     } catch (_) {}
 }
 
@@ -4028,6 +4249,8 @@ if (dColabVolBtn) dColabVolBtn.addEventListener('click', () => launchColabJob('v
 if (dColabScoutBtn) dColabScoutBtn.addEventListener('click', () => launchColabJob('quant_scout', dColabScoutBtn));
 if (dColabSecBtn) dColabSecBtn.addEventListener('click', () => launchColabJob('sec_nlp', dColabSecBtn));
 if (dColabBtBtn) dColabBtBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabBtBtn));
+const dColabNewsDigestBtn = document.getElementById('colab-run-news-digest-btn');
+if (dColabNewsDigestBtn) dColabNewsDigestBtn.addEventListener('click', () => launchColabJob('news_digest', dColabNewsDigestBtn));
 if (dColabScoutRefreshBtn) dColabScoutRefreshBtn.addEventListener('click', () => fetchQuantScoutCandidates());
 const dScoutModalSectorSel = document.getElementById('scout-modal-sector-filter');
 const dScoutModalLimitSel = document.getElementById('scout-modal-limit-select');

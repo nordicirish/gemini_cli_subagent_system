@@ -5,7 +5,9 @@ import asyncio
 import threading
 import time
 from decimal import Decimal
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
+
+from audit_logger import redact_secrets
 
 from atomic_io import (
     atomic_write_json,
@@ -216,6 +218,23 @@ def read_decision_log(limit: int = 10) -> str:
         return json.dumps(data, separators=(",", ":"), default=str)
     except Exception as e:
         return f"Error reading decision log: {str(e)}"
+
+
+def search_trade_memory(query: str, ticker: str = "", top_k: int = 5) -> str:
+    """
+    Local semantic search over trade lessons and past Council decisions (e.g. "last time NVDA was
+    overheated near HOD"). Returns at most ~3,000 chars of the best-matching lessons/decisions with
+    rule codes, dates and tickers. Strictly read-only and 100% local (nothing leaves this machine).
+    """
+    try:
+        try:
+            from lesson_memory import search_trade_memory as _search
+        except ImportError:
+            from python.lesson_memory import search_trade_memory as _search
+        res = _search(str(query or ""), ticker=(str(ticker).strip() or None) if ticker else None, top_k=top_k)
+        return json.dumps(res, separators=(",", ":"), ensure_ascii=False, default=str)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": f"Error searching trade memory: {str(e)[:200]}", "results": []})
 
 
 def intercept_and_log_decision(data_input) -> None:
@@ -585,6 +604,19 @@ GLOBAL_TOOL_REGISTRY.register(
 )
 
 GLOBAL_TOOL_REGISTRY.register(
+    name="search_trade_memory",
+    func=search_trade_memory,
+    description="Local semantic search over trade lessons and past Council decisions (read-only, bounded ~3,000 chars).",
+    classification="READ",
+    required_permission="read_lessons",
+    requires_human_approval=False,
+    allowed_roles=ALL_VALID_ROLES,
+    affects_financial_state=False,
+    parameters={"query": str, "ticker": str, "top_k": int},
+    target_resource="cache/lesson_memory_index.json",
+)
+
+GLOBAL_TOOL_REGISTRY.register(
     name="update_rules",
     func=update_rules,
     description="Updates canonical rules.md. Requires explicit local owner confirmation.",
@@ -679,6 +711,62 @@ GLOBAL_TOOL_REGISTRY.register(
 )
 
 
+NEWS_DIGEST_COUNCIL_MAX = 25
+_NEWS_DIGEST_COUNCIL_FIELDS = ("one_line_summary", "sentiment_score", "catalyst_type", "earnings_call_tone", "llm_reviewed")
+
+
+def _council_focus_tickers(cache_dir: Optional[str] = None) -> list:
+    """Held + watchlist + top Stock Finder tickers (symbols only), in priority order."""
+    syms: list = []
+    try:
+        service = get_persistence_service()
+        for pos in (service.get_portfolio_basket() or {}).get("portfolio", []) or []:
+            if isinstance(pos, dict) and float(pos.get("shares") or 0) > 0:
+                syms.append(str(pos.get("ticker") or "").strip().upper())
+        syms.extend(str(w or "").strip().upper() for w in (service.get_watchlist() or []))
+    except Exception:
+        pass
+    try:
+        scout = load_colab_artifact("quant_scout", cache_dir=cache_dir) or {}
+        syms.extend(str(c.get("ticker") or "").upper() for c in (scout.get("candidates") or [])[:15] if isinstance(c, dict))
+    except Exception:
+        pass
+    return [s for s in dict.fromkeys(syms) if s]
+
+
+def _compact_news_digest(data: Dict[str, Any], sym: str, cache_dir: Optional[str]) -> Dict[str, Any]:
+    """Read-only Council projection of the 500+ ticker digest: focus names (or one ticker) only."""
+    tickers = data.get("tickers") if isinstance(data.get("tickers"), dict) else {}
+    focus = [sym] if sym else _council_focus_tickers(cache_dir)
+    if not sym:
+        # Add the strongest LLM-reviewed universe movers after the focus names.
+        movers = sorted(
+            (t for t, e in tickers.items() if isinstance(e, dict) and e.get("llm_reviewed") and t not in focus),
+            key=lambda t: (-abs(float(tickers[t].get("sentiment_score") or 0.0)), t),
+        )
+        focus = focus + movers[:10]
+    projected: Dict[str, Any] = {}
+    for t in focus:
+        e = tickers.get(t)
+        if not isinstance(e, dict):
+            continue
+        row = {k: e[k] for k in _NEWS_DIGEST_COUNCIL_FIELDS if k in e}
+        row.setdefault("one_line_summary", e.get("top_headline"))
+        row.setdefault("sentiment_score", e.get("finbert_sentiment"))
+        row["headline_count"] = e.get("headline_count")
+        projected[t] = row
+        if len(projected) >= NEWS_DIGEST_COUNCIL_MAX:
+            break
+    return {
+        "schema_version": data.get("schema_version"),
+        "generated_at_utc": data.get("generated_at_utc"),
+        "model_used": data.get("model_used"),
+        "universe_size": data.get("universe_size"),
+        "tickers_total": len(tickers),
+        "tickers": projected,
+    }
+
+
 def read_colab_quant_signals(
     artifact_type: str = "all",
     ticker: str = "",
@@ -686,7 +774,8 @@ def read_colab_quant_signals(
 ) -> str:
     """
     Strictly read-only (<1ms) lookup of cached Google Colab quant artifacts
-    (`vol_surface`, `quant_scout`, `sec_nlp`, `backtest_evidence`) with TTL freshness.
+    (`vol_surface`, `quant_scout`, `sec_nlp`, `backtest_evidence`, `news_digest`) with TTL freshness.
+    `news_digest` is projected to held / watchlist / top-ranked names (<= 25) so 500+ tickers never flood the prompt.
     Never triggers remote Colab execution and never mutates context/rules.
     """
     norm_type = str(artifact_type or "all").strip().lower()
@@ -706,7 +795,9 @@ def read_colab_quant_signals(
         st = get_artifact_status(atype, cache_dir=cache_dir)
         data = load_colab_artifact(atype, cache_dir=cache_dir)
         filtered = data
-        if isinstance(data, dict) and sym:
+        if atype == "news_digest" and isinstance(data, dict):
+            filtered = _compact_news_digest(data, sym, cache_dir)
+        elif isinstance(data, dict) and sym:
             if "tickers" in data and isinstance(data["tickers"], dict):
                 filtered = {**data, "tickers": ({sym: data["tickers"][sym]} if sym in data["tickers"] else {})}
             elif "candidates" in data and isinstance(data["candidates"], list):
@@ -737,7 +828,7 @@ def read_colab_quant_signals(
 GLOBAL_TOOL_REGISTRY.register(
     name="read_colab_quant_signals",
     func=read_colab_quant_signals,
-    description="Reads cached Google Colab quant artifacts (vol_surface, quant_scout, sec_nlp, backtest_evidence) strictly read-only (<1ms).",
+    description="Reads cached Google Colab quant artifacts (vol_surface, quant_scout, sec_nlp, backtest_evidence, news_digest) strictly read-only (<1ms).",
     classification="READ",
     required_permission="read_market",
     requires_human_approval=False,

@@ -94,6 +94,7 @@ from portfolio_proposals import (
 try:
     from alert_monitor import ALERT_MONITOR, extract_hold_tickers_from_chat, extract_triggers_from_chat
     from alert_sentinel import ALERT_SENTINEL
+    from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
     from decision_backtester import backtest_decision_log, extract_chat_recommendations
     from improvement_proposals import (
@@ -109,6 +110,7 @@ try:
 except ImportError:
     from python.alert_monitor import ALERT_MONITOR, extract_hold_tickers_from_chat, extract_triggers_from_chat
     from python.alert_sentinel import ALERT_SENTINEL
+    from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
     from python.decision_backtester import backtest_decision_log, extract_chat_recommendations
     from python.improvement_proposals import (
@@ -2021,6 +2023,7 @@ def discard_improvement_proposal(proposal_id: str):
 def get_alerts():
     payload = ALERT_MONITOR.get_dashboard_payload()
     payload["sentinel"] = ALERT_SENTINEL.get_status()
+    payload["news_monitor"] = NEWS_ALERT_MONITOR.get_status()
     return payload
 
 
@@ -2089,6 +2092,105 @@ def run_alert_sentinel_now():
         "status": "success" if outcome.get("status") == "OK" else outcome.get("status", "DEGRADED"),
         "outcome": outcome,
         "sentinel": ALERT_SENTINEL.get_status(),
+        "alerts": ALERT_MONITOR.get_dashboard_payload(),
+    }
+
+
+@app.get("/api/memory/search")
+def search_trade_memory_endpoint(q: str = "", ticker: str = "", k: int = 5, include_decisions: bool = True):
+    """Read-only local semantic search over trade lessons + decision log (loopback only, no egress)."""
+    if not str(q or "").strip() and not str(ticker or "").strip():
+        return JSONResponse({"status": "error", "detail": "Provide q and/or ticker."}, status_code=422)
+    try:
+        from lesson_memory import search_trade_memory as _search_memory
+    except ImportError:
+        from python.lesson_memory import search_trade_memory as _search_memory
+    res = _search_memory(q, ticker=ticker or None, top_k=k, include_decisions=include_decisions)
+    if res.get("status") != "ok":
+        return JSONResponse({"status": "error", "detail": res.get("error") or "Memory search failed."}, status_code=503)
+    return res
+
+
+def _news_watch_context() -> Dict[str, Any]:
+    """Local-only ticker context for the news monitor: symbols + public company names/CIKs.
+    Never includes shares, WAC, or cash; this never leaves the process."""
+    held: List[str] = []
+    watch: List[str] = []
+    try:
+        service = get_persistence_service()
+        for pos in (service.get_portfolio_basket() or {}).get("portfolio", []) or []:
+            if isinstance(pos, dict):
+                try:
+                    if float(pos.get("shares") or 0) > 0:
+                        held.append(str(pos.get("ticker") or "").strip().upper())
+                except (TypeError, ValueError):
+                    continue
+        watch = [str(w or "").strip().upper() for w in (service.get_watchlist() or [])]
+    except Exception:
+        pass
+    names: Dict[str, str] = {}
+    ciks: Dict[str, str] = {}
+    try:
+        with open(os.path.join("cache", "sec_edgar_cache.json"), "r", encoding="utf-8") as _f:
+            sec_cache = json.load(_f) or {}
+        cik_map = sec_cache.get("cik_map") or {}
+        cached = sec_cache.get("tickers") or {}
+        for sym in set(held) | set(watch):
+            if sym in cik_map:
+                ciks[str(cik_map[sym])] = sym
+            nm = ((cached.get(sym) or {}).get("result") or {}).get("company_name")
+            if nm:
+                names[sym] = str(nm)
+    except Exception:
+        pass
+    return {"held": held, "watch": watch, "names": names, "ciks": ciks}
+
+
+def _finnhub_key() -> Optional[str]:
+    key = (os.environ.get("FINNHUB_API_KEY") or "").strip()
+    if key:
+        return key
+    try:
+        import fetch_stocks as _fs
+        return (str(getattr(_fs, "FINNHUB_API_KEY", "") or "").strip()) or None
+    except Exception:
+        return None
+
+
+NEWS_ALERT_MONITOR.set_watch_context_provider(_news_watch_context)
+NEWS_ALERT_MONITOR.set_finnhub_key_loader(_finnhub_key)
+
+
+@app.get("/api/news_alerts")
+def get_news_alerts():
+    """News monitor config, last poll status, and recent deduplicated news hits (read-only)."""
+    return {"status": "success", "news_monitor": NEWS_ALERT_MONITOR.get_status()}
+
+
+@app.post("/api/news_alerts/config")
+async def update_news_alerts_config(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Invalid news alert config JSON"}, status_code=422)
+    if not isinstance(body, dict):
+        return JSONResponse({"status": "error", "detail": "Config must be a JSON object."}, status_code=422)
+    try:
+        status = NEWS_ALERT_MONITOR.update_config(body, persist=True)
+    except ValueError as ve:
+        return JSONResponse({"status": "error", "detail": str(ve)}, status_code=422)
+    framework.log(f"[NewsMonitor] Config updated (enabled={status['config']['enabled']}, every {status['config']['interval_sec']}s).")
+    return {"status": "success", "news_monitor": status}
+
+
+@app.post("/api/news_alerts/run")
+def run_news_alerts_now():
+    """Manual on-demand poll (ignores the extended-hours window)."""
+    outcome = NEWS_ALERT_MONITOR.run_once(force=True)
+    return {
+        "status": "success" if outcome.get("status") in ("OK", "DEGRADED") else outcome.get("status", "DEGRADED"),
+        "outcome": outcome,
+        "news_monitor": NEWS_ALERT_MONITOR.get_status(),
         "alerts": ALERT_MONITOR.get_dashboard_payload(),
     }
 
@@ -2609,6 +2711,9 @@ def main() -> int:
         ALERT_SENTINEL.set_snapshot_provider(fetch_stocks.get_global_state_snapshot)
         ALERT_SENTINEL.set_log_callback(framework.log)
         ALERT_SENTINEL.start()
+        # Opt-in news poller: the thread idles until enabled from the Alerts view.
+        NEWS_ALERT_MONITOR.set_log_callback(framework.log)
+        NEWS_ALERT_MONITOR.start()
         # Cloud sync daemon removed — GDrive Decoupling Guardrail (ANTIGRAVITY v11.03)
     except Exception as e:
         print(f"Failed to compile master document: {e}")

@@ -240,6 +240,7 @@ def build_agent_runtime(
             tools.read_decision_log,
             tools.run_decision_backtest,
             tools.read_trade_lessons,
+            tools.search_trade_memory,
             tools.update_trade_lessons,
             tools.perform_web_forensic_search,
         ],
@@ -248,7 +249,7 @@ def build_agent_runtime(
         name="Review Engine",
         file_path="engine_instructions/post_trade_review.md",
         mode="FAST",
-        agent_tools=[tools.read_decision_log, tools.run_decision_backtest, tools.read_trade_lessons],
+        agent_tools=[tools.read_decision_log, tools.run_decision_backtest, tools.read_trade_lessons, tools.search_trade_memory],
     )
     bullish_advocate = framework.create_agent_tool(
         name="Bullish Advocate",
@@ -260,13 +261,13 @@ def build_agent_runtime(
         name="Red Team Pessimist",
         file_path="engine_instructions/red_team_gem.md",
         mode="THINKING",
-        agent_tools=[tools.perform_web_forensic_search],
+        agent_tools=[tools.perform_web_forensic_search, tools.search_trade_memory],
     )
     neutral_structuralist = framework.create_agent_tool(
         name="Neutral Structuralist",
         file_path="engine_instructions/neutral_gem.md",
         mode="GEMMA",
-        agent_tools=[tools.perform_web_forensic_search],
+        agent_tools=[tools.perform_web_forensic_search, tools.search_trade_memory],
     )
 
     # Strictly read-only deliberative council members (Stage 3.3.1 guardrail)
@@ -298,6 +299,7 @@ def build_agent_runtime(
         tools.update_trade_lessons,
         tools.get_market_data,
         tools.read_decision_log,
+        tools.search_trade_memory,
         tools.run_decision_backtest,
         tools.fetch_sec_filings,
         tools.read_colab_quant_signals,

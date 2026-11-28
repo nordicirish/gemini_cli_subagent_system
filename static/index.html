@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=18.91">
+    <link rel="stylesheet" href="styles.css?v=18.93">
     <link rel="stylesheet" href="modern_ui.css?v=18.66">
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
@@ -157,6 +157,13 @@
             </div>
             <div id="action-brief-list" class="action-brief-list">
                 <div class="action-brief-empty">Scanning portfolio, filings, and market breadth…</div>
+            </div>
+            <div id="universe-catalysts" class="universe-catalysts" hidden>
+                <div class="uc-header">
+                    <span class="uc-title" title="From the cloud News &amp; Earnings Digest (read-only)">📰 Universe Catalysts &amp; Earnings Tone</span>
+                    <span id="universe-catalysts-meta" class="uc-meta"></span>
+                </div>
+                <div id="universe-catalysts-list" class="uc-list"></div>
             </div>
         </section>
 
@@ -612,6 +619,30 @@
                                 title="Run Sentinel Trigger Tune Now">⚡ Tune Triggers Now</button>
                             <div id="sentinel-status-text" class="sentinel-status-meta">Sentinel idle (Local deterministic ready)</div>
                         </div>
+
+                        <div class="sentinel-control-box news-monitor-box">
+                            <div class="sentinel-header-row">
+                                <span class="sentinel-title"
+                                    title="Checks Fed, White House, trade-policy, SEC 8-K and your tickers' headlines; only market-moving items raise an alert">📰 News alerts</span>
+                                <button id="news-monitor-toggle-btn" type="button" class="sentinel-toggle-btn"
+                                    aria-pressed="false">OFF</button>
+                            </div>
+                            <div class="sentinel-config-row">
+                                <label for="news-monitor-interval-select" class="sentinel-check-label">Check every</label>
+                                <select id="news-monitor-interval-select" title="News check cadence"
+                                    style="width: 64px; flex: 0 0 auto;">
+                                    <option value="300">5m</option>
+                                    <option value="600">10m</option>
+                                    <option value="900" selected>15m</option>
+                                    <option value="1200">20m</option>
+                                    <option value="1800">30m</option>
+                                </select>
+                            </div>
+                            <button id="news-monitor-run-btn" type="button" class="alert-action-btn full"
+                                title="Check news feeds now">📰 Check News Now</button>
+                            <div id="news-monitor-status-text" class="sentinel-status-meta">Off — headlines are not being checked</div>
+                            <div id="news-monitor-hits" class="news-monitor-hits" aria-live="polite"></div>
+                        </div>
                         <div id="alerts-panel-status" class="status-message inline-feedback" style="margin-top: 6px;">
                         </div>
                     </div>
@@ -657,7 +688,10 @@
                                         title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">📑 Filing Risk</button>
                                     <button id="colab-run-walk-forward-btn" type="button" class="glow-btn outline mini"
                                         title="Run Walk-Forward Historical Strategy Backtester on Colab MCP">📊 Strategy Check</button>
+                                    <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
+                                        title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">📰 Run News &amp; Earnings Digest (L4)</button>
                                 </div>
+                                <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
                                 <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
                                     <input type="checkbox" id="colab-sec-use-llm-toggle"> Deeper AI review of filings (slower; needs a cloud GPU)
                                 </label>
@@ -914,7 +948,7 @@
     </div>
 
     <script src="portfolio.js?v=18.65"></script>
-    <script src="app.js?v=19.04"></script>
+    <script src="app.js?v=19.06"></script>
     <script src="modern_ui.js?v=18.70"></script>
 </body>
 

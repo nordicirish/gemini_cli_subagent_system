@@ -102,8 +102,8 @@ Five client-side workspace views (vanilla JS view switching; every panel keeps i
    - Clicking a row opens the 1-minute Lightweight Chart modal with the **Stock Inspector** strip (Price, Day %, VWAP side, rVol, RSI, ATR %, Dealer (GEX), Signal + **Set alert** / **Ask Council**), auto/3-point Fib HUD, and Execution Ticket link.
 2. **Portfolio:** read-only **Positions** table from `/api/analytics` (shares, EUR avg cost, USD price/value, unrealized P&L, weight, Trade plan), holdings & cash editor with draft-row protection, watchlist with **🎯 Scan Watchlist**, and **Portfolio health & trim plan** (strategy permissibility, risk guards, tranches, decision backtest).
 3. **Opportunities:** Colab **Stock Finder (500+)** with `📊 Top 20+ Table` rankings modal and `+ Watch`, plus **Sector Themes** scouting.
-4. **Alerts:** full active-alert list with acknowledge, price/indicator trigger quick-add, and **Auto-tune alerts** (AlertSentinel; engine selector under *Engine settings*).
-5. **Research:** Google Colab cloud research (**▶ Refresh All Cloud Insights**, Options Flow / Filing Risk / Strategy Check), read-only **Suggested Rule Tweaks** evidence pack with `📋 Copy Proposal`, and **Offline Colab Calibration (JSON)**.
+4. **Alerts:** full active-alert list with acknowledge, price/indicator trigger quick-add, **Auto-tune alerts** (AlertSentinel; engine selector under *Engine settings*), and an opt-in (off by default) **📰 News alerts** poller (Fed, White House, FDA, SEC 8-K, trade policy, Finnhub if keyed, Yahoo per ticker; interval 5–30 min, weekdays 04:00–20:00 ET by default). Tier 1 is AI-free (72h de-dup, ticker/keyword matching); only items scoring >= 6 go to the free Gemini chain on public headline text (never holdings or cash), else a local rule scorer. Alerts with torque >= 7 (>= 5 if held) get a category pill and source link.
+5. **Research:** Google Colab cloud research (**▶ Refresh All Cloud Insights**, Options Flow / Filing Risk / Strategy Check), read-only **Suggested Rule Tweaks** evidence pack with `📋 Copy Proposal`, and **Offline Colab Calibration (JSON)**. A manual **📰 Run News & Earnings Digest (L4)** job (not part of Refresh All, ~10–15 min) scores headlines for 500+ tickers with FinBERT, then summarises the top 40–60 with a 4-bit open-weight model (Gemma/Qwen; FinBERT fallback). Only ticker symbols are sent; results cache to `cache/colab_news_digest.json` (24h) and surface in Stock Finder rows, Today's Brief (**📰 Universe Catalysts & Earnings Tone**), and a compact Council view.
 - **⚙ Settings popover:** Manage tracked indices; Clear decision log (in-page confirmation).
 - **AI Council (`c`):** docked, non-modal 560px co-pilot panel with **⤢ Expand** full-screen toggle; streaming SSE deliberation (`DOMPurify` + `marked` sanitized), quick-prompt chips, read-only `/api/review`, owner-approved proposal cards, 1-click `[LESSON]` / `[TRIGGER]` actions, and verdicts labelled **AI Advisory** (never an executed order).
 
@@ -118,6 +118,10 @@ Trader-facing UI never shows internal rule IDs (`ENH_*`, `MANDATE_*`); they rema
 - `Enter` / `Shift + Enter` (in chat input) — Send message / insert newline
 
 ---
+
+### Local Trade Memory
+
+The Council tool `search_trade_memory(query, ticker, top_k)` (Orchestrator, Red Team, Neutral, Review, Post-Trade Review) does read-only semantic search over trade lessons and past decisions, 100% locally. It reads via the persistence service (SQLite) with a read-only `context/*.json` fallback and never writes them; cash/liquidity balances are redacted before indexing and results are capped at ~3,000 chars. Backend: optional `fastembed` ONNX embeddings (`pip install fastembed`, not in `requirements.txt`; default `BAAI/bge-small-en-v1.5`, override `GEM_LESSON_MEMORY_MODEL`, one-time download needs `GEM_LESSON_MEMORY_ALLOW_DOWNLOAD=1`, `GEM_LESSON_MEMORY_BACKEND=lexical` forces fallback), otherwise a deterministic TF-IDF fallback.
 
 ## Google Colab MCP Integration
 
@@ -177,6 +181,7 @@ Heavy cross-sectional and NLP computations can run on Colab GPUs via **Model Con
 | `/api/improvements` · `/{id}/apply` · `/{id}/discard` | `GET` / `POST` | Manage owner-approved rule improvement proposals |
 | `/api/save_decision_log` · `/api/clear_decision_log` | `POST` | Append or clear decision log records |
 | `/api/trade_lessons/add` | `POST` | Append a codified trade lesson entry |
+| `/api/memory/search?q=&ticker=&k=5` | `GET` | Read-only local semantic search over trade lessons and past Council decisions (loopback; index at `cache/lesson_memory_index.json`) |
 | `/api/get_settings` · `/api/save_settings` | `GET` / `POST` | Read/write persistent dashboard settings |
 | `/api/system_logs` | `GET` | SSE stream of redacted backend operational logs |
 
@@ -187,6 +192,8 @@ Heavy cross-sectional and NLP computations can run on Colab GPUs via **Model Con
 | `/api/scout_categories` · `/api/scout_sectors` · `/api/scout_config` | `GET` / `POST` | Manage active sectors, RSI ceiling, and result cap |
 | `/api/alerts` · `/{rule_id}` · `/toggle` · `/events/*` | `GET` / `POST` / `DELETE` | Manage price/indicator trigger rules and alert events |
 | `/api/alert_sentinel` · `/config` · `/run` | `GET` / `POST` | Read, configure, or trigger Low-Power Sentinel cycles |
+| `/api/news_alerts` · `/config` · `/run` | `GET` / `POST` | Read status, configure (enabled, interval 300–1800s, session filter, feeds, custom keywords, thresholds, `use_llm`), or manually run the opt-in news alert monitor |
+| `/api/colab/jobs/news_digest` | `POST` | Manual News & Earnings Digest job; options `max_llm_tickers` (1–80), `lookback_hours` (6–168), `universe_size` (10–800), `llm_model_id` (allowlisted) |
 | `/api/analytics` · `/backtest` · `/execution` · `/calendar` | `GET` | Deterministic regime, backtest, execution risk & macro calendar payloads |
 | `/api/analytics/sec/{ticker}` · `/peak/{ticker}` | `GET` | SEC 72h dilution radar & 60d intraday peak prediction for ticker |
 | `/api/calibration/export` · `/import` · `/status` | `GET` / `POST` | Export zero-secret bundle, import offline calibration JSON, or inspect status |

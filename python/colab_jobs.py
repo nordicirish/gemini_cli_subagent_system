@@ -34,6 +34,7 @@ try:
         export_colab_bundle,
         get_all_colab_artifacts_status,
         import_colab_artifact,
+        load_colab_artifact,
     )
     from colab_mcp_client import (
         ColabMCPClient,
@@ -51,6 +52,7 @@ except ImportError:
         export_colab_bundle,
         get_all_colab_artifacts_status,
         import_colab_artifact,
+        load_colab_artifact,
     )
     from python.colab_mcp_client import (
         ColabMCPClient,
@@ -102,7 +104,17 @@ JOB_SPEC: Dict[str, Dict[str, Any]] = {
         "label": "Strategy Check (Backtest)",
         "description": "Multi-year walk-forward rule parameter sweep producing read-only Protocol 06 Evidence Pack",
     },
+    # Manual / scheduled only: deliberately NOT in STARTUP_PIPELINE_ORDER so routine scans never burn L4 CUs.
+    "news_digest": {
+        "artifact_type": "news_digest",
+        "default_accelerator": "L4",
+        "worker_filename": "news_digest_worker.py",
+        "label": "News & Earnings Digest (500+)",
+        "description": "500+ ticker FinBERT headline scan + 4-bit open-weight LLM digest of top movers & earnings reporters",
+    },
 }
+
+NEWS_DIGEST_LLM_MODELS = frozenset({"google/gemma-4-26b-a4b-it", "google/gemma-4-e4b-it", "Qwen/Qwen3-8B"})
 
 JOB_TYPE_TO_ARTIFACT: Dict[str, str] = {
     k: v["artifact_type"] for k, v in JOB_SPEC.items()
@@ -133,7 +145,10 @@ def _sanitize_options(raw_options: Any) -> Dict[str, Any]:
         return {}
     if not isinstance(raw_options, dict):
         raise ValueError("options must be a JSON object.")
-    allowed = {"use_llm", "top_n", "lookback_years", "tickers", "sectors", "max_rsi"}
+    allowed = {
+        "use_llm", "top_n", "lookback_years", "tickers", "sectors", "max_rsi",
+        "max_llm_tickers", "llm_model_id", "lookback_hours", "universe_size",
+    }
     unknown = set(raw_options.keys()) - allowed
     if unknown:
         raise ValueError(f"Unknown Colab job option(s): {sorted(unknown)}")
@@ -168,6 +183,17 @@ def _sanitize_options(raw_options: Any) -> Dict[str, Any]:
         if isinstance(mr, bool) or not isinstance(mr, (int, float)) or mr < 20 or mr > 100:
             raise ValueError("options.max_rsi must be a number in [20, 100].")
         clean["max_rsi"] = float(mr)
+    for key, lo, hi in (("max_llm_tickers", 1, 80), ("lookback_hours", 6, 168), ("universe_size", 10, 800)):
+        if key in raw_options and raw_options[key] is not None:
+            iv = raw_options[key]
+            if isinstance(iv, bool) or not isinstance(iv, int) or iv < lo or iv > hi:
+                raise ValueError(f"options.{key} must be an integer in [{lo}, {hi}].")
+            clean[key] = int(iv)
+    if "llm_model_id" in raw_options and raw_options["llm_model_id"] is not None:
+        mid = str(raw_options["llm_model_id"]).strip()
+        if mid not in NEWS_DIGEST_LLM_MODELS:
+            raise ValueError(f"options.llm_model_id must be one of {sorted(NEWS_DIGEST_LLM_MODELS)}.")
+        clean["llm_model_id"] = mid
     return clean
 
 
@@ -235,6 +261,29 @@ class ColabJobManager:
         }
         if job_type == "walk_forward":
             payload["decision_log_summary"] = bundle.get("decision_log_summary", [])
+        if job_type == "news_digest":
+            # Ticker strings only: portfolio + watchlist first (priority), then cached Stock Finder ideas.
+            # No portfolio weights, shares, cash or WAC — the worker expands to the public 500+ universe.
+            priority: List[str] = []
+            try:
+                for pos in (eff_service.get_portfolio_basket() or {}).get("portfolio", []) or []:
+                    if isinstance(pos, dict) and float(pos.get("shares") or 0) > 0:
+                        priority.append(str(pos.get("ticker") or "").strip().upper())
+                priority.extend(str(w or "").strip().upper() for w in (eff_service.get_watchlist() or []))
+            except Exception:
+                priority = []
+            priority = [s for s in dict.fromkeys(priority) if s and not s.startswith("^")]
+            scout_syms: List[str] = []
+            try:
+                scout = load_colab_artifact("quant_scout", cache_dir=self.cache_dir) or {}
+                scout_syms = [str(c.get("ticker") or "") for c in scout.get("candidates", []) if isinstance(c, dict)]
+            except Exception:
+                scout_syms = []
+            bundle_syms = [s for s in bundle.get("symbols", []) if not str(s).startswith("^")]
+            merged = list(dict.fromkeys(list(options.get("tickers") or []) + priority + scout_syms + bundle_syms))
+            payload["symbols"] = merged
+            payload["priority_symbols"] = priority
+            payload.pop("portfolio_weights_pct", None)
         return sanitize_job_inputs(payload)
 
     def _update_job(self, job_id: str, **fields: Any) -> None:

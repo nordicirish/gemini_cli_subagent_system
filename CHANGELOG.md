@@ -6,6 +6,26 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ---
 
+## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
+
+### Local trade memory (`python/lesson_memory.py`, `python/tools.py`, `python/agent_factory.py`, `python/web_server.py`)
+- Local semantic search over trade lessons and past Council decisions; nothing leaves the machine. Reads via the persistence service (SQLite) with a read-only `context/*.json` fallback; never writes them. Index cached in `cache/lesson_memory_index.json`, rebuilt incrementally.
+- Optional `fastembed` ONNX embeddings (`BAAI/bge-small-en-v1.5`; `GEM_LESSON_MEMORY_MODEL`, `GEM_LESSON_MEMORY_ALLOW_DOWNLOAD=1`, `GEM_LESSON_MEMORY_BACKEND=lexical`); not in `requirements.txt`. Deterministic TF-IDF fallback otherwise.
+- Cash/liquidity balances redacted before indexing; results capped at ~3,000 chars.
+- New read-only Council tool `search_trade_memory` (Orchestrator, Red Team, Neutral, Review, Post-Trade Review) and `GET /api/memory/search`. Tests: `tests/test_lesson_memory.py`.
+
+### News alerts monitor (`python/news_alert_monitor.py`, `python/alert_monitor.py`, `python/web_server.py`, `static/app.js`, `static/index.html`)
+- Opt-in (off by default) poller; 5/10/15/20/30 min; weekdays 04:00-20:00 ET by default (`always` via config API). Feeds: Fed, White House, FDA, SEC 8-K, Google News policy queries, Finnhub (only with `FINNHUB_API_KEY`), Yahoo per ticker.
+- Tier 1 (no AI): 72h de-dup, ticker/company/filer/keyword matching, score 1-10. Tier 2: items >= 6 (max 8 per check) scored by the free Gemini chain on public text only, or a local rule scorer without a key (most policy headlines then score 6 and do not alert).
+- Alerts at torque >= 7 (>= 5 if held) show a category pill, source link and acknowledge; new "📰 News alerts" box (toggle, interval, Check News Now). Endpoints `/api/news_alerts`, `/config`, `/run`; `/api/alerts` includes `news_monitor`. Tests: `tests/test_news_alert_monitor.py`.
+
+### Cloud News & Earnings Digest (`python/colab_workers/news_digest_worker.py`, `python/colab_calibration.py`, `python/colab_jobs.py`, `python/tools.py`, `static/app.js`, `static/index.html`)
+- Manual Colab job (default L4, ~10-15 min; not in Refresh All or startup). FinBERT scores 500+ tickers; the top 40-60 are summarised by a 4-bit open-weight model (`gemma-4-26b-a4b-it` on L4, `gemma-4-e4b-it` on T4, `Qwen3-8B` fallback) within a 360 s budget, with FinBERT fallback. Symbols only are sent; output validated and cached in `cache/colab_news_digest.json` (24h).
+- `POST /api/colab/jobs/news_digest` options: `max_llm_tickers`, `lookback_hours`, `universe_size`, `llm_model_id`.
+- UI: Research button and freshness line, Stock Finder summary + sentiment, Today's Brief "Universe Catalysts & Earnings Tone"; Council reads a compact view via `read_colab_quant_signals`. Tests: `tests/test_colab_news_digest.py`.
+
+---
+
 ## [Unreleased] — Real open-weight LLM filing review (Phase 1)
 
 ### Fixed & Added (`python/colab_workers/sec_nlp_worker.py`, `python/colab_calibration.py`, `static/app.js`, `static/index.html`, `static/styles.css`)
