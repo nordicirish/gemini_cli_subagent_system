@@ -3489,8 +3489,7 @@ function renderActionBrief(state, analytics) {
 window.renderActionBrief = renderActionBrief;
 
 async function fetchQuantScoutCandidates() {
-    const listEl = document.getElementById('colab-quant-scout-list');
-    if (!listEl) return;
+    const staleEl = document.getElementById('colab-scout-stale-note');
     try {
         const res = await fetch(`${API_BASE}/colab/artifacts/quant_scout`);
         if (!res.ok) return;
@@ -3506,32 +3505,9 @@ async function fetchQuantScoutCandidates() {
             stale: Boolean(payload.freshness && payload.freshness.stale),
         };
         renderActionBrief(_lastRenderState, _lastQuantAnalytics);
-        if (!payload.loaded || !cands.length) {
-            listEl.innerHTML = '<div class="colab-scout-empty">No Stock Finder ideas loaded yet.</div>';
-            renderScoutRankingsModal();
-            return;
+        if (staleEl) {
+            staleEl.hidden = !Boolean(payload.loaded && cands.length && _lastQuantScoutMeta.stale);
         }
-        const staleBadge = _lastQuantScoutMeta.stale
-            ? '<div class="colab-scout-empty">Cached ideas are stale (past 48h refresh window).</div>'
-            : '';
-        listEl.innerHTML = staleBadge + cands.slice(0, 10).map((c) => {
-            const sym = _escAlertHtml(String(c.ticker || '').toUpperCase());
-            const sector = _escAlertHtml(String(c.sector || 'Equity'));
-            const score = Number.isFinite(Number(c.composite_score)) ? Number(c.composite_score).toFixed(1) : '—';
-            const rs3m = Number.isFinite(Number(c.rs_3m_pct)) ? Number(c.rs_3m_pct).toFixed(1) : '—';
-            const corr = Number.isFinite(Number(c.corr_to_portfolio)) ? Number(c.corr_to_portfolio).toFixed(2) : '—';
-            const cluster = _escAlertHtml(_friendlyEnum(String(c.cluster_label || '')));
-            const rationale = _escAlertHtml(String(c.rationale || ''));
-            return `
-                <div class="colab-scout-row" title="${rationale}">
-                    <div class="colab-scout-meta">
-                        <strong>${sym} · score ${score}</strong>
-                        <span title="3-month relative strength · correlation to your portfolio (lower = better diversification)">${sector} | 3m ${rs3m}% | corr ${corr}${cluster ? ` | ${cluster}` : ''}</span>
-                    </div>
-                    <button type="button" class="colab-scout-promote-btn" data-scout-ticker="${sym}">+ Watch</button>
-                </div>
-            `;
-        }).join('');
         renderScoutRankingsModal();
     } catch (_) {}
 }
@@ -3551,7 +3527,6 @@ function _scoutSectorMatches(candidateSector, filterVal) {
 }
 
 function renderScoutRankingsModal() {
-    const overlay = document.getElementById('scout-rankings-modal-overlay');
     const tbody = document.getElementById('scout-rankings-tbody');
     const sectorSel = document.getElementById('scout-modal-sector-filter');
     const limitSel = document.getElementById('scout-modal-limit-select');
@@ -3559,7 +3534,7 @@ function renderScoutRankingsModal() {
     const searchEl = document.getElementById('scout-modal-search');
     const metaEl = document.getElementById('scout-modal-meta');
     const footerEl = document.getElementById('scout-modal-footer');
-    if (!overlay || !tbody) return;
+    if (!tbody) return;
 
     const baseList = Array.isArray(_lastQuantScoutCandidates) ? _lastQuantScoutCandidates : [];
     const rankedAll = baseList.map((item, idx) => ({ ...item, _colabRank: idx + 1 }));
@@ -3675,22 +3650,19 @@ function renderScoutRankingsModal() {
 }
 
 function openScoutRankingsModal(opts = {}) {
-    const overlay = document.getElementById('scout-rankings-modal-overlay');
-    if (!overlay) return;
     const sectorSel = document.getElementById('scout-modal-sector-filter');
     const limitSel = document.getElementById('scout-modal-limit-select');
     if (limitSel && opts && opts.limit) limitSel.value = String(opts.limit);
+    _openWorkspace('opportunities', 'scout-content', 'scout-quant');
     renderScoutRankingsModal();
     if (sectorSel && opts && opts.sector) {
         sectorSel.value = String(opts.sector);
         renderScoutRankingsModal();
     }
-    openModal(overlay);
 }
 
 function closeScoutRankingsModal() {
-    const overlay = document.getElementById('scout-rankings-modal-overlay');
-    if (overlay) closeModal(overlay);
+    // Inline inside the Opportunities view; kept as a no-op for legacy callers.
 }
 
 async function promoteQuantScoutTicker(ticker, btnEl) {
@@ -4022,7 +3994,6 @@ const dColabScoutBtn = document.getElementById('colab-run-quant-scout-btn');
 const dColabSecBtn = document.getElementById('colab-run-sec-nlp-btn');
 const dColabBtBtn = document.getElementById('colab-run-walk-forward-btn');
 const dColabScoutRefreshBtn = document.getElementById('colab-refresh-scout-btn');
-const dColabScoutList = document.getElementById('colab-quant-scout-list');
 
 if (dColabRunAllBtn) dColabRunAllBtn.addEventListener('click', () => {
     _colabBannerDismissedKey = null;
@@ -4058,38 +4029,16 @@ if (dColabScoutBtn) dColabScoutBtn.addEventListener('click', () => launchColabJo
 if (dColabSecBtn) dColabSecBtn.addEventListener('click', () => launchColabJob('sec_nlp', dColabSecBtn));
 if (dColabBtBtn) dColabBtBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabBtBtn));
 if (dColabScoutRefreshBtn) dColabScoutRefreshBtn.addEventListener('click', () => fetchQuantScoutCandidates());
-if (dColabScoutList) {
-    dColabScoutList.addEventListener('click', (ev) => {
-        const btn = ev.target && ev.target.closest ? ev.target.closest('.colab-scout-promote-btn') : null;
-        if (btn) promoteQuantScoutTicker(btn.getAttribute('data-scout-ticker'), btn);
-    });
-}
-const dOpenScoutModalBtn = document.getElementById('colab-open-scout-modal-btn');
-const dCloseScoutModalBtn = document.getElementById('close-scout-rankings-modal');
-const dScoutModalOverlay = document.getElementById('scout-rankings-modal-overlay');
 const dScoutModalSectorSel = document.getElementById('scout-modal-sector-filter');
 const dScoutModalLimitSel = document.getElementById('scout-modal-limit-select');
 const dScoutModalSortSel = document.getElementById('scout-modal-sort-select');
 const dScoutModalSearch = document.getElementById('scout-modal-search');
-const dScoutModalRescanBtn = document.getElementById('scout-modal-rescan-btn');
 const dScoutModalTbody = document.getElementById('scout-rankings-tbody');
 
-if (dOpenScoutModalBtn) dOpenScoutModalBtn.addEventListener('click', () => openScoutRankingsModal());
-if (dCloseScoutModalBtn) dCloseScoutModalBtn.addEventListener('click', closeScoutRankingsModal);
-if (dScoutModalOverlay) {
-    dScoutModalOverlay.addEventListener('click', (ev) => {
-        if (ev.target === dScoutModalOverlay) closeScoutRankingsModal();
-    });
-}
 [dScoutModalSectorSel, dScoutModalLimitSel, dScoutModalSortSel].forEach((el) => {
     if (el) el.addEventListener('change', renderScoutRankingsModal);
 });
 if (dScoutModalSearch) dScoutModalSearch.addEventListener('input', renderScoutRankingsModal);
-if (dScoutModalRescanBtn) {
-    dScoutModalRescanBtn.addEventListener('click', () => {
-        launchColabJob('quant_scout', dScoutModalRescanBtn);
-    });
-}
 if (dScoutModalTbody) {
     dScoutModalTbody.addEventListener('click', (ev) => {
         const addBtn = ev.target && ev.target.closest ? ev.target.closest('.colab-scout-promote-btn') : null;
@@ -4099,7 +4048,6 @@ if (dScoutModalTbody) {
         }
         const chartBtn = ev.target && ev.target.closest ? ev.target.closest('.scout-modal-chart-btn') : null;
         if (chartBtn && typeof openChartModal === 'function') {
-            closeScoutRankingsModal();
             openChartModal(chartBtn.getAttribute('data-chart-ticker'));
         }
     });

@@ -3215,11 +3215,34 @@ td.num-col {
     min-width: 140px;
 }
 
+.scout-inline-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.scout-inline-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.scout-inline-actions .glow-btn {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .scout-modal-table-wrap {
     overflow: auto;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     flex: 1 1 auto;
+    max-height: 62vh;
 }
 
 .scout-rankings-table {
@@ -4051,6 +4074,7 @@ td.num-col {
 /* ─── UX Stage 3: workspace navigation & views ─── */
 header.glass-panel {
     position: relative;
+    z-index: 500;
 }
 
 .workspace-nav {

@@ -1147,15 +1147,14 @@ async function main() {
         assert.strictEqual(retrySentFailedOnly, true, 'Expected Retry button to send retry_failed_only=true');
     });
 
-    const openScoutModalBtn = window.document.getElementById('colab-open-scout-modal-btn');
-    const scoutModalOverlay = window.document.getElementById('scout-rankings-modal-overlay');
+    const viewOpp = window.document.getElementById('view-opportunities');
     const scoutModalTbody = window.document.getElementById('scout-rankings-tbody');
     const scoutModalSectorSel = window.document.getElementById('scout-modal-sector-filter');
     const scoutModalLimitSel = window.document.getElementById('scout-modal-limit-select');
-    const scoutModalCloseBtn = window.document.getElementById('close-scout-rankings-modal');
 
-    openScoutModalBtn.click();
-    const modalOpenedAll = scoutModalOverlay.classList.contains('active')
+    window.openScoutRankingsModal();
+    const inlineOpenedAll = !window.document.getElementById('scout-rankings-modal-overlay')
+        && viewOpp && !viewOpp.hidden && viewOpp.contains(scoutModalTbody)
         && scoutModalTbody.querySelectorAll('tr[data-scout-rank-row]').length === 2
         && scoutModalTbody.querySelectorAll('.scout-ticker-row .colab-scout-promote-btn').length === 2
         && scoutModalTbody.innerHTML.includes('SMCI')
@@ -1180,15 +1179,13 @@ async function main() {
     scoutModalLimitSel.value = '10';
     scoutModalSectorSel.dispatchEvent(new window.Event('change', { bubbles: true }));
     const resetSectorOk = scoutModalTbody.querySelectorAll('tr[data-scout-rank-row]').length === 2;
+    window.setWorkspaceView('today');
 
-    scoutModalCloseBtn.click();
-    const modalClosedOk = !scoutModalOverlay.classList.contains('active');
-    check('Scout Recommendations Modal: ranks candidates with inline Watch toggle, sector filter, limit control, and clean close', () => {
-        assert.strictEqual(modalOpenedAll, true, 'Expected Top Recommendations modal to open and render inline Watch buttons');
+    check('Inline Opportunities Table: renders inside Opportunities view with inline Watch toggle, sector filter, and limit control', () => {
+        assert.strictEqual(inlineOpenedAll, true, 'Expected inline Opportunities table inside #view-opportunities without a modal');
         assert.strictEqual(regnMarkedWatched, true, 'Clicking + Watch beside REGN should mark it ✓ Watching (.is-watched)');
         assert.strictEqual(filteredToBiotech, true, 'Expected Biotech sector filter to isolate REGN');
         assert.strictEqual(resetSectorOk, true, 'Expected ALL sector filter to restore both candidates');
-        assert.strictEqual(modalClosedOk, true, 'Close button should dismiss #scout-rankings-modal-overlay');
     });
 
     const origQuantFetch = window.fetch;
@@ -1634,6 +1631,18 @@ async function main() {
         assert.strictEqual(typeof window.copySessionReviewPayload, 'undefined');
         const cssAll = read(path.join(staticDir, 'styles.css'));
         ['gdrive-select', 'quick-action-bar', 'full-width-field'].forEach((c) => assert(!cssAll.includes(c), `dead CSS ${c} remains`));
+    });
+
+    const headerCssMatch = read(path.join(staticDir, 'styles.css')).match(/header\.glass-panel\s*\{[^}]*z-index:\s*(\d+)/);
+    const chatTopRow = window.document.querySelector('.modern-chat-header .modern-header-top');
+    const chatWinCtrls = chatTopRow && chatTopRow.querySelector('.modern-header-window-controls');
+    const chatActionRow = window.document.querySelector('.modern-chat-header .modern-header-right');
+    check('UI Polish: header z-index clears macro cards and AI Council Expand/Close sit in top-right', () => {
+        assert(headerCssMatch && Number(headerCssMatch[1]) >= 200, 'header.glass-panel needs an explicit z-index >= 200');
+        assert(chatWinCtrls && chatWinCtrls.contains(s4Expand) && chatWinCtrls.contains(window.document.getElementById('chat-close-btn')),
+            'Expand and Close buttons should live in .modern-header-window-controls inside .modern-header-top');
+        assert(chatActionRow && !chatActionRow.contains(s4Expand) && !chatActionRow.contains(window.document.getElementById('chat-close-btn')),
+            'Expand and Close buttons should not wrap inside .modern-header-right');
     });
 
     window.close();
