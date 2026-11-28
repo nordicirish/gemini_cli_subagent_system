@@ -143,7 +143,7 @@ class _HeavyMarketDataTestBase(unittest.TestCase):
         self._original_all_tickers = list(fs.ALL_TICKERS)
         self.addCleanup(self._restore_all_tickers)
         fixture_symbols = [
-            "AAPL", "MSFT", "AMD", "QQQ", "META", "IWM", "DIA"
+            "AAPL", "MSFT", "AMD", "QQQ", "META", "IWM", "DIA", "AMZN"
         ]
         fs.ALL_TICKERS = list(dict.fromkeys(
             self._original_all_tickers + fixture_symbols
@@ -1847,19 +1847,32 @@ class TestDashboardRvolColumn(unittest.TestCase):
         self.assertIsNotNone(table_match)
         headers = re.findall(r"<th\b[^>]*>(.*?)</th>", table_match.group(1), re.DOTALL)
         self.assertEqual(len(headers), 14)
-        self.assertEqual(headers[4].strip(), "Volume")
-        self.assertEqual(headers[5].strip(), "rVol")
+        # Compare visible header text only (sortable headers carry a sort-indicator <span>).
+        header_text = [re.sub(r"<[^>]+>", "", h).strip() for h in headers]
+        self.assertEqual(header_text[4], "Volume")
+        self.assertEqual(header_text[5], "rVol")
         # Cache-bust must be at least the rVol release (18.56); later bumps are fine.
         app_ver = re.search(r'app\.js\?v=(\d+)\.(\d+)', html)
         self.assertIsNotNone(app_ver)
         self.assertGreaterEqual((int(app_ver.group(1)), int(app_ver.group(2))), (18, 56))
 
-        self.assertIn("rvol: 0,", app_js)
-        self.assertIn("<td class=\"num-col\">${formatVol(row.volume)}</td>\n                <td class=\"num-col ${rvolClass}\"", app_js.replace("\r\n", "\n"))
+        # Placeholder rows carry an explicit null rVol (rendered as "—"), never an invented value.
+        self.assertIn("rvol: null,", app_js)
+        # The rVol cell renders immediately after the Volume cell.
+        self.assertRegex(
+            app_js,
+            r'\$\{formatVol\(row\.volume\)\}</td>\s*<td class="num-col[^"]*\$\{rvolClass\}"',
+        )
         self.assertIn("Number(row.volume) > 0 && Number.isFinite(rvolNum) && rvolNum > 0", app_js)
-        self.assertIn("<td colspan=\"14\">${label}</td>", app_js)
-        self.assertIn("<td colspan=\"14\">Scout Intelligence Suggestions</td>", app_js)
+        # Section rows span the live header count (14 columns by default), never a stale hardcoded width.
+        self.assertIn("const total = ths.length || 14;", app_js)
+        self.assertIn("const fullSpan = _visibleTableColCount();", app_js)
+        self.assertIn('<td colspan="${fullSpan}" data-fullwidth="true">${label}</td>', app_js)
+        self.assertIn('<td colspan="${fullSpan}" data-fullwidth="true">Scout Intelligence Suggestions</td>', app_js)
         self.assertNotIn("colspan=\"13\"", app_js)
+
+class TestRoutineHeavyCycleTtls(_HeavyMarketDataTestBase):
+    """Heavy-cycle TTL routing; inherits cache reset and fixture watchlist so results never depend on prior tests."""
 
     def test_routine_is_heavy_respects_daily_history_and_gex_ttls(self):
         """Routine is_heavy=True cycles (force=False) must honor daily history and 1800s GEX TTLs; force=True overrides."""

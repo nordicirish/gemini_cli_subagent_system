@@ -936,6 +936,26 @@ class TestCacheIsolation(BaseRepositoryTestCase):
 # 8. Import and Lifecycle Safety Tests
 # ===========================================================================
 
+_PROTECTED_STATE_FILES = (
+    "context/ssot.json",
+    "context/trade_lessons.json",
+    "context/decision_log.json",
+    "context/config.json",
+    "context/agent_logs/agent-events.jsonl",
+    "config.json",
+)
+
+
+def _hash_state_file(path_str):
+    """Return the SHA-256 of a state file, or None when it does not exist (e.g. a fresh clone)."""
+    path = Path(path_str)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+# Taken at import time, before any test in this module runs.
+_STATE_FILE_SNAPSHOT = {p: _hash_state_file(p) for p in _PROTECTED_STATE_FILES}
+
+
 class TestImportAndLifecycleSafety(unittest.TestCase):
     """Verifies that module import and repository initialization create zero files on disk."""
 
@@ -973,22 +993,16 @@ class TestImportAndLifecycleSafety(unittest.TestCase):
             )
 
     def test_state_files_invariance(self):
-        expected_hashes = {
-            "context/ssot.json": "0a2ba4d8c125d213c5772b36164637df74094ca95e28e2ca0afc2da5e55414da",
-            "context/trade_lessons.json": "0c4ac816009cb348f4bc923d94124f41f5c6d1ec8722a487bba9115f66029463",
-            "context/decision_log.json": "757e0b4855458ce7075ec16697798b3047ccc72a6214cded6d7bbb1346700af2",
-            "context/config.json": "30ea2b67dd0ecac4b16e3e726c9644948119729023d382c385301f9db72099d5",
-            "context/agent_logs/agent-events.jsonl": "58a830fe4a59a02bb16d33df10c1a09b3e76a2b6250377e26ee37a8d73d8bc3d",
-            "config.json": "10c005efa15940d9c503aae62bbcb9a195ddbe249387c8335a4cb0f836064ee3",
-        }
-        for path_str, expected_hash in expected_hashes.items():
-            path = Path(path_str)
-            self.assertTrue(path.exists(), f"State file {path_str} must exist")
-            actual_hash = hashlib.sha256(path.read_bytes()).hexdigest().lower()
+        # Compare against the snapshot taken when this module was imported, so the check proves the
+        # repository suite never mutates (or creates) protected state files. These files are gitignored
+        # and legitimately rewritten by the running app (e.g. watchlist edits), so hashes are never pinned.
+        for path_str, before_hash in _STATE_FILE_SNAPSHOT.items():
+            after_hash = _hash_state_file(path_str)
             self.assertEqual(
-                actual_hash,
-                expected_hash.lower(),
-                f"State file {path_str} hash mismatch! Expected {expected_hash}, got {actual_hash}",
+                after_hash,
+                before_hash,
+                f"State file {path_str} changed during the repository test run "
+                f"(before={before_hash}, after={after_hash})",
             )
 
 
