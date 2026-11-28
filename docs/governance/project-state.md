@@ -26,6 +26,7 @@ Read this before acting. It records the current architecture, settled decisions,
 ## Open Items
 - **Pending Owner Git Commit:** Review and commit the UI Streamlining, standalone `CHANGELOG.md`, `README.md` modernization, and governance doc parity changes after verification passes.
 - **Design / UI Enhancements:** Handled strictly on-demand via `design-subagent` (`docs/agents/design-agent.md`) with mockup + explicit Owner approval gate.
+- **Planned — Automated Daily Trade-Lesson & Decision-Log Review:** Add a once-per-trading-day post-close (16:30 ET Mon–Fri, with startup catch-up and `last_review_ny_date` idempotency) trigger over `_build_review_evidence()` + Review Engine (`POST /api/review/daily`), persist the latest digest and pending `IMPROVEMENT_STORE` cards atomically to `cache/daily_review_latest.json` (plus optional `cache/daily_reviews/YYYY-MM-DD.md`), and surface a dashboard "Daily Review Ready" banner for explicit Human Owner approval (`Save Lesson`, `Apply to rules.md`, `Arm Trigger`, `Discard`) with zero autonomous Protocol 06 writes.
 
 ## Role Notes
 ### independent-reviewer-subagent
