@@ -1597,12 +1597,27 @@ async function main() {
     // A keystroke that changes nothing must not rebuild the buttons (same DOM node survives).
     window.updatePortfolioTotals();
     const s1DelPlanNodeKept = window.document.querySelector('#cmd-strip-actions .cmd-plan-btn') === s1DelPlanNode;
+    // Weight column (index 6) is each row's share of the table's total value, so it follows edits.
+    const s1Weights = () => Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
+        .map((r) => (r.cells[6] ? r.cells[6].textContent.trim() : ''));
+    const s1WeightsBefore = s1Weights();
+    const s1AaplShares = () => window.document.querySelectorAll('#portfolio-manager-body tr.portfolio-item-row [data-key="shares"]')[1];
+    if (s1AaplShares()) {
+        s1AaplShares().value = '10';
+        s1AaplShares().dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1WeightsShares = s1Weights();
+    if (s1AaplShares()) {
+        s1AaplShares().value = '5';
+        s1AaplShares().dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
     // × on AAPL: deleteFromPortfolio records the ticker and re-renders the editor without it.
     window.eval("pendingDeletedHoldings.add('AAPL')");
     s1DelEditor(false);
     s1ClearCash();
     window.updatePortfolioTotals();
     const s1DelAfter = s1DelTickers();
+    const s1WeightsDeleted = s1Weights();
     const s1DelEqAfter = s1DelEq();
     const s1DelPlansAfter = s1DelPlans();
     // A new, unsynced ticker gets a table row but no Plan button (needs server analytics).
@@ -1636,6 +1651,10 @@ async function main() {
     check('Positions table drops deleted holdings live; restores them if the editor brings them back', () => {
         assert.deepStrictEqual(s1DelBefore, ['NVDA', 'AAPL'], `before: ${JSON.stringify(s1DelBefore)}`);
         assert.deepStrictEqual(s1DelAfter, ['NVDA'], `after delete: ${JSON.stringify(s1DelAfter)}`);
+        // Weights: 1200/2200 and 1000/2200; AAPL to 10 shares → 1200/3200 and 2000/3200; AAPL deleted → 100%.
+        assert.deepStrictEqual(s1WeightsBefore, ['54.5%', '45.5%'], `weights before: ${JSON.stringify(s1WeightsBefore)}`);
+        assert.deepStrictEqual(s1WeightsShares, ['37.5%', '62.5%'], `weights after share edit: ${JSON.stringify(s1WeightsShares)}`);
+        assert.deepStrictEqual(s1WeightsDeleted, ['100.0%'], `weights after delete: ${JSON.stringify(s1WeightsDeleted)}`);
         assert.strictEqual(s1DelEqAfter, '$1200 (€1100)', `equity must drop AAPL: ${s1DelEqAfter}`);
         assert.deepStrictEqual(s1DelRestored, ['NVDA', 'AAPL'], `restored: ${JSON.stringify(s1DelRestored)}`);
         assert.deepStrictEqual(s1DelPendingRestored, [], `pending not cleared on restore: ${JSON.stringify(s1DelPendingRestored)}`);
