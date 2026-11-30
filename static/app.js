@@ -2771,23 +2771,27 @@ function _positionsWithEditorEdits(positions) {
             next.cost_basis_usd = cost;
             next.unrealized_pnl_usd = isNum(mvUsd) ? Number(mvUsd) - cost : null;
         }
+        next.unrealized_pnl_pct = isNum(next.unrealized_pnl_usd) && isNum(next.cost_basis_usd) && Number(next.cost_basis_usd) > 0
+            ? (Number(next.unrealized_pnl_usd) / Number(next.cost_basis_usd)) * 100
+            : null;
+        next._unsaved = true;
         return next;
     });
     return { positions: out, adjusted };
 }
 
-// Updates the strip's EQUITY, P&L and CASH values. Cheap enough to call on every keystroke in
-// the Edit Holdings panel (from updatePortfolioTotals); positions default to the last
-// /api/analytics snapshot, adjusted for any unsaved share edits.
+// Updates the strip's EQUITY, P&L and CASH values and the Portfolio positions table. Cheap
+// enough to call on every keystroke in the Edit Holdings panel (from updatePortfolioTotals);
+// positions default to the last /api/analytics snapshot, adjusted for unsaved share/WAC edits.
 function refreshCommandStripTotals(positionsArg) {
     const eqEl = document.getElementById('cmd-equity-val');
     const pnlEl = document.getElementById('cmd-pnl-val');
     const cashEl = document.getElementById('cmd-cash-val');
-    if (!eqEl && !pnlEl && !cashEl) return;
     const basePositions = Array.isArray(positionsArg)
         ? positionsArg
         : (Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : []);
     const { positions, adjusted } = _positionsWithEditorEdits(basePositions);
+    renderPositionsTable(positions);
     const unsavedNote = adjusted ? ' · includes unsaved share/WAC edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
 
@@ -2905,13 +2909,13 @@ function renderPortfolioCommandStrip(analytics) {
         }).join('');
         actionsEl.innerHTML = planBtns;
     }
-
-    renderPositionsTable(positions);
+    // The positions table is rendered by refreshCommandStripTotals (with unsaved edits applied).
 }
 
-// Portfolio view: one row per holding with live value, P&L and weight. Values come straight
-// from /api/analytics (server-side Decimal math); nothing is estimated client-side except the
-// weight share. Unpriced holdings show "—" and are left out of the weight denominator.
+// Portfolio view: one row per holding with live value, P&L and weight. Values come from
+// /api/analytics (server-side Decimal math). Rows marked _unsaved carry the client-side
+// estimate for unsaved Edit Holdings changes (see _positionsWithEditorEdits) and are tagged
+// until Sync. Unpriced holdings show "—" and are left out of the weight denominator.
 function renderPositionsTable(positions) {
     const body = document.getElementById('portfolio-positions-body');
     const list = Array.isArray(positions) ? positions : [];
@@ -2935,9 +2939,14 @@ function renderPositionsTable(positions) {
         const pnlTxt = pnl === null
             ? '—'
             : `${pnl >= 0 ? '▲ +' : '▼ −'}$${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}`;
+        const unsaved = Boolean(p._unsaved);
+        const rowAttrs = unsaved
+            ? ' class="positions-row-unsaved" title="Includes unsaved share/WAC edits — Sync to confirm"'
+            : '';
+        const unsavedTag = unsaved ? '<span class="positions-unsaved-tag">unsaved</span>' : '';
         return `
-            <tr>
-                <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button></td>
+            <tr${rowAttrs}>
+                <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
                 <td class="num">${shares === null ? '—' : shares.toLocaleString('en-US')}</td>
                 <td class="num">${money(num(p.wac), '€')}</td>
                 <td class="num">${money(num(p.price), '$')}</td>

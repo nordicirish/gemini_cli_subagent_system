@@ -4307,6 +4307,16 @@ header.glass-panel {
     cursor: pointer;
 }
 .positions-ticker-btn:hover { text-decoration: underline; }
+/* Row reflects unsaved Edit Holdings changes (estimate until Sync) */
+.positions-table tr.positions-row-unsaved td:first-child {
+    box-shadow: inset 3px 0 0 var(--yellow);
+}
+.positions-unsaved-tag {
+    margin-left: 6px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--yellow);
+}
 
 /* Active alerts list (Alerts view) — full, readable, stationary */
 .alerts-view-list {
