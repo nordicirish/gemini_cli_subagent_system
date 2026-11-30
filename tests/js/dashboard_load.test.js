@@ -1423,8 +1423,23 @@ async function main() {
     });
     const s1EqNoCashText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
     const s1EqNoCashTitle = s1EqWithCash ? s1EqWithCash.title : '';
+    // Typing in the cash box updates EQUITY immediately (no analytics refresh needed).
+    const savedAnalytics = window.eval('_lastQuantAnalytics');
+    window.__savedAnalytics = savedAnalytics;
+    window.eval('_lastQuantAnalytics = { positions: [{ market_value_usd: 2200, market_value_eur: 2000 }], global_vetoes: [] }');
+    if (s1CashInput) {
+        s1CashInput.value = '500';
+        s1CashInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1EqLiveText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    const s1CashLiveText = (window.document.getElementById('cmd-cash-val') || {}).textContent || '';
     if (s1CashInput) s1CashInput.value = savedCash;
     window.eval(`currentEurUsdRate = ${JSON.stringify(savedRate)}`);
+    window.eval('_lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
+    check('Command Strip equity and cash update live while typing in the cash box', () => {
+        assert.strictEqual(s1EqLiveText, '$2750 (€2500)', `got ${s1EqLiveText}`);
+        assert(s1CashLiveText.includes('€500.00'), `got ${s1CashLiveText}`);
+    });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
         assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
         assert.strictEqual(s1EqNoCashText, '$2200 (€2000)', `got ${s1EqNoCashText}`);

@@ -2696,52 +2696,36 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
-function renderPortfolioCommandStrip(analytics) {
-    const strip = document.getElementById('portfolio-command-strip');
-    if (!strip) return;
+// Updates only the strip's EQUITY and CASH values. Cheap enough to call on every cash keystroke
+// (from updatePortfolioTotals); positions default to the last /api/analytics snapshot.
+function refreshCommandStripCash(positionsArg) {
     const eqEl = document.getElementById('cmd-equity-val');
-    const pnlEl = document.getElementById('cmd-pnl-val');
     const cashEl = document.getElementById('cmd-cash-val');
-    const vetoEl = document.getElementById('cmd-vetoes-val');
-    const actionsEl = document.getElementById('cmd-strip-actions');
-
-    const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
-    const positions = Array.isArray(data.positions) ? data.positions : [];
-    const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
-
-    let totalMvUsd = 0;
-    let totalMvEur = 0;
-    let totalCostUsd = 0;
-    let hasMvUsd = false;
-    let hasMvEur = false;
-    let hasPnl = false;
-    let totalPnlUsd = 0;
-
-    positions.forEach((p) => {
-        if (Number.isFinite(Number(p.market_value_usd)) && p.market_value_usd !== null) {
-            totalMvUsd += Number(p.market_value_usd);
-            hasMvUsd = true;
-        }
-        if (Number.isFinite(Number(p.market_value_eur)) && p.market_value_eur !== null) {
-            totalMvEur += Number(p.market_value_eur);
-            hasMvEur = true;
-        }
-        if (Number.isFinite(Number(p.unrealized_pnl_usd)) && p.unrealized_pnl_usd !== null) {
-            totalPnlUsd += Number(p.unrealized_pnl_usd);
-            hasPnl = true;
-            // WAC is in EUR; the server supplies the USD cost basis converted at the live rate.
-            if (Number.isFinite(Number(p.cost_basis_usd)) && p.cost_basis_usd !== null) {
-                totalCostUsd += Number(p.cost_basis_usd);
-            }
-        }
-    });
+    if (!eqEl && !cashEl) return;
+    const positions = Array.isArray(positionsArg)
+        ? positionsArg
+        : (Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : []);
+    const cashEurInput = document.getElementById('cash-input-eur');
 
     if (eqEl) {
+        let totalMvUsd = 0;
+        let totalMvEur = 0;
+        let hasMvUsd = false;
+        let hasMvEur = false;
+        positions.forEach((p) => {
+            if (Number.isFinite(Number(p.market_value_usd)) && p.market_value_usd !== null) {
+                totalMvUsd += Number(p.market_value_usd);
+                hasMvUsd = true;
+            }
+            if (Number.isFinite(Number(p.market_value_eur)) && p.market_value_eur !== null) {
+                totalMvEur += Number(p.market_value_eur);
+                hasMvEur = true;
+            }
+        });
         // Equity = positions + cash, matching the Portfolio panel TOTAL row.
         // Cash is only added when hydrated and the live EUR/USD rate is known;
         // otherwise the figure is positions-only and the tooltip says so.
-        const cashInputEl = document.getElementById('cash-input-eur');
-        const cashEurNum = cashInputEl && cashInputEl.value !== '' ? Number(cashInputEl.value) : NaN;
+        const cashEurNum = cashEurInput && cashEurInput.value !== '' ? Number(cashEurInput.value) : NaN;
         const fxRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
         const cashIncluded = Number.isFinite(cashEurNum) && Number.isFinite(fxRate) && fxRate > 0;
         if (cashIncluded) {
@@ -2762,23 +2746,7 @@ function renderPortfolioCommandStrip(analytics) {
         }
     }
 
-    if (pnlEl) {
-        if (hasPnl) {
-            const pct = totalCostUsd > 0 ? (totalPnlUsd / totalCostUsd) * 100 : null;
-            const sign = totalPnlUsd >= 0 ? '+' : '';
-            const arrow = totalPnlUsd >= 0 ? '▲' : '▼';
-            const pctTxt = pct !== null ? ` (${sign}${pct.toFixed(1)}%)` : '';
-            const absUsd = Math.abs(totalPnlUsd).toLocaleString('en-US', { maximumFractionDigits: 0 });
-            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}`;
-            pnlEl.className = totalPnlUsd >= 0 ? 'text-green' : 'text-red';
-        } else {
-            pnlEl.textContent = '—';
-            pnlEl.className = 'text-muted';
-        }
-    }
-
     if (cashEl) {
-        const cashEurInput = document.getElementById('cash-input-eur');
         const cashEurLegacy = document.getElementById('cash-val-eur');
         const cashUsdEl = document.getElementById('cash-val-usd');
         let eurTxt = '';
@@ -2795,6 +2763,50 @@ function renderPortfolioCommandStrip(analytics) {
         } else {
             // Cash not hydrated yet (or portfolio degraded): never show a fabricated €0.00.
             cashEl.textContent = '—';
+        }
+    }
+}
+
+function renderPortfolioCommandStrip(analytics) {
+    const strip = document.getElementById('portfolio-command-strip');
+    if (!strip) return;
+    const pnlEl = document.getElementById('cmd-pnl-val');
+    const vetoEl = document.getElementById('cmd-vetoes-val');
+    const actionsEl = document.getElementById('cmd-strip-actions');
+
+    const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
+    const positions = Array.isArray(data.positions) ? data.positions : [];
+    const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
+
+    let totalCostUsd = 0;
+    let hasPnl = false;
+    let totalPnlUsd = 0;
+
+    positions.forEach((p) => {
+        if (Number.isFinite(Number(p.unrealized_pnl_usd)) && p.unrealized_pnl_usd !== null) {
+            totalPnlUsd += Number(p.unrealized_pnl_usd);
+            hasPnl = true;
+            // WAC is in EUR; the server supplies the USD cost basis converted at the live rate.
+            if (Number.isFinite(Number(p.cost_basis_usd)) && p.cost_basis_usd !== null) {
+                totalCostUsd += Number(p.cost_basis_usd);
+            }
+        }
+    });
+
+    refreshCommandStripCash(positions);
+
+    if (pnlEl) {
+        if (hasPnl) {
+            const pct = totalCostUsd > 0 ? (totalPnlUsd / totalCostUsd) * 100 : null;
+            const sign = totalPnlUsd >= 0 ? '+' : '';
+            const arrow = totalPnlUsd >= 0 ? '▲' : '▼';
+            const pctTxt = pct !== null ? ` (${sign}${pct.toFixed(1)}%)` : '';
+            const absUsd = Math.abs(totalPnlUsd).toLocaleString('en-US', { maximumFractionDigits: 0 });
+            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}`;
+            pnlEl.className = totalPnlUsd >= 0 ? 'text-green' : 'text-red';
+        } else {
+            pnlEl.textContent = '—';
+            pnlEl.className = 'text-muted';
         }
     }
 

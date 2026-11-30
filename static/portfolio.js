@@ -311,6 +311,11 @@ function updatePortfolioTotals() {
         if (titleText) el.setAttribute('title', titleText);
         else el.removeAttribute('title');
     });
+
+    // Keep the Today strip's EQUITY / CASH in step with cash edits as they're typed.
+    if (typeof refreshCommandStripCash === 'function') {
+        refreshCommandStripCash();
+    }
 }
 
 async function addToPortfolio() {
