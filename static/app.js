@@ -4715,12 +4715,67 @@ function _renderChartInspector(symbol) {
     const filingNote = _filingRiskInspectorHtml(sym, secInfo);
     el.innerHTML = `
         <dl class="inspector-metrics">${metrics}</dl>${aiNote}${filingNote}
+        <p class="inspector-rhythm" data-rhythm-ticker="${safeSym}">${_rhythmCache[sym] ? _rhythmInspectorHtml(sym, _rhythmCache[sym].data) : '<span class="inspector-sub">Half-hour rhythm: loading…</span>'}</p>
         <div class="inspector-actions">
             <button type="button" class="chart-copy-btn" data-inspector-action="alert" data-ticker="${safeSym}"
                 title="Set a price alert for ${safeSym} (opens the Alerts view pre-filled)">🔔 Set alert</button>
             <button type="button" class="chart-copy-btn" data-inspector-action="council" data-ticker="${safeSym}"
                 title="Ask the AI Council about ${safeSym}">💬 Ask Council</button>
         </div>`;
+    _loadInspectorRhythm(sym);
+}
+
+// Half-hour rhythm (60d of 5-minute bars, /api/analytics/peak): only statistically consistent slots are named.
+const _rhythmCache = {};
+const _RHYTHM_TTL_MS = 10 * 60 * 1000;
+
+function _rhythmInspectorHtml(sym, rhythm) {
+    const safeSym = _escAlertHtml(sym);
+    if (!rhythm || typeof rhythm !== 'object') {
+        return '<span class="inspector-sub">Half-hour rhythm: unavailable.</span>';
+    }
+    const sessions = Number(rhythm.sessions || 0);
+    const minSessions = Number(rhythm.min_sessions || 30);
+    const tip = `Average move in each half-hour of the regular session over the last ${sessions} trading days. `
+        + `A time slot is named only if it moved the same way consistently enough to pass a strict test (|t| ≥ ${Number(rhythm.t_threshold || 2.9)} across all 13 slots). `
+        + 'Includes whole-market moves; a pattern can stop working.';
+    if (!rhythm.enough_history) {
+        return `<span title="${_escAlertHtml(tip)}"><strong>Half-hour rhythm:</strong> not enough history yet (${sessions} of ${minSessions} days).</span>`;
+    }
+    const consistent = Array.isArray(rhythm.consistent_slots) ? rhythm.consistent_slots : [];
+    if (!consistent.length) {
+        return `<span title="${_escAlertHtml(tip)}"><strong>Half-hour rhythm (${sessions}d):</strong> no reliable time-of-day pattern for ${safeSym}. `
+            + 'Moves at set times (e.g. 10:00 or 11:30) are not consistent enough to plan around.</span>';
+    }
+    const parts = consistent.map((x) => {
+        const avg = Number(x.avg_return_pct || 0);
+        const dir = avg < 0 ? 'fall' : 'rise';
+        const share = avg < 0 ? Number(x.pct_down_days || 0) : 100 - Number(x.pct_down_days || 0);
+        return `tends to ${dir} ${_escAlertHtml(String(x.slot || '').replace('-', '–'))} ET `
+            + `(avg ${avg > 0 ? '+' : ''}${avg.toFixed(2)}%, ${share.toFixed(0)}% of days)`;
+    });
+    return `<span title="${_escAlertHtml(tip)}"><strong>Half-hour rhythm (${sessions}d):</strong> ${safeSym} ${parts.join('; ')}.</span>`;
+}
+
+async function _loadInspectorRhythm(sym) {
+    const key = String(sym || '').toUpperCase();
+    if (!key) return;
+    const hit = _rhythmCache[key];
+    if (hit && (Date.now() - hit.at) < _RHYTHM_TTL_MS) return;
+    let rhythm = null;
+    try {
+        const res = await fetch(`${API_BASE}/analytics/peak/${encodeURIComponent(key)}`);
+        if (res && res.ok) {
+            const body = await res.json();
+            rhythm = body && body.profile && body.profile.intraday_rhythm ? body.profile.intraday_rhythm : null;
+        }
+    } catch (_) {
+        rhythm = null;
+    }
+    _rhythmCache[key] = { at: Date.now(), data: rhythm };
+    document.querySelectorAll(`.inspector-rhythm[data-rhythm-ticker="${CSS.escape(key)}"]`).forEach((node) => {
+        node.innerHTML = _rhythmInspectorHtml(key, rhythm);
+    });
 }
 
 // Filing-risk review row in the Stock Inspector: dismiss an out-of-context flag (reason required) or restore it.

@@ -8,6 +8,15 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Intraday timing: opening noise guard and half-hour rhythm (`python/alert_monitor.py`, `python/alert_sentinel.py`, `python/peak_predictor.py`, `static/app.js`)
+- New rule confirm key `open_hold_sec` (≤900). A cross inside 09:30–09:45 ET must stay beyond its level that long before firing; a snap-back clears it. Pending holds are keyed by ticker/op/label, so a VWAP rule re-armed at a drifted level keeps its hold. Sentinel VWAP Breakdown / VWAP Reclaim / Entry: VWAP Reclaim rules use 120 s. Rules without the key are unchanged.
+- The peak profile adds `intraday_rhythm` from the same 60d 5-minute bars: per half-hour slot, the mean return, % down days and t-stat. A slot is `consistent` only with ≥30 sessions and |t| ≥ 2.9 (Bonferroni across 13 slots). Cached profiles without it are recomputed. The Stock Inspector shows consistent slots only, or says plainly that none exist.
+- Rationale: published evidence supports stock-specific half-hour periodicity (Heston, Korajczyk & Sadka, 2010) and heavy opening noise. It does not support fixed market-wide dips at 10:00/10:30/11:00/11:30; the European cash close is 11:30 ET (12:30 ET for ~3 weeks a year).
+
+### Fix: Predicted Daily Peak Sell alert spam (`python/alert_sentinel.py`)
+- The sentinel armed peak-sell triggers up to 0.5% *below* spot with a `>=` op, so they fired on the next tick. Fired one-shots were pruned and re-armed each sync, so a stock making new highs alerted every ~30 s (AKAM: 16 alerts in 65 min).
+- Peak-sell triggers now arm only ≥0.1% above spot, use `crosses_above`, and are not re-armed the same NY session unless the limit is ≥0.5% above one that already fired. The same guard covers LLM-armed triggers, and the label now reads *"Predicted Daily Peak Sell — price reached sell limit $X"*.
+
 ### Owner dismissal of out-of-context filing risk (`python/sec_risk_overrides.py`, `python/web_server.py`, `static/app.js`)
 - `POST /api/sec_risk/{ticker}/dismiss` (reason required, ≤280 chars) and `DELETE` to restore. Stored in gitignored `context/sec_risk_overrides.json` (atomic replace). Each dismissal is pinned to the `sec_nlp` run's `generated_at_utc` and expires automatically when a newer run flags the stock again.
 - Annotation only: the raw `dilution_risk_score` and the cached artifact are never changed. `owner_dismissal` is added to the ticker entry in `/api/analytics`, the SEC lookup and the Council's `read_colab_quant_signals`, so the Council sees the Owner's reason next to the score.

@@ -664,5 +664,133 @@ class TestAlertApiRoutes(unittest.TestCase):
             tmp.cleanup()
 
 
+class TestPeakSellRearmGuard(unittest.TestCase):
+    """Regression: a held stock making new highs re-armed a peak-sell below spot every sync (AKAM, 16 alerts/65 min)."""
+
+    TS = 1764518400.0  # 2025-11-30T16:00:00Z, 11:00 ET
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.monitor = AlertMonitor(state_path=os.path.join(self.tmp.name, "triggers.json"))
+        self.sentinel = AlertSentinel(alert_monitor=self.monitor, config_path=os.path.join(self.tmp.name, "cfg.json"))
+        self.sentinel.update_config({"enabled": True, "provider": "deterministic", "peak_predictor_enabled": True}, persist=False)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _snap(self, price):
+        return {
+            "status": "OPEN",
+            "local_storage_state": {"mutable_state": {"portfolio_snapshot": [{"ticker": "AKAM", "shares": "10", "wac": "88"}]}},
+            "tickers": [_valid_tick("AKAM", price, vwap=90.6, hod=price, fib_next=price + 5.0)],
+        }
+
+    def _sync(self, price, limit, ts):
+        with patch("peak_predictor.predict_daily_peak",
+                   return_value={"status": "ok", "front_run_sell_limit_usd": limit, "exhaustion_score": 60,
+                                 "profile": {"median_peak_time_et": "10:00"}}):
+            self.sentinel.run_once(snapshot=self._snap(price), force=True, now_ts=ts)
+        self.monitor.prune_stale_auto_rules(["AKAM"])
+
+    def _peak_rules(self):
+        return [r for r in self.monitor.get_dashboard_payload()["rules"]
+                if r.get("source") == "sentinel" and alert_sentinel.PEAK_SELL_LABEL in r["label"] and r.get("enabled", True)]
+
+    def _tick(self, price, ts):
+        return self.monitor.evaluate_snapshot([_valid_tick("AKAM", price, vwap=90.6, hod=price)], market_status="OPEN", now_ts=ts)
+
+    def test_limit_at_or_below_spot_is_never_armed(self):
+        self._sync(92.15, 91.82, self.TS)
+        self.assertEqual(self._peak_rules(), [], "a sell limit below the current price must not be armed")
+        self.assertEqual(self._tick(92.30, self.TS + 30), [])
+
+    def test_fires_once_on_cross_and_does_not_rearm_near_the_same_level(self):
+        self._sync(91.50, 91.82, self.TS)
+        rules = self._peak_rules()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["op"], "crosses_above")
+        self.assertIn("sell limit $91.82", rules[0]["label"])
+
+        self.assertEqual(self._tick(91.50, self.TS + 10), [], "first tick only seeds the crossing baseline")
+        fired = self._tick(92.15, self.TS + 40)
+        self.assertEqual(len(fired), 1)
+
+        # Stock keeps making highs: predicted limit trails just under spot, then a pullback re-opens headroom.
+        self._sync(92.15, 92.00, self.TS + 70)
+        self._sync(91.70, 91.95, self.TS + 100)  # within 0.5% of the 91.82 that already fired today
+        self.assertEqual(self._peak_rules(), [])
+        self._tick(92.40, self.TS + 130)
+        peak_events = [e for e in self.monitor.get_dashboard_payload()["events"] if alert_sentinel.PEAK_SELL_LABEL in e["label"]]
+        self.assertEqual(len(peak_events), 1)
+
+        # A materially higher limit (>= 0.5% above the fired one) may arm again.
+        self._sync(92.10, 92.40, self.TS + 160)
+        self.assertEqual(len(self._peak_rules()), 1)
+
+    def test_previous_session_fires_do_not_block_today(self):
+        events = [{"ticker": "AKAM", "label": "Predicted Daily Peak Sell (x)", "target_value": 91.82,
+                   "triggered_at_utc": "2025-11-28T16:00:00Z"}]
+        self.assertEqual(alert_sentinel._peak_sell_fired_today(events, self.TS), {})
+        events[0]["triggered_at_utc"] = "2025-11-30T15:00:00Z"
+        self.assertEqual(alert_sentinel._peak_sell_fired_today(events, self.TS), {"AKAM": 91.82})
+
+    def test_llm_path_peak_sell_at_or_below_spot_is_dropped_and_ge_becomes_crossing(self):
+        rules = [
+            {"ticker": "AKAM", "metric": "price", "op": ">=", "target": 91.82, "label": "Predicted Daily Peak Sell"},
+            {"ticker": "UMAC", "metric": "price", "op": ">=", "target": 10.47, "label": "Predicted Daily Peak Sell"},
+            {"ticker": "AKAM", "metric": "price", "op": "crosses_below", "target": 90.6, "label": "VWAP Breakdown"},
+        ]
+        out = alert_sentinel.filter_peak_sell_triggers(rules, {"AKAM": 92.15, "UMAC": 9.90}, {})
+        self.assertEqual([(r["ticker"], r["op"]) for r in out], [("UMAC", "crosses_above"), ("AKAM", "crosses_below")])
+
+
+class TestOpeningNoiseHold(unittest.TestCase):
+    """VWAP crosses inside 09:30-09:45 ET must hold 2 minutes before alerting."""
+
+    MON_0935 = 1764599700.0  # Mon 2025-12-01 09:35 ET (14:35Z)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.monitor = AlertMonitor(state_path=os.path.join(self.tmp.name, "triggers.json"))
+        self.monitor.upsert_rules([{
+            "ticker": "AKAM", "metric": "price", "op": "crosses_below", "target": 90.60,
+            "confirm": {"open_hold_sec": 120}, "severity": "warning", "label": "VWAP Breakdown", "one_shot": True,
+        }], source="sentinel")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tick(self, price, ts):
+        return self.monitor.evaluate_snapshot([_valid_tick("AKAM", price, vwap=90.6)], market_status="OPEN", now_ts=ts)
+
+    def test_cross_that_holds_fires_after_two_minutes(self):
+        t0 = self.MON_0935
+        self.assertEqual(self._tick(90.80, t0), [])
+        self.assertEqual(self._tick(90.40, t0 + 10), [], "cross inside the opening window waits")
+        self.assertEqual(self._tick(90.30, t0 + 70), [])
+        fired = self._tick(90.35, t0 + 135)
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["label"], "VWAP Breakdown")
+
+    def test_cross_that_snaps_back_is_ignored_then_later_cross_fires_at_once(self):
+        t0 = self.MON_0935
+        self._tick(90.80, t0)
+        self._tick(90.40, t0 + 10)
+        self.assertEqual(self._tick(90.70, t0 + 40), [], "snapped back above VWAP: noise")
+        self.assertEqual(self._tick(90.30, t0 + 200), [], "still before 09:45 -> new hold starts")
+        self._tick(90.90, t0 + 230)
+        t_after = t0 + 15 * 60  # 09:50 ET, outside the window
+        self.assertEqual(self._tick(90.90, t_after), [])
+        self.assertEqual(len(self._tick(90.20, t_after + 5)), 1, "outside the window a cross fires immediately")
+
+    def test_rules_without_hold_are_unchanged_in_the_window(self):
+        self.monitor.upsert_rules([{"ticker": "AKAM", "metric": "price", "op": "crosses_above", "target": 91.00,
+                                    "label": "Manual 91", "one_shot": True}], source="manual")
+        t0 = self.MON_0935
+        self._tick(90.80, t0)
+        fired = self._tick(91.10, t0 + 10)
+        self.assertEqual([e["label"] for e in fired], ["Manual 91"])
+
+
 if __name__ == "__main__":
     unittest.main()

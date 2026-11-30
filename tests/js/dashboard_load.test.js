@@ -1721,6 +1721,18 @@ async function main() {
         assert(s7Note.querySelector('[data-inspector-action="filing-restore"][data-ticker="UMAC"]'), 'Restore button missing');
     });
 
+    // Half-hour rhythm: names only consistent slots, says so plainly when none, and handles short history
+    const s8Consistent = window._rhythmInspectorHtml('AKAM', { sessions: 58, min_sessions: 30, t_threshold: 2.9, enough_history: true,
+        consistent_slots: [{ slot: '10:00-10:30', avg_return_pct: -0.21, pct_down_days: 69 }] });
+    const s8None = window._rhythmInspectorHtml('AKAM', { sessions: 58, min_sessions: 30, enough_history: true, consistent_slots: [] });
+    const s8Short = window._rhythmInspectorHtml('AKAM', { sessions: 12, min_sessions: 30, enough_history: false, consistent_slots: [] });
+    check('Intraday rhythm: consistent slots named, none / short history explained', () => {
+        assert(s8Consistent.includes('tends to falls') === false && s8Consistent.includes('tends to fall 10:00–10:30 ET'), s8Consistent);
+        assert(s8Consistent.includes('avg -0.21%') && s8Consistent.includes('69% of days'), s8Consistent);
+        assert(s8None.includes('no reliable time-of-day pattern'), s8None);
+        assert(s8Short.includes('not enough history yet (12 of 30 days)'), s8Short);
+    });
+
     const s5AppJs = read(path.join(staticDir, 'app.js'));
     check('Stage 5: dead legacy clipboard / mobile-bridge code and CSS removed', () => {
         ['copyMarketSnapshot', 'copySessionBoot', 'copyNewsScan', 'ingestExecutionPayload', 'copySessionReviewPayload', 'dMobileCopyBtn']

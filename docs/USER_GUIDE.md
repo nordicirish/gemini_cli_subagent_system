@@ -56,6 +56,7 @@ Click any row (or Tab to it and press **Enter**) to open the 1-minute chart. The
 
 - **🔔 Set alert** opens the Alerts view with the ticker and current price already filled in.
 - **💬 Ask Council** opens the AI Council with a ready-to-send question about that stock.
+- **Half-hour rhythm** checks whether the stock moves the same way at the same time of day, using its last 60 days of 5-minute prices. A time is named only if the pattern passes a strict test, e.g. *"AKAM tends to fall 10:00–10:30 ET (avg −0.21%, 69% of days)"*. Most stocks show *"no reliable time-of-day pattern"*. That is normal: popular rules such as "stocks dip at 10:00 and 11:30" don't hold up consistently. The figures include whole-market moves, and a pattern can stop working.
 - **⚡ Execution Ticket** (held stocks) and **📋 Copy Image** sit at the bottom.
 
 ![Chart with Stock Inspector (illustrative)](images/ui-chart-inspector.png)
@@ -88,6 +89,10 @@ The **Portfolio** view shows a **Positions** table — shares, average cost (€
 ## 7. Alerts
 
 The **Alerts** view lists every active alert in a readable, stationary list — acknowledge each with **×** once reviewed. Below it you can arm **price & indicator triggers** (ticker, metric, condition, level) and turn on **⚡ Auto-tune alerts**, which re-tunes triggers to current price levels on a schedule (default engine: local rules, no AI). Advanced engine choices are tucked under **Engine settings**.
+
+**Opening noise guard.** In the first 15 minutes after the 09:30 ET open, VWAP is based on very little trading and the price often crosses it back and forth. During that window, **VWAP Breakdown** and **VWAP Reclaim** alerts fire only if the price stays on the new side of VWAP for 2 minutes. A quick dip that snaps back is ignored. From 09:45 ET they fire straight away again.
+
+**Predicted Daily Peak Sell** (held stocks only) fires once, when the price climbs up through the predicted sell limit, e.g. *"AKAM: Predicted Daily Peak Sell — price reached sell limit $91.82"*. The limit sits slightly below the predicted top so a sell order there can fill. If the price is already above the limit, no new alert is set. After it fires, it won't repeat that day unless the predicted limit moves at least 0.5% higher.
 
 **📰 News alerts (optional, off by default).** Turn the **ON/OFF** toggle in the *News alerts* box to have GEM watch public news for you while the dashboard is running. Pick **Check every** 5, 10, 15 (default), 20 or 30 minutes, or press **📰 Check News Now** for an immediate check. By default it only runs on weekdays from 04:00 to 20:00 Eastern.
 - **Where it looks:** Federal Reserve, White House, FDA and SEC 8-K filings, trade-policy and presidential-remarks news, Yahoo Finance headlines for your holdings and watchlist, and Finnhub news if you have set a Finnhub key.

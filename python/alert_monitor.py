@@ -24,6 +24,21 @@ SESSION_STICKY_MANDATES: Set[str] = {"ENH_16_E"}
 _HOLD_DEFENSIVE_ACTIONS: Set[str] = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE"}
 
 
+# Opening noise window: VWAP rests on little volume right after 09:30 ET and price crosses it back and
+# forth. Rules carrying confirm.open_hold_sec must stay on the far side of their level that long before
+# firing when the cross happens inside this window.
+OPEN_NOISE_WINDOW_END_MIN = 15
+MAX_OPEN_HOLD_SEC = 900
+
+
+def _in_open_noise_window(ts: float) -> bool:
+    ny = datetime.fromtimestamp(ts, tz=NY_TZ)
+    if ny.weekday() >= 5:
+        return False
+    mins = (ny.hour * 60 + ny.minute) - (9 * 60 + 30)
+    return 0 <= mins < OPEN_NOISE_WINDOW_END_MIN
+
+
 def _ny_session_date(now_ts: Optional[float] = None) -> str:
     ts = time.time() if now_ts is None else float(now_ts)
     return datetime.fromtimestamp(ts, tz=NY_TZ).strftime("%Y-%m-%d")
@@ -125,6 +140,9 @@ def _normalize_rule_input(raw: Dict[str, Any], source: str = "manual") -> Dict[s
             confirm["above_vwap"] = True
         if confirm_raw.get("below_vwap") is True:
             confirm["below_vwap"] = True
+        hold_raw = _safe_float(confirm_raw.get("open_hold_sec"))
+        if hold_raw is not None and hold_raw > 0:
+            confirm["open_hold_sec"] = int(min(MAX_OPEN_HOLD_SEC, hold_raw))
         trend_in = confirm_raw.get("trend_in")
         if isinstance(trend_in, list) and trend_in:
             confirm["trend_in"] = [str(t).strip().upper() for t in trend_in if str(t).strip()]
@@ -207,6 +225,9 @@ class AlertMonitor:
         self._events: List[Dict[str, Any]] = []
         self._mandate_cooldowns: Dict[str, float] = {}
         self._suppressed_mandates: Dict[str, Dict[str, Any]] = {}
+        # (ticker, op, label) -> ts a cross was first seen inside the opening noise window. Keyed without
+        # the target so a VWAP rule re-armed at a drifted level keeps its pending hold.
+        self._pending_open_holds: Dict[Tuple[str, str, str], float] = {}
         self._load()
 
     def _load(self) -> None:
@@ -626,8 +647,21 @@ class AlertMonitor:
                 mutated = True
 
                 op = rule["op"]
+                hold_sec = int((rule.get("confirm") or {}).get("open_hold_sec", 0) or 0)
+                hold_key = (rule["ticker"], op, rule["label"])
+                pending_since = self._pending_open_holds.get(hold_key) if hold_sec else None
                 matched = False
-                if op == ">=":
+                if pending_since is not None:
+                    upward = op in (">=", "crosses_above")
+                    beyond = observed >= target_val if upward else observed <= target_val
+                    if not beyond:
+                        del self._pending_open_holds[hold_key]  # snapped back: opening noise
+                        continue
+                    if ts - pending_since < hold_sec:
+                        continue
+                    del self._pending_open_holds[hold_key]
+                    matched = True
+                elif op == ">=":
                     matched = observed >= target_val
                 elif op == "<=":
                     matched = observed <= target_val
@@ -637,6 +671,10 @@ class AlertMonitor:
                     matched = prev_val is not None and prev_val > target_val >= observed
 
                 if not matched:
+                    continue
+
+                if hold_sec and pending_since is None and _in_open_noise_window(ts):
+                    self._pending_open_holds[hold_key] = ts
                     continue
 
                 if not self._check_confirm(rule.get("confirm") or {}, row, price):

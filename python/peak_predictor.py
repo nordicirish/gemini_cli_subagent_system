@@ -82,6 +82,55 @@ def _write_cache(cache_path: Optional[str], payload: Dict[str, Any]) -> None:
     os.replace(tmp_path, cache_path)
 
 
+# Half-hour rhythm: 13 RTH slots (09:30-10:00 ... 15:30-16:00). A slot is "consistent" only when its
+# mean return clears a Bonferroni-corrected |t| bar across all 13 slots (two-sided 5% / 13 ~= 2.9), so
+# roughly one in twenty stocks shows a spurious slot by chance rather than most of them.
+RHYTHM_SLOT_MINUTES = 30
+RHYTHM_NUM_SLOTS = 13
+RHYTHM_MIN_SESSIONS = 30
+RHYTHM_T_THRESHOLD = 2.9
+
+
+def _slot_label(slot: int) -> str:
+    start = _minutes_to_et_str(slot * RHYTHM_SLOT_MINUTES)
+    end = _minutes_to_et_str((slot + 1) * RHYTHM_SLOT_MINUTES)
+    return f"{start}-{end}"
+
+
+def compute_intraday_rhythm(slot_returns: Dict[int, List[float]]) -> Dict[str, Any]:
+    """Per half-hour slot mean return (%), share of down days and t-stat; flags only consistent slots."""
+    slots: List[Dict[str, Any]] = []
+    sessions = max((len(v) for v in slot_returns.values()), default=0)
+    for slot in range(RHYTHM_NUM_SLOTS):
+        vals = slot_returns.get(slot) or []
+        n = len(vals)
+        if n < 2:
+            continue
+        mean = sum(vals) / n
+        var = sum((v - mean) ** 2 for v in vals) / (n - 1)
+        sd = math.sqrt(var)
+        if sd > 0:
+            t_stat = max(-99.0, min(99.0, mean / (sd / math.sqrt(n))))
+        else:  # identical every day: perfectly consistent unless flat
+            t_stat = 0.0 if mean == 0 else math.copysign(99.0, mean)
+        slots.append({
+            "slot": _slot_label(slot),
+            "sessions": n,
+            "avg_return_pct": round(mean, 3),
+            "pct_down_days": round(sum(1 for v in vals if v < 0) / n * 100.0, 1),
+            "t_stat": round(t_stat, 2),
+            "consistent": bool(n >= RHYTHM_MIN_SESSIONS and abs(t_stat) >= RHYTHM_T_THRESHOLD),
+        })
+    return {
+        "sessions": sessions,
+        "min_sessions": RHYTHM_MIN_SESSIONS,
+        "t_threshold": RHYTHM_T_THRESHOLD,
+        "enough_history": sessions >= RHYTHM_MIN_SESSIONS,
+        "slots": slots,
+        "consistent_slots": [s for s in slots if s["consistent"]],
+    }
+
+
 def compute_historical_peak_profile(
     ticker: str,
     bars_df: Any = None,
@@ -98,7 +147,11 @@ def compute_historical_peak_profile(
         with _CACHE_LOCK:
             cdata = _read_cache(cache_path)
             hit = cdata["tickers"].get(sym)
-            if isinstance(hit, dict) and (ts - float(hit.get("cached_at", 0.0))) < PEAK_PROFILE_TTL_SEC:
+            if (
+                isinstance(hit, dict)
+                and (ts - float(hit.get("cached_at", 0.0))) < PEAK_PROFILE_TTL_SEC
+                and isinstance((hit.get("profile") or {}).get("intraday_rhythm"), dict)
+            ):
                 out = dict(hit["profile"])
                 out["cached"] = True
                 return out
@@ -136,12 +189,25 @@ def compute_historical_peak_profile(
     morning_fades_pct: List[float] = []
     gap_up_upsides: List[float] = []
     gap_up_minutes: List[float] = []
+    slot_returns: Dict[int, List[float]] = {}
     prev_close: Optional[float] = None
 
     for _day, day_df in rth.groupby(rth.index.date):
         if len(day_df) < 10:
             continue
         open_px = _safe_float(day_df.iloc[0].get("Open")) or _safe_float(day_df.iloc[0].get("Close"))
+        if open_px is not None and open_px > 0:
+            ref_px = open_px
+            day_slots = ((day_df.index.hour * 60 + day_df.index.minute) - (9 * 60 + 30)) // RHYTHM_SLOT_MINUTES
+            for slot in range(RHYTHM_NUM_SLOTS):
+                slot_df = day_df[day_slots == slot]
+                if slot_df.empty:
+                    continue
+                slot_close = _safe_float(slot_df.iloc[-1].get("Close"))
+                if slot_close is None or slot_close <= 0:
+                    continue
+                slot_returns.setdefault(slot, []).append((slot_close / ref_px - 1.0) * 100.0)
+                ref_px = slot_close
         close_px = _safe_float(day_df.iloc[-1].get("Close"))
         high_series = day_df.get("High")
         if high_series is None or open_px is None or open_px <= 0 or close_px is None or close_px <= 0:
@@ -206,6 +272,7 @@ def compute_historical_peak_profile(
         "gap_up_pct_before_1030": round((sum(1 for m in gap_up_minutes if m <= 60.0) / gap_n) * 100.0, 1) if gap_n > 0 else None,
         "avg_fade_from_peak_pct": round(sum(fades_pct) / n, 2),
         "avg_morning_fade_pct": round(sum(morning_fades_pct) / len(morning_fades_pct), 2) if morning_fades_pct else None,
+        "intraday_rhythm": compute_intraday_rhythm(slot_returns),
         "cached": False,
     }
 

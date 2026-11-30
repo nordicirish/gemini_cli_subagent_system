@@ -3426,6 +3426,12 @@ td.num-col {
     opacity: 0.75;
 }
 
+.inspector-rhythm {
+    margin: 6px 0 0;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
 .inspector-filing-note .chart-copy-btn {
     margin-left: 6px;
 }

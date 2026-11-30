@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import web_server  # noqa: E402
 from alert_monitor import AlertMonitor  # noqa: E402
 from alert_sentinel import AlertSentinel  # noqa: E402
-from peak_predictor import compute_historical_peak_profile, predict_daily_peak  # noqa: E402
+from peak_predictor import compute_historical_peak_profile, compute_intraday_rhythm, predict_daily_peak  # noqa: E402
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -272,6 +272,38 @@ class TestSentinel1mAndPeakMode(unittest.TestCase):
             self.assertNotIn("9999", captured[0])
         finally:
             tmp.cleanup()
+
+
+class TestIntradayRhythm(unittest.TestCase):
+    """Half-hour rhythm: names a time slot only when it moves the same way consistently."""
+
+    def test_consistent_slot_is_flagged_and_noise_is_not(self):
+        import random
+        rng = random.Random(7)
+        slots = {s: [rng.gauss(0.0, 0.3) for _ in range(60)] for s in range(13)}
+        slots[1] = [rng.gauss(-0.25, 0.2) for _ in range(60)]  # 10:00-10:30 reliably down
+        rhythm = compute_intraday_rhythm(slots)
+        self.assertTrue(rhythm["enough_history"])
+        self.assertEqual([x["slot"] for x in rhythm["consistent_slots"]], ["10:00-10:30"])
+        flagged = rhythm["consistent_slots"][0]
+        self.assertLess(flagged["avg_return_pct"], 0)
+        self.assertGreater(flagged["pct_down_days"], 70)
+
+    def test_short_history_never_flags_a_slot(self):
+        rhythm = compute_intraday_rhythm({1: [-0.3] * 20, 2: [0.1, -0.1] * 10})
+        self.assertFalse(rhythm["enough_history"])
+        self.assertEqual(rhythm["consistent_slots"], [])
+        self.assertEqual(json.loads(json.dumps(rhythm)), rhythm, "must stay JSON-safe (no inf/nan)")
+
+    def test_profile_carries_rhythm_from_5m_bars(self):
+        prof = compute_historical_peak_profile("UMAC", bars_df=_build_synthetic_5m_rth(35), cache_path=None)
+        rhythm = prof["intraday_rhythm"]
+        self.assertEqual(rhythm["sessions"], 35)
+        by_slot = {x["slot"]: x for x in rhythm["slots"]}
+        # Synthetic days fade after the 10:00 peak every session: 10:00-10:30 always down, 09:30-10:00 always up.
+        self.assertTrue(by_slot["10:00-10:30"]["consistent"])
+        self.assertEqual(by_slot["10:00-10:30"]["pct_down_days"], 100.0)
+        self.assertGreater(by_slot["09:30-10:00"]["avg_return_pct"], 0)
 
 
 if __name__ == "__main__":

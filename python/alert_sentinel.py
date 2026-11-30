@@ -16,6 +16,9 @@ import os
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from zoneinfo import ZoneInfo
+
+NY_TZ = ZoneInfo("America/New_York")
 
 try:
     from alert_monitor import ALERT_MONITOR, AlertMonitor, _safe_float
@@ -208,6 +211,69 @@ def _extract_held_tickers(snapshot: Dict[str, Any]) -> Set[str]:
     return held
 
 
+# VWAP crosses in the first 15 minutes must hold this long before alerting (alert_monitor opening window).
+OPEN_HOLD_SEC = 120
+
+PEAK_SELL_LABEL = "Predicted Daily Peak Sell"
+# A peak-sell limit must sit at least this far above spot when armed (0.1%).
+PEAK_SELL_MIN_HEADROOM = 0.001
+# After a peak-sell fires, re-arm for that ticker only if the new limit is this much higher (0.5%).
+PEAK_SELL_REARM_STEP = 0.005
+
+
+def _peak_sell_fired_today(events: Iterable[Dict[str, Any]], now_ts: float) -> Dict[str, float]:
+    """Highest peak-sell target that already fired per ticker during the current New York session date."""
+    today = datetime.fromtimestamp(now_ts, tz=NY_TZ).date()
+    fired: Dict[str, float] = {}
+    for ev in events or []:
+        if not isinstance(ev, dict) or PEAK_SELL_LABEL not in str(ev.get("label") or ""):
+            continue
+        sym = str(ev.get("ticker") or "").strip().upper()
+        target = _safe_float(ev.get("target_value"))
+        raw_ts = str(ev.get("triggered_at_utc") or "")
+        if not sym or target is None or not raw_ts:
+            continue
+        try:
+            fired_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if fired_dt.tzinfo is None or fired_dt.astimezone(NY_TZ).date() != today:
+            continue
+        fired[sym] = max(fired.get(sym, target), target)
+    return fired
+
+
+def filter_peak_sell_triggers(
+    triggers: List[Dict[str, Any]],
+    prices: Dict[str, float],
+    fired_today: Dict[str, float],
+) -> List[Dict[str, Any]]:
+    """Drops peak-sell triggers that would fire at once or repeat today's alert; forces a crossing op.
+
+    A '>=' peak-sell armed at or below spot fires on the next tick; after a one-shot fires, the rule is
+    pruned and re-armed, so a rising stock produced an alert every sync (AKAM: 16 alerts in 65 minutes).
+    """
+    out: List[Dict[str, Any]] = []
+    for rule in triggers or []:
+        if not isinstance(rule, dict) or PEAK_SELL_LABEL not in str(rule.get("label") or ""):
+            out.append(rule)
+            continue
+        sym = str(rule.get("ticker") or "").strip().upper()
+        target = _safe_float(rule.get("target"))
+        price = _safe_float(prices.get(sym))
+        if target is None or price is None or price <= 0:
+            continue
+        if target < price * (1.0 + PEAK_SELL_MIN_HEADROOM):
+            continue
+        last = fired_today.get(sym)
+        if last is not None and target < last * (1.0 + PEAK_SELL_REARM_STEP):
+            continue
+        if rule.get("op") in (">=", None):
+            rule = {**rule, "op": "crosses_above"}
+        out.append(rule)
+    return out
+
+
 def build_deterministic_triggers(
     public_payload: Dict[str, Any],
     peak_predictor_enabled: bool = True,
@@ -289,7 +355,7 @@ def build_deterministic_triggers(
                         "metric": "price",
                         "op": "crosses_above",
                         "target": round(vwap, 2),
-                        "confirm": {"rvol_gte": 1.2},
+                        "confirm": {"rvol_gte": 1.2, "open_hold_sec": OPEN_HOLD_SEC},
                         "severity": "info",
                         "label": "Entry: VWAP Reclaim",
                         "one_shot": True,
@@ -333,14 +399,15 @@ def build_deterministic_triggers(
             pz = item["peak_zone"]
             peak_lim = _safe_float(pz.get("front_run_sell_limit_usd"))
             ex_score = _safe_float(pz.get("exhaustion_score")) or 0.0
-            if peak_lim is not None and peak_lim >= price * 0.995:
+            # Arm only while the limit is still above spot: a level already passed would fire on the next tick.
+            if peak_lim is not None and peak_lim >= price * (1.0 + PEAK_SELL_MIN_HEADROOM):
                 _add_rule({
                     "ticker": sym,
                     "metric": "price",
-                    "op": ">=",
+                    "op": "crosses_above",
                     "target": round(peak_lim, 2),
                     "severity": "warning" if ex_score >= 45.0 else "info",
-                    "label": f"Predicted Daily Peak Sell (${peak_lim:.2f})",
+                    "label": f"{PEAK_SELL_LABEL} — price reached sell limit ${peak_lim:.2f}",
                     "one_shot": True,
                 })
 
@@ -351,6 +418,7 @@ def build_deterministic_triggers(
                     "metric": "price",
                     "op": "crosses_below",
                     "target": round(vwap, 2),
+                    "confirm": {"open_hold_sec": OPEN_HOLD_SEC},
                     "severity": "warning",
                     "label": "VWAP Breakdown",
                     "one_shot": True,
@@ -361,7 +429,7 @@ def build_deterministic_triggers(
                     "metric": "price",
                     "op": "crosses_above",
                     "target": round(vwap, 2),
-                    "confirm": {"rvol_gte": 1.2},
+                    "confirm": {"rvol_gte": 1.2, "open_hold_sec": OPEN_HOLD_SEC},
                     "severity": "info",
                     "label": "VWAP Reclaim",
                     "one_shot": True,
@@ -624,6 +692,17 @@ class AlertSentinel:
             self._last_fingerprints = new_fps
         return changed
 
+    def _guard_peak_sells(
+        self, triggers: List[Dict[str, Any]], public_payload: Dict[str, Any], now_ts: float
+    ) -> List[Dict[str, Any]]:
+        prices = {
+            str(t.get("ticker") or "").strip().upper(): _safe_float(t.get("price"))
+            for t in (public_payload.get("tickers") or [])
+            if isinstance(t, dict)
+        }
+        events = self.alert_monitor.get_dashboard_payload().get("events") or []
+        return filter_peak_sell_triggers(triggers, prices, _peak_sell_fired_today(events, now_ts))
+
     def is_deterministic_live_sync_enabled(self) -> bool:
         with self._lock:
             return bool(self._config.get("enabled") and self._config.get("provider") == "deterministic")
@@ -648,9 +727,9 @@ class AlertSentinel:
     @staticmethod
     def _build_prompt(public_payload: Dict[str, Any], peak_predictor_enabled: bool = False) -> str:
         peak_note = (
-            " When an entry has peak_zone (from 60d intraday peak prediction), also arm a '>=' trigger at "
+            " When an entry has peak_zone (from 60d intraday peak prediction), also arm a 'crosses_above' trigger at "
             "peak_zone.front_run_sell_limit_usd labeled 'Predicted Daily Peak Sell' whenever exhaustion_score >= 45 "
-            "or during morning RTH."
+            "or during morning RTH, but only when that limit is above the current price."
             if peak_predictor_enabled
             else ""
         )
@@ -782,9 +861,11 @@ class AlertSentinel:
                 peak_predictor_enabled=bool(cfg.get("peak_predictor_enabled")),
                 held_tickers=held_tickers,
             )
-            scoped_triggers = [
-                t for t in parsed_triggers if str(t.get("ticker") or "").strip().upper() in valid_symbols
-            ]
+            scoped_triggers = self._guard_peak_sells(
+                [t for t in parsed_triggers if str(t.get("ticker") or "").strip().upper() in valid_symbols],
+                public_payload,
+                ts,
+            )
             arm_outcome = self.alert_monitor.upsert_rules(scoped_triggers, source="sentinel", replace_source=True)
             self._last_run_ts = ts
             self._log(f"[AlertSentinel] deterministic/local-rules-v1 armed {len(arm_outcome['armed'])} trigger(s)")
@@ -871,7 +952,11 @@ class AlertSentinel:
             )
 
         valid_symbols = {t["ticker"] for t in public_payload["tickers"]} | {t["ticker"] for t in public_payload["macro"]}
-        scoped_triggers = [t for t in parsed_triggers if str(t.get("ticker") or "").strip().upper() in valid_symbols]
+        scoped_triggers = self._guard_peak_sells(
+            [t for t in parsed_triggers if str(t.get("ticker") or "").strip().upper() in valid_symbols],
+            public_payload,
+            ts,
+        )
         arm_outcome = self.alert_monitor.upsert_rules(scoped_triggers, source="sentinel", replace_source=True)
         self._last_run_ts = ts
         self._log(
