@@ -3888,6 +3888,31 @@ td.num-col {
     display: none;
 }
 
+/* Desktop Pro view (14 columns): tighten cell/badge padding and widen shell slightly so
+   Dealer (GEX) is never clipped underneath the sticky Signal column on standard desktop viewports. */
+@media (min-width: 769px) {
+    .app-container {
+        max-width: 1640px;
+        padding-left: 20px;
+        padding-right: 20px;
+    }
+    #main-data-table-container:not(.view-simple) #data-table th,
+    #main-data-table-container:not(.view-simple) #data-table td {
+        padding-left: 6px;
+        padding-right: 6px;
+    }
+    #main-data-table-container:not(.view-simple) .dealer-badge {
+        padding: 2px 7px;
+    }
+    #main-data-table-container:not(.view-simple) .macd-tag {
+        padding: 2px 6px;
+    }
+    #main-data-table-container:not(.view-simple) .score-badge {
+        min-width: 32px;
+        padding: 3px 7px;
+    }
+}
+
 .signal-plain-pill {
     display: inline-block;
     margin-right: 4px;

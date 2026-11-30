@@ -1722,6 +1722,38 @@ async function main() {
             'Expand and Close buttons should not wrap inside .modern-header-right');
     });
 
+    window.eval(`_lastQuantAnalytics = Object.assign({}, _lastQuantAnalytics, { colab_vol_surface: { loaded: true, stale: true, tickers: {
+        NVDA: { dealer_flow_regime: 'VANNA_TAILWIND', gamma_flip_multi_expiry: 118.0, vanna_exposure: 1.5, charm_decay_bias: 0.2, svi_skew_25d: 3.1, net_gex_multi_expiry: 0.22, stale: true },
+        AMD: { dealer_flow_regime: 'NEUTRAL', gamma_flip_multi_expiry: 140.0, vanna_exposure: -0.5, charm_decay_bias: -0.1, svi_skew_25d: 4.0, net_gex_multi_expiry: 0.14, stale: true }
+    } } });`);
+    const dealerRows = [
+        { ticker: 'NVDA', price: 120.5, session_change_pct: 1.2, volume: 1000000, rvol: 1.5, atr_percent: 2.5, rsi: 55, vwap: 119, trend: 'UP', score: 3, net_gex_total: 0.32 },
+        { ticker: 'AMD', price: 142.0, session_change_pct: 0.4, volume: 800000, rvol: 1.1, atr_percent: 3.0, rsi: 48, vwap: 141, trend: 'FLAT', score: 1, net_gex_total: 0.0 },
+    ];
+    window.renderTable(dealerRows, {
+        local_storage_state: {
+            mutable_state: {
+                portfolio_snapshot: [
+                    { ticker: 'NVDA', shares: 10, wac: 100 },
+                    { ticker: 'AMD', shares: 5, wac: 140 },
+                ],
+            },
+        },
+    });
+    const nvdaDealerTd = window.document.querySelector('tr[data-ticker="NVDA"] td:nth-child(13)');
+    const amdDealerTd = window.document.querySelector('tr[data-ticker="AMD"] td:nth-child(13)');
+    const proCss = read(path.join(staticDir, 'styles.css'));
+    check('Dealer GEX: fresh live GEX suppresses stale Colab badge, fallback keeps STALE, desktop Pro padding tightened', () => {
+        assert(nvdaDealerTd && !nvdaDealerTd.querySelector('.vol-surface-tag.is-stale'),
+            `fresh live GEX should not show STALE badge: ${nvdaDealerTd && nvdaDealerTd.innerHTML}`);
+        assert(nvdaDealerTd.querySelector('.dealer-badge[title*="[STALE]"]'),
+            'fresh live GEX tooltip should still note [STALE] on the Colab Vol Surface overlay');
+        assert(amdDealerTd && amdDealerTd.querySelector('.vol-surface-tag.is-stale'),
+            `stale Colab fallback GEX should show STALE badge: ${amdDealerTd && amdDealerTd.innerHTML}`);
+        assert(proCss.includes('#main-data-table-container:not(.view-simple) #data-table th'),
+            'desktop Pro view should tighten table cell horizontal padding to prevent Dealer clipping');
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;

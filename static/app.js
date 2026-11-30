@@ -1287,11 +1287,15 @@ function renderTable(tickers, state) {
                         const tip = `${gexMeaning} Vol Surface (${vs.dealer_flow_regime || 'NEUTRAL'}${staleTxt}): Flip $${Number(vs.gamma_flip_multi_expiry || 0).toFixed(2)} | Vanna ${Number(vs.vanna_exposure || 0).toFixed(2)} | Charm ${Number(vs.charm_decay_bias || 0).toFixed(2)} | 25d Skew ${Number(vs.svi_skew_25d || 0).toFixed(2)}%${srcNote}`;
                         vsTitleAttr = ` title="${_escAlertHtml(tip)}"`;
                         const vannaUp = Number(vs.vanna_exposure || 0) >= 0;
-                        const tagLabel = vs.stale ? 'STALE' : (vannaUp ? 'V+' : 'V-');
-                        const tagTip = vs.stale
-                            ? 'Options volatility-surface data is out of date'
-                            : `Vanna flow ${vannaUp ? 'positive' : 'negative'}: how dealer hedging shifts as options volatility changes (from the Colab volatility surface)`;
-                        vsTagHtml = `<span class="vol-surface-tag${vs.stale ? ' is-stale' : ''}" title="${tagTip}">${tagLabel}</span>`;
+                        // Only show a STALE badge when the cell itself is displaying the stale Colab
+                        // fallback GEX; fresh live GEX keeps the stale Vol Surface note in the tooltip.
+                        if (!vs.stale) {
+                            const tagLabel = vannaUp ? 'V+' : 'V-';
+                            const tagTip = `Vanna flow ${vannaUp ? 'positive' : 'negative'}: how dealer hedging shifts as options volatility changes (from the Colab volatility surface)`;
+                            vsTagHtml = `<span class="vol-surface-tag" title="${tagTip}">${tagLabel}</span>`;
+                        } else if (fromColab) {
+                            vsTagHtml = `<span class="vol-surface-tag is-stale" title="Using cached Colab volatility-surface GEX (out of date)">STALE</span>`;
+                        }
                     }
 
                     const gexText = (Math.abs(displayGex) > 0 && Math.abs(displayGex) < 0.001)
