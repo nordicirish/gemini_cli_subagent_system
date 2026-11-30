@@ -1461,14 +1461,45 @@ async function main() {
         s1NvdaShares.dispatchEvent(new window.Event('input', { bubbles: true }));
     }
     const s1PnlBackText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
+
+    // Typing a new WAC recomputes cost = shares × WAC(EUR) × live EUR/USD, and P&L = value − cost.
+    const s1NvdaWac = window.document.querySelector('#portfolio-manager-body tr.portfolio-item-row [data-key="wac"]');
+    const savedWac = s1NvdaWac ? s1NvdaWac.value : '';
+    const savedRateWac = window.eval('currentEurUsdRate');
+    window.eval('currentEurUsdRate = 1.1');
+    if (s1NvdaWac) {
+        s1NvdaWac.value = '50';
+        s1NvdaWac.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1PnlWacText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
+    const s1PnlWacTitle = s1PnlEl ? s1PnlEl.title : '';
+    const s1EqWacText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    if (s1NvdaWac) {
+        s1NvdaWac.value = savedWac;
+        s1NvdaWac.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1PnlWacBackText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
+    const s1PnlWacBackTitle = s1PnlEl ? s1PnlEl.title : '';
+    window.eval(`currentEurUsdRate = ${JSON.stringify(savedRateWac)}`);
     if (s1CashInput) s1CashInput.value = savedCash;
     window.eval('_lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
     check('Command Strip P&L and equity update live while editing share counts', () => {
         assert(s1NvdaShares, 'NVDA shares input missing from Edit Holdings panel');
         assert.strictEqual(s1PnlLiveText, '▲ +$200 (+9.1%)', `got ${s1PnlLiveText}`);
-        assert(s1PnlLiveTitle.includes('unsaved share edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
+        assert(s1PnlLiveTitle.includes('unsaved share/WAC edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
         assert.strictEqual(s1EqSharesText, '$2400 (€2200)', `got ${s1EqSharesText}`);
         assert.strictEqual(s1PnlBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlBackText}`);
+    });
+    check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
+        assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');
+        assert.strictEqual(s1NvdaWac.getAttribute('data-saved-wac'), '100', 'saved WAC not recorded on row');
+        // cost = 10 × €50 × 1.1 = $550; P&L = $1200 − $550 = $650 (+118.2%)
+        assert.strictEqual(s1PnlWacText, '▲ +$650 (+118.2%)', `got ${s1PnlWacText}`);
+        assert(s1PnlWacTitle.includes('unsaved share/WAC edits'), `missing unsaved note: ${s1PnlWacTitle}`);
+        assert.strictEqual(s1EqWacText, '$1200 (€1100)', `WAC must not change equity: ${s1EqWacText}`);
+        // Restoring the saved WAC returns to the server's figure with no unsaved note.
+        assert.strictEqual(s1PnlWacBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlWacBackText}`);
+        assert(!s1PnlWacBackTitle.includes('unsaved'), `stale unsaved note: ${s1PnlWacBackTitle}`);
     });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
         assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);

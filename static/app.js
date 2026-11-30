@@ -2696,49 +2696,84 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
-// Unsaved share counts typed into the Edit Holdings panel, keyed by ticker.
-// Empty map when the editor isn't rendered.
-function _editorSharesByTicker() {
+// Share counts and WACs typed into the Edit Holdings panel, keyed by ticker:
+// { shares: number|null, wac: number|null, savedWac: number|null }. savedWac is the WAC the
+// row was rendered with (last saved value). Empty map when the editor isn't rendered.
+function _editorHoldingsByTicker() {
     const out = new Map();
     const body = document.getElementById('portfolio-manager-body');
     if (!body) return out;
+    const num = (v) => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+    };
     body.querySelectorAll('tr.portfolio-item-row').forEach((row) => {
         const ticker = ((row.cells[0] && row.cells[0].textContent) || '').trim().toUpperCase();
-        const input = row.querySelector('[data-key="shares"]');
-        if (!ticker || !input || input.value === '') return;
-        const n = Number(input.value);
-        if (Number.isFinite(n) && n >= 0) out.set(ticker, n);
+        if (!ticker) return;
+        const sharesInput = row.querySelector('[data-key="shares"]');
+        const wacInput = row.querySelector('[data-key="wac"]');
+        out.set(ticker, {
+            shares: sharesInput ? num(sharesInput.value) : null,
+            wac: wacInput ? num(wacInput.value) : null,
+            savedWac: wacInput ? num(wacInput.getAttribute('data-saved-wac')) : null,
+        });
     });
     return out;
 }
 
-// Rescales each server position's value, cost and P&L to the share count in the editor.
-// Per-share figures come from the server (Decimal math), so this is exact for a share-count
-// change; the next /api/analytics fetch (triggered on save) replaces it with server totals.
-// Positions whose server share count is 0/unknown, or that aren't in the editor, pass through.
-function _positionsWithEditorShares(positions) {
-    const edited = _editorSharesByTicker();
-    if (!edited.size) return { positions, adjusted: false };
+// Adjusts each server position for unsaved Edit Holdings changes:
+// - Share count: value, cost and P&L scale by new/server shares (per-share figures are the
+//   server's Decimal results, so this matches what the server will compute).
+// - WAC: cost is recomputed the server's way, shares × WAC(EUR) × EUR/USD, using the same live
+//   rate as the Portfolio panel (falling back to the rate implied by the server's wac_usd), and
+//   P&L = value − cost. With no usable rate, the WAC edit is left out.
+// Positions not in the editor, or with a server share count of 0/unknown, pass through.
+// The next /api/analytics fetch (triggered on save) replaces all of this with server totals.
+function _positionsWithEditorEdits(positions) {
+    const edits = _editorHoldingsByTicker();
+    if (!edits.size) return { positions, adjusted: false };
+    const liveRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
     let adjusted = false;
-    const scaled = positions.map((p) => {
+    const out = positions.map((p) => {
         const ticker = String((p && p.ticker) || '').trim().toUpperCase();
         const serverShares = Number(p && p.shares);
-        if (!edited.has(ticker) || !(Number.isFinite(serverShares) && serverShares > 0)) return p;
-        const newShares = edited.get(ticker);
-        if (newShares === serverShares) return p;
+        const edit = edits.get(ticker);
+        if (!edit || !(Number.isFinite(serverShares) && serverShares > 0)) return p;
+
+        const newShares = edit.shares !== null ? edit.shares : serverShares;
+        const sharesChanged = newShares !== serverShares;
+        const wacChanged = edit.wac !== null && edit.wac > 0 && edit.savedWac !== null && edit.wac !== edit.savedWac;
+        let fx = null;
+        if (wacChanged) {
+            if (Number.isFinite(liveRate) && liveRate > 0) fx = liveRate;
+            else if (Number(p.wac) > 0 && Number(p.wac_usd) > 0) fx = Number(p.wac_usd) / Number(p.wac);
+        }
+        const applyWac = wacChanged && fx !== null;
+        if (!sharesChanged && !applyWac) return p;
         adjusted = true;
+
         const k = newShares / serverShares;
-        const scale = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) * k : v);
-        return {
+        const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+        const scale = (v) => (isNum(v) ? Number(v) * k : v);
+        const mvUsd = scale(p.market_value_usd);
+        const next = {
             ...p,
             shares: newShares,
-            market_value_usd: scale(p.market_value_usd),
+            market_value_usd: mvUsd,
             market_value_eur: scale(p.market_value_eur),
             unrealized_pnl_usd: scale(p.unrealized_pnl_usd),
             cost_basis_usd: scale(p.cost_basis_usd),
         };
+        if (applyWac) {
+            const cost = newShares * edit.wac * fx;
+            next.wac = edit.wac;
+            next.cost_basis_usd = cost;
+            next.unrealized_pnl_usd = isNum(mvUsd) ? Number(mvUsd) - cost : null;
+        }
+        return next;
     });
-    return { positions: scaled, adjusted };
+    return { positions: out, adjusted };
 }
 
 // Updates the strip's EQUITY, P&L and CASH values. Cheap enough to call on every keystroke in
@@ -2752,8 +2787,8 @@ function refreshCommandStripTotals(positionsArg) {
     const basePositions = Array.isArray(positionsArg)
         ? positionsArg
         : (Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : []);
-    const { positions, adjusted } = _positionsWithEditorShares(basePositions);
-    const unsavedNote = adjusted ? ' · includes unsaved share edits (Sync to confirm)' : '';
+    const { positions, adjusted } = _positionsWithEditorEdits(basePositions);
+    const unsavedNote = adjusted ? ' · includes unsaved share/WAC edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
 
     if (pnlEl) {
