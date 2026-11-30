@@ -1768,14 +1768,20 @@ async function pollData() {
                     const icon = sev === 'critical' ? '🚨' : (sev === 'warning' ? '⚠️' : '🔔');
                     const evId = _escAlertHtml(ev.event_id || '');
                     const evTicker = _escAlertHtml(String(ev.ticker || '').trim().toUpperCase());
-                    const evMsg = _escAlertHtml(_stripRuleIds(ev.message || `${ev.ticker || ''} triggered`));
+                    const rawMsg = _stripRuleIds(ev.message || `${ev.ticker || ''} triggered`);
+                    const timingAt = rawMsg.indexOf(' · ⏱ ');
+                    const evMsg = _escAlertHtml(timingAt >= 0 ? rawMsg.slice(0, timingAt) : rawMsg);
+                    // Time-of-day context (data release / European close): shown muted, never changes severity.
+                    const timingHtml = timingAt >= 0
+                        ? ` <span class="alert-timing-note" title="Context only: this alert fired in a window known for whipsaw">⏱ ${_escAlertHtml(rawMsg.slice(timingAt + 5))}</span>`
+                        : '';
                     if (ev.source === 'news_monitor') {
                         alertsHtml += _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg);
                         alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}:${Number(ev.related_count) || 0}`);
                         _notifyNewAlertEvent(ev);
                         return;
                     }
-                    alertsHtml += `<div class="alert-item ${sev}" data-event-id="${evId}" data-ticker="${evTicker}"><span>${icon} ${evMsg}</span><button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
+                    alertsHtml += `<div class="alert-item ${sev}" data-event-id="${evId}" data-ticker="${evTicker}"><span>${icon} ${evMsg}${timingHtml}</span><button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
                     alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}`);
                     _notifyNewAlertEvent(ev);
                 });

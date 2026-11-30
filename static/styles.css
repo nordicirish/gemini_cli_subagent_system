@@ -3426,6 +3426,13 @@ td.num-col {
     opacity: 0.75;
 }
 
+.alert-timing-note {
+    margin-left: 6px;
+    font-size: var(--text-xs);
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
 .inspector-rhythm {
     margin: 6px 0 0;
     font-size: var(--text-xs);

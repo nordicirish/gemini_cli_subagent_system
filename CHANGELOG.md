@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Alert timing notes: data releases and European close (`python/market_timing.py`, `python/alert_monitor.py`, `static/app.js`)
+- Fired rule events gain `timing_context` and a ` · ⏱ …` message suffix when they fire inside one of these windows:
+  - a macro-calendar release (−5/+15 min; FOMC −5/+45 min to cover the press conference)
+  - the generic 10:00 ET data slot (09:55–10:10 ET, skipped when a named 10:00 release already covers it)
+  - ±10 min of the European cash close, derived from 16:30 Europe/London (11:30 ET, or 12:30 ET in US/UK DST-mismatch weeks)
+- Context only: severity, firing and cooldown are unchanged; weekends carry no tags. The alert bar renders the note muted and escaped.
+
 ### Intraday timing: opening noise guard and half-hour rhythm (`python/alert_monitor.py`, `python/alert_sentinel.py`, `python/peak_predictor.py`, `static/app.js`)
 - New rule confirm key `open_hold_sec` (≤900). A cross inside 09:30–09:45 ET must stay beyond its level that long before firing; a snap-back clears it. Pending holds are keyed by ticker/op/label, so a VWAP rule re-armed at a drifted level keeps its hold. Sentinel VWAP Breakdown / VWAP Reclaim / Entry: VWAP Reclaim rules use 120 s. Rules without the key are unchanged.
 - The peak profile adds `intraday_rhythm` from the same 60d 5-minute bars: per half-hour slot, the mean return, % down days and t-stat. A slot is `consistent` only with ≥30 sessions and |t| ≥ 2.9 (Bonferroni across 13 slots). Cached profiles without it are recomputed. The Stock Inspector shows consistent slots only, or says plainly that none exist.

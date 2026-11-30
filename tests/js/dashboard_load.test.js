@@ -63,7 +63,7 @@ const API = {
                 { rule_id: 'trg-1', ticker: 'NVDA', metric: 'price', op: 'crosses_above', target: 122.0, label: 'HOD Break', source: 'sentinel', enabled: true, trigger_count: 1 },
             ],
             unacknowledged_events: [
-                { event_id: 'evt-1', rule_id: 'trg-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00)' },
+                { event_id: 'evt-1', rule_id: 'trg-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00) · ⏱ fired near the European close (11:30 ET) <b>x</b>' },
                 { event_id: 'evt-2', rule_id: 'trg-2', ticker: 'NVDA', severity: 'info', label: 'Stale Support', message: 'NVDA: Stale Support Trigger' },
                 { event_id: 'evt-3', rule_id: 'trg-3', ticker: 'PLTR', severity: 'info', label: 'Minor Bounce', message: 'PLTR: Minor Bounce' },
                 { event_id: 'evt-4', rule_id: 'trg-4', ticker: 'PLTR', severity: 'critical', label: 'Stop Breach', message: 'PLTR: Stop Breach' },
@@ -79,7 +79,7 @@ const API = {
             { rule_id: 'trg-1', ticker: 'NVDA', metric: 'price', op: 'crosses_above', target: 122.0, label: 'HOD Break', source: 'sentinel', enabled: true, trigger_count: 1 },
         ],
         unacknowledged_events: [
-            { event_id: 'evt-1', rule_id: 'trg-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00)' },
+            { event_id: 'evt-1', rule_id: 'trg-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00) · ⏱ fired near the European close (11:30 ET) <b>x</b>' },
         ],
         sentinel: { enabled: false, provider: 'gemini_free', interval_sec: 600, model_chain: ['gemini-2.5-flash-lite'], api_key_configured: true, last_run: { model_used: 'gemini-2.0-flash-lite', fallback_count: 1 } },
         news_monitor: {
@@ -604,6 +604,9 @@ async function main() {
         const nvdaItems = alertsList.querySelectorAll('.alert-item[data-ticker="NVDA"]');
         const pltrItems = alertsList.querySelectorAll('.alert-item[data-ticker="PLTR"]');
         assert.strictEqual(nvdaItems.length, 1, `expected 1 NVDA alert, got ${nvdaItems.length}`);
+        const nvdaTiming = nvdaItems[0].querySelector('.alert-timing-note');
+        assert(nvdaTiming && nvdaTiming.textContent.includes('European close (11:30 ET)'), 'timing context should render as a muted note');
+        assert(!nvdaTiming.querySelector('b'), 'timing note must be escaped');
         assert(!nvdaItems[0].textContent.includes('Stale Support Trigger'), 'stale lower-severity NVDA alert should be collapsed');
         assert.strictEqual(pltrItems.length, 1, `expected 1 PLTR alert, got ${pltrItems.length}`);
         assert(pltrItems[0].textContent.includes('PLTR: Stop Breach'), `expected critical PLTR alert, got ${pltrItems[0].textContent}`);

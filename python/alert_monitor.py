@@ -20,6 +20,13 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
+
+try:
+    from market_timing import timing_context
+    from macro_calendar import DEFAULT_MACRO_CALENDAR_PATH
+except ImportError:
+    from python.market_timing import timing_context
+    from python.macro_calendar import DEFAULT_MACRO_CALENDAR_PATH
 SESSION_STICKY_MANDATES: Set[str] = {"ENH_16_E"}
 _HOLD_DEFENSIVE_ACTIONS: Set[str] = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE"}
 
@@ -218,8 +225,9 @@ def _dedupe_unacknowledged_by_ticker(events: List[Dict[str, Any]]) -> List[Dict[
 class AlertMonitor:
     """Thread-safe key-level alert rule store and tick evaluator."""
 
-    def __init__(self, state_path: str = DEFAULT_STATE_PATH):
+    def __init__(self, state_path: str = DEFAULT_STATE_PATH, timing_calendar_path: Optional[str] = DEFAULT_MACRO_CALENDAR_PATH):
         self.state_path = state_path
+        self.timing_calendar_path = timing_calendar_path
         self._lock = threading.RLock()
         self._rules: List[Dict[str, Any]] = []
         self._events: List[Dict[str, Any]] = []
@@ -617,6 +625,7 @@ class AlertMonitor:
 
         fired_events: List[Dict[str, Any]] = []
         mutated = False
+        timing_tags: Optional[List[Dict[str, Any]]] = None
 
         with self._lock:
             for rule in self._rules:
@@ -708,6 +717,15 @@ class AlertMonitor:
                     "triggered_at_utc": now_iso,
                     "acknowledged": False,
                 }
+                if timing_tags is None:
+                    try:
+                        timing_tags = timing_context(datetime.fromtimestamp(ts, tz=NY_TZ), self.timing_calendar_path)
+                    except Exception:
+                        timing_tags = []
+                if timing_tags:
+                    # Context only: never blocks or delays the alert.
+                    event["timing_context"] = [dict(t) for t in timing_tags]
+                    event["message"] += " · ⏱ " + "; ".join(t["text"] for t in timing_tags)
                 self._events.insert(0, event)
                 self._events = self._events[:MAX_EVENTS]
                 fired_events.append(dict(event))
