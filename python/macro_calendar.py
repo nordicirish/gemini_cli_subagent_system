@@ -36,7 +36,26 @@ DEFAULT_MACRO_EVENTS: List[Dict[str, str]] = [
     {"name": "Non-Farm Payrolls", "date": "2027-03-05", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "US CPI", "date": "2027-03-10", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "FOMC Rate Decision", "date": "2027-03-17", "time_et": "14:00", "tier": "TIER_1"},
+    # TIER_2: 10:00 ET releases used only for alert timing notes (market_timing.py). They never feed the
+    # ENH_47 / ENH_259 shield. JOLTS dates: BLS release schedule (bls.gov/schedule/news_release/jolts.htm).
+    # ISM: 1st (Manufacturing) / 3rd (Services) business day of the month at 10:00 ET per ISM's published rule.
+    {"name": "ISM Manufacturing PMI", "date": "2026-12-01", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "JOLTS", "date": "2026-12-01", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Services PMI", "date": "2026-12-03", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Manufacturing PMI", "date": "2027-01-04", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "JOLTS", "date": "2027-01-05", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Services PMI", "date": "2027-01-06", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Manufacturing PMI", "date": "2027-02-01", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "JOLTS", "date": "2027-02-02", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Services PMI", "date": "2027-02-03", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Manufacturing PMI", "date": "2027-03-01", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "ISM Services PMI", "date": "2027-03-03", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "JOLTS", "date": "2027-03-09", "time_et": "10:00", "tier": "TIER_2"},
+    {"name": "JOLTS", "date": "2027-03-30", "time_et": "10:00", "tier": "TIER_2"},
 ]
+
+# Only Tier-1 releases drive the ENH_47 shield, stop tightening and sizing dampener.
+SHIELD_TIERS = frozenset({"TIER_1"})
 
 
 def _load_calendar_events(calendar_path: Optional[str]) -> List[Dict[str, str]]:
@@ -85,6 +104,8 @@ def get_macro_calendar_status(
     cutoff = current - timedelta(minutes=POST_EVENT_GRACE_MINUTES)
     upcoming: List[tuple[datetime, Dict[str, Any]]] = []
     for ev in _load_calendar_events(calendar_path):
+        if str(ev.get("tier") or "TIER_1").upper() not in SHIELD_TIERS:
+            continue
         ev_dt = _parse_event_dt(ev)
         if ev_dt is None or ev_dt < cutoff:
             continue

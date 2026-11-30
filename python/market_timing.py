@@ -51,18 +51,26 @@ def timing_context(now: datetime, calendar_path: Optional[str] = DEFAULT_MACRO_C
         events = _load_calendar_events(calendar_path) if calendar_path else []
     except Exception:
         events = []
+    # Releases sharing a timestamp (e.g. ISM Manufacturing + JOLTS at 10:00) become one tag.
+    active: Dict[datetime, List[str]] = {}
     for ev in events:
         ev_dt = _parse_event_dt(ev)
         if ev_dt is None:
             continue
         after = FOMC_AFTER_MIN if "FOMC" in str(ev.get("name") or "").upper() else RELEASE_AFTER_MIN
         if ev_dt - timedelta(minutes=RELEASE_BEFORE_MIN) <= ny <= ev_dt + timedelta(minutes=after):
-            if ev_dt.time() == dtime(10, 0):
-                covers_ten_am = True
-            tags.append({
-                "kind": "data_release",
-                "text": f"fired around the {ev['name']} release ({ev_dt.strftime('%H:%M')} ET): expect whipsaw",
-            })
+            names = active.setdefault(ev_dt, [])
+            if ev["name"] not in names:
+                names.append(ev["name"])
+    for ev_dt in sorted(active):
+        if ev_dt.time() == dtime(10, 0):
+            covers_ten_am = True
+        names = active[ev_dt]
+        label = f"{names[0]} release" if len(names) == 1 else f"{' + '.join(names)} releases"
+        tags.append({
+            "kind": "data_release",
+            "text": f"fired around the {label} ({ev_dt.strftime('%H:%M')} ET): expect whipsaw",
+        })
 
     if not covers_ten_am and TEN_AM_START <= ny.time() < TEN_AM_END:
         tags.append({

@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Macro calendar: ISM and JOLTS as Tier-2 (`python/macro_calendar.py`, `python/market_timing.py`)
+- Added ISM Manufacturing PMI, ISM Services PMI and JOLTS (10:00 ET) from Dec 2026 to Mar 2027 as `TIER_2`.
+  - JOLTS dates come from the BLS release schedule.
+  - ISM dates follow ISM's 1st / 3rd business-day rule; ISM's own calendar page requires a login.
+- `get_macro_calendar_status` (ENH_47 shield, ENH_259 stop tightening, sizing dampener) now counts only `TIER_1` events. All existing events are Tier-1, so shield behaviour is unchanged.
+- Releases sharing a timestamp produce one timing note (e.g. *"ISM Manufacturing PMI + JOLTS releases"*).
+
 ### Alert timing notes: data releases and European close (`python/market_timing.py`, `python/alert_monitor.py`, `static/app.js`)
 - Fired rule events gain `timing_context` and a ` · ⏱ …` message suffix when they fire inside one of these windows:
   - a macro-calendar release (−5/+15 min; FOMC −5/+45 min to cover the press conference)

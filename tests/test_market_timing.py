@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from alert_monitor import AlertMonitor  # noqa: E402
+import macro_calendar  # noqa: E402
 import market_timing  # noqa: E402
 
 NY = ZoneInfo("America/New_York")
@@ -86,6 +87,32 @@ class TestMarketTiming(unittest.TestCase):
         fired = monitor.evaluate_snapshot([row], market_status="OPEN", now_ts=_ny(2025, 12, 2, 13, 15).timestamp())
         self.assertNotIn("timing_context", fired[0])
         self.assertEqual(fired[0]["message"], "AKAM: Manual 91 (price=91.20 >= 91.00)")
+
+
+class TestTier2Calendar(unittest.TestCase):
+    """ISM / JOLTS are Tier-2: they tag alerts but never touch the ENH_47 shield."""
+
+    def test_default_calendar_tags_combined_10am_releases(self):
+        tags = market_timing.timing_context(_ny(2026, 12, 1, 10, 4), calendar_path="__nonexistent__.json")
+        self.assertEqual(len(tags), 1)
+        self.assertIn("ISM Manufacturing PMI + JOLTS releases (10:00 ET)", tags[0]["text"])
+        services = market_timing.timing_context(_ny(2026, 12, 3, 10, 1), calendar_path="__nonexistent__.json")
+        self.assertIn("ISM Services PMI release", services[0]["text"])
+
+    def test_tier2_events_never_drive_the_shield(self):
+        with tempfile.TemporaryDirectory() as td:
+            only_t2 = os.path.join(td, "t2.json")
+            with open(only_t2, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "JOLTS", "date": "2026-12-01", "time_et": "10:00", "tier": "TIER_2"}], fh)
+            status = macro_calendar.get_macro_calendar_status(now_ny=_ny(2026, 11, 30, 12, 0), calendar_path=only_t2)
+        self.assertFalse(status["shield_active"])
+        self.assertIsNone(status["next_event"])
+        self.assertEqual(status["upcoming_events"], [])
+
+        # Default calendar: 1 Dec ISM/JOLTS is closer than NFP (4 Dec), but the shield still keys off NFP.
+        default = macro_calendar.get_macro_calendar_status(now_ny=_ny(2026, 11, 30, 12, 0), calendar_path="__nonexistent__.json")
+        self.assertEqual(default["next_event"]["name"], "Non-Farm Payrolls")
+        self.assertTrue(all(e.get("tier") == "TIER_1" for e in default["upcoming_events"]))
 
 
 if __name__ == "__main__":
