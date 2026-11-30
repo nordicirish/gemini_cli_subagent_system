@@ -2737,6 +2737,20 @@ function renderPortfolioCommandStrip(analytics) {
     });
 
     if (eqEl) {
+        // Equity = positions + cash, matching the Portfolio panel TOTAL row.
+        // Cash is only added when hydrated and the live EUR/USD rate is known;
+        // otherwise the figure is positions-only and the tooltip says so.
+        const cashInputEl = document.getElementById('cash-input-eur');
+        const cashEurNum = cashInputEl && cashInputEl.value !== '' ? Number(cashInputEl.value) : NaN;
+        const fxRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
+        const cashIncluded = Number.isFinite(cashEurNum) && Number.isFinite(fxRate) && fxRate > 0;
+        if (cashIncluded) {
+            totalMvEur += cashEurNum;
+            totalMvUsd += cashEurNum * fxRate;
+        }
+        eqEl.title = cashIncluded
+            ? 'Holdings at live prices + cash (same as Portfolio TOTAL)'
+            : 'Holdings only — cash or live EUR/USD rate not loaded yet';
         if (hasMvUsd && hasMvEur) {
             eqEl.textContent = `$${totalMvUsd.toFixed(0)} (€${totalMvEur.toFixed(0)})`;
         } else if (hasMvUsd) {

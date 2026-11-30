@@ -1406,6 +1406,31 @@ async function main() {
         assert.strictEqual(s1CmdCash.trim(), '—', `got ${s1CmdCash}`);
     });
 
+    // Equity must match the Portfolio TOTAL row (positions + cash), not positions only.
+    const savedRate = window.eval('currentEurUsdRate');
+    window.eval('currentEurUsdRate = 1.1');
+    if (s1CashInput) s1CashInput.value = '1000';
+    window.renderPortfolioCommandStrip({
+        positions: [{ market_value_usd: 2200, market_value_eur: 2000 }],
+        global_vetoes: [],
+    });
+    const s1EqWithCash = window.document.getElementById('cmd-equity-val');
+    const s1EqWithCashText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    if (s1CashInput) s1CashInput.value = '';
+    window.renderPortfolioCommandStrip({
+        positions: [{ market_value_usd: 2200, market_value_eur: 2000 }],
+        global_vetoes: [],
+    });
+    const s1EqNoCashText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    const s1EqNoCashTitle = s1EqWithCash ? s1EqWithCash.title : '';
+    if (s1CashInput) s1CashInput.value = savedCash;
+    window.eval(`currentEurUsdRate = ${JSON.stringify(savedRate)}`);
+    check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
+        assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
+        assert.strictEqual(s1EqNoCashText, '$2200 (€2000)', `got ${s1EqNoCashText}`);
+        assert(s1EqNoCashTitle.includes('Holdings only'), `missing holdings-only tooltip: ${s1EqNoCashTitle}`);
+    });
+
     const chat = window.chatUI;
     const ls = window.localStorage;
     const ss = window.sessionStorage;

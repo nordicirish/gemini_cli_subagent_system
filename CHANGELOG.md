@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Today strip equity now includes cash (`static/app.js`)
+- The Today view's **EQUITY** value used to count holdings only, while the Portfolio **TOTAL** row added cash, so the two disagreed by exactly the cash balance. EQUITY now adds cash at the live EUR/USD rate, so it matches TOTAL.
+- If cash or the FX rate hasn't loaded yet, EQUITY shows holdings only and its tooltip says so.
+
 ### Macro calendar: ISM and JOLTS as Tier-2 (`python/macro_calendar.py`, `python/market_timing.py`)
 - Added ISM Manufacturing PMI, ISM Services PMI and JOLTS (10:00 ET) from Dec 2026 to Mar 2027 as `TIER_2`.
   - JOLTS dates come from the BLS release schedule.
