@@ -1411,14 +1411,14 @@ async function main() {
     window.eval('currentEurUsdRate = 1.1');
     if (s1CashInput) s1CashInput.value = '1000';
     window.renderPortfolioCommandStrip({
-        positions: [{ market_value_usd: 2200, market_value_eur: 2000 }],
+        positions: [{ ticker: 'NVDA', shares: 10, market_value_usd: 2200, market_value_eur: 2000 }],
         global_vetoes: [],
     });
     const s1EqWithCash = window.document.getElementById('cmd-equity-val');
     const s1EqWithCashText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
     if (s1CashInput) s1CashInput.value = '';
     window.renderPortfolioCommandStrip({
-        positions: [{ market_value_usd: 2200, market_value_eur: 2000 }],
+        positions: [{ ticker: 'NVDA', shares: 10, market_value_usd: 2200, market_value_eur: 2000 }],
         global_vetoes: [],
     });
     const s1EqNoCashText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
@@ -1426,7 +1426,7 @@ async function main() {
     // Typing in the cash box updates EQUITY immediately (no analytics refresh needed).
     const savedAnalytics = window.eval('_lastQuantAnalytics');
     window.__savedAnalytics = savedAnalytics;
-    window.eval('_lastQuantAnalytics = { positions: [{ market_value_usd: 2200, market_value_eur: 2000 }], global_vetoes: [] }');
+    window.eval("_lastQuantAnalytics = { positions: [{ ticker: 'NVDA', shares: 10, market_value_usd: 2200, market_value_eur: 2000 }], global_vetoes: [] }");
     if (s1CashInput) {
         s1CashInput.value = '500';
         s1CashInput.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -1506,6 +1506,52 @@ async function main() {
         assert(s1RowEditedUnsaved, 'edited row not marked unsaved');
         assert.strictEqual(s1RowBackShares, '10', `revert shares: ${s1RowBackShares}`);
         assert(!s1RowBackUnsaved, 'reverted row still marked unsaved');
+    });
+
+    // Tickers added in Edit Holdings but not yet analysed by the server appear as estimated "new" rows.
+    window.eval(`window.__savedAnalytics = _lastQuantAnalytics;
+        window.__savedRateNew = currentEurUsdRate;
+        currentEurUsdRate = 1.1;
+        _lastQuantAnalytics = { positions: [
+            { ticker: 'NVDA', shares: 10, market_value_usd: 1200, market_value_eur: 1100, unrealized_pnl_usd: 100, cost_basis_usd: 1100 },
+        ], global_vetoes: [] };
+        latestTickersMap['ZZZT'] = { price: 50 };`);
+    window.renderPortfolio({
+        portfolio: [
+            { ticker: 'NVDA', shares: 10, wac: 100 },
+            { ticker: 'ZZZT', shares: 4, wac: 40, _draft: true },
+            { ticker: 'ZZZU', shares: 2, wac: 0, _draft: true },
+        ],
+        unallocated_cash_eur: 1000,
+        eurusd_rate: 1.1,
+        _hasDraft: true,
+    });
+    window.updatePortfolioTotals();
+    const s1NewRows = Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
+        .map((r) => ({ cells: Array.from(r.cells).map((c) => c.textContent.trim()), unsaved: r.classList.contains('positions-row-unsaved') }));
+    // Before any analytics snapshot exists, editor holdings must not be shown as "new".
+    window.eval('_lastQuantAnalytics = null;');
+    window.updatePortfolioTotals();
+    const s1NoSnapshotText = (window.document.getElementById('portfolio-positions-body') || {}).textContent || '';
+    window.eval(`delete latestTickersMap['ZZZT'];
+        currentEurUsdRate = window.__savedRateNew; delete window.__savedRateNew;
+        _lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;`);
+    window.renderPortfolio(API['/api/basket']);
+    window.updatePortfolioTotals();
+    check('Positions table shows newly added tickers live as estimated "new" rows', () => {
+        assert.strictEqual(s1NewRows.length, 3, `rows: ${JSON.stringify(s1NewRows)}`);
+        const [nvda, zzzt, zzzu] = s1NewRows;
+        assert(nvda.cells[0] === 'NVDA' && !nvda.unsaved, `saved NVDA row changed: ${JSON.stringify(nvda)}`);
+        // ZZZT: value 4 × $50 = $200; cost 4 × €40 × 1.1 = $176; P&L +$24 (+13.6%)
+        assert(zzzt.cells[0].startsWith('ZZZT') && zzzt.cells[0].includes('new') && zzzt.unsaved, `ZZZT ticker cell: ${JSON.stringify(zzzt)}`);
+        assert.strictEqual(zzzt.cells[1], '4');
+        assert.strictEqual(zzzt.cells[4], '$200.00', `ZZZT value: ${zzzt.cells[4]}`);
+        assert.strictEqual(zzzt.cells[5], '▲ +$24.00 (+13.6%)', `ZZZT P&L: ${zzzt.cells[5]}`);
+        // ZZZU: no live quote and no WAC — shown, but never valued.
+        assert(zzzu.cells[0].startsWith('ZZZU') && zzzu.unsaved, `ZZZU row: ${JSON.stringify(zzzu)}`);
+        assert.strictEqual(zzzu.cells[4], '—', `ZZZU value must be — : ${zzzu.cells[4]}`);
+        assert.strictEqual(zzzu.cells[5], '—', `ZZZU P&L must be — : ${zzzu.cells[5]}`);
+        assert(!s1NoSnapshotText.includes('new') && !s1NoSnapshotText.includes('ZZZT'), `rows synthesized before analytics loaded: ${s1NoSnapshotText}`);
     });
     check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
         assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');

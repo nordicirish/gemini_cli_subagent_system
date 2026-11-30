@@ -2729,8 +2729,10 @@ function _editorHoldingsByTicker() {
 //   rate as the Portfolio panel (falling back to the rate implied by the server's wac_usd), and
 //   P&L = value − cost. With no usable rate, the WAC edit is left out.
 // Positions not in the editor, or with a server share count of 0/unknown, pass through.
+// When `serverLoaded` (an analytics snapshot exists), editor holdings the server doesn't list
+// yet (just added, not synced) are appended as estimated rows — see _newEditorPosition.
 // The next /api/analytics fetch (triggered on save) replaces all of this with server totals.
-function _positionsWithEditorEdits(positions) {
+function _positionsWithEditorEdits(positions, serverLoaded = true) {
     const edits = _editorHoldingsByTicker();
     if (!edits.size) return { positions, adjusted: false };
     const liveRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
@@ -2777,20 +2779,63 @@ function _positionsWithEditorEdits(positions) {
         next._unsaved = true;
         return next;
     });
+    if (serverLoaded) {
+        const known = new Set(positions.map((p) => String((p && p.ticker) || '').trim().toUpperCase()));
+        edits.forEach((edit, ticker) => {
+            if (known.has(ticker)) return;
+            const row = _newEditorPosition(ticker, edit, liveRate);
+            if (row) {
+                out.push(row);
+                adjusted = true;
+            }
+        });
+    }
     return { positions: out, adjusted };
+}
+
+// Estimated row for a holding typed into Edit Holdings that the server hasn't analysed yet.
+// Mirrors the server's sums: value = shares × live USD quote, cost = shares × WAC(EUR) × EUR/USD,
+// P&L = value − cost. Any missing input (no live quote, no WAC, no FX) leaves that figure null,
+// shown as "—" — never valued at WAC. Rows with 0 shares are skipped, as the server skips them.
+function _newEditorPosition(ticker, edit, liveRate) {
+    const shares = edit.shares;
+    if (!(shares !== null && shares > 0)) return null;
+    const price = typeof liveUsdPrice === 'function' ? liveUsdPrice(ticker) : null;
+    const fx = Number.isFinite(liveRate) && liveRate > 0 ? liveRate : null;
+    const wac = edit.wac !== null && edit.wac > 0 ? edit.wac : null;
+    const mvUsd = price !== null ? shares * price : null;
+    const cost = wac !== null && fx !== null ? shares * wac * fx : null;
+    const pnl = mvUsd !== null && cost !== null ? mvUsd - cost : null;
+    return {
+        ticker,
+        shares,
+        wac,
+        price,
+        market_value_usd: mvUsd,
+        market_value_eur: mvUsd !== null && fx !== null ? mvUsd / fx : null,
+        cost_basis_usd: cost,
+        unrealized_pnl_usd: pnl,
+        unrealized_pnl_pct: pnl !== null && cost > 0 ? (pnl / cost) * 100 : null,
+        _unsaved: true,
+        _new: true,
+    };
 }
 
 // Updates the strip's EQUITY, P&L and CASH values and the Portfolio positions table. Cheap
 // enough to call on every keystroke in the Edit Holdings panel (from updatePortfolioTotals);
 // positions default to the last /api/analytics snapshot, adjusted for unsaved share/WAC edits.
-function refreshCommandStripTotals(positionsArg) {
+function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
     const eqEl = document.getElementById('cmd-equity-val');
     const pnlEl = document.getElementById('cmd-pnl-val');
     const cashEl = document.getElementById('cmd-cash-val');
-    const basePositions = Array.isArray(positionsArg)
-        ? positionsArg
-        : (Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : []);
-    const { positions, adjusted } = _positionsWithEditorEdits(basePositions);
+    const snapshotPositions = Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : null;
+    const basePositions = Array.isArray(positionsArg) ? positionsArg : (snapshotPositions || []);
+    // Only synthesize rows for unsynced holdings once the server has listed what it knows;
+    // before the first analytics load every editor holding would look "new".
+    const serverLoaded = typeof serverLoadedArg === 'boolean'
+        ? serverLoadedArg
+        : (Array.isArray(positionsArg) || snapshotPositions !== null);
+    const { positions, adjusted } = _positionsWithEditorEdits(basePositions, serverLoaded);
     renderPositionsTable(positions);
     const unsavedNote = adjusted ? ' · includes unsaved share/WAC edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
@@ -2894,7 +2939,7 @@ function renderPortfolioCommandStrip(analytics) {
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
 
-    refreshCommandStripTotals(positions);
+    refreshCommandStripTotals(positions, Array.isArray(data.positions));
 
     if (vetoEl) {
         vetoEl.textContent = String(vetoes.length);
@@ -2940,10 +2985,11 @@ function renderPositionsTable(positions) {
             ? '—'
             : `${pnl >= 0 ? '▲ +' : '▼ −'}$${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}`;
         const unsaved = Boolean(p._unsaved);
-        const rowAttrs = unsaved
-            ? ' class="positions-row-unsaved" title="Includes unsaved share/WAC edits — Sync to confirm"'
-            : '';
-        const unsavedTag = unsaved ? '<span class="positions-unsaved-tag">unsaved</span>' : '';
+        const unsavedTitle = p._new
+            ? 'New holding — not saved yet. Enter a WAC (> 0) and Sync to confirm'
+            : 'Includes unsaved share/WAC edits — Sync to confirm';
+        const rowAttrs = unsaved ? ` class="positions-row-unsaved" title="${unsavedTitle}"` : '';
+        const unsavedTag = unsaved ? `<span class="positions-unsaved-tag">${p._new ? 'new' : 'unsaved'}</span>` : '';
         return `
             <tr${rowAttrs}>
                 <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
