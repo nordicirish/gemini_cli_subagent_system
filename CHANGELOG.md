@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Filing Risk Notice only covers held or watched tickers (`static/app.js`)
+- Today's Brief **Filing Risk Notice** could name a ticker you neither hold nor watch (e.g. GOOG). It came from Colab SEC scan results, which can include stale or scout symbols, or from the live EDGAR cache, which fills for any ticker whose chart you open. The notice, its "N stock(s)" count and its Review button now consider only held and watchlist tickers; if none of those is flagged, the notice doesn't appear.
+
 ### Fix: Today strip equity now includes cash (`static/app.js`)
 - The Today view's **EQUITY** value used to count holdings only, while the Portfolio **TOTAL** row added cash, so the two disagreed by exactly the cash balance. EQUITY now adds cash at the live EUR/USD rate, so it matches TOTAL.
 - If cash or the FX rate hasn't loaded yet, EQUITY shows holdings only and its tooltip says so.

@@ -3750,19 +3750,26 @@ function renderActionBrief(state, analytics) {
     }
 
     // 3. SEC Filing / Dilution Risk (Colab SEC NLP + Live 72h EDGAR warnings)
+    // Only tickers the owner holds or watches count. The Colab bundle can carry stale or scout
+    // symbols, and secDilutionCache fills for any ticker whose chart/inspector was opened.
+    const trackedSet = new Set(heldSet);
+    if (_currentWatchlistSet instanceof Set) _currentWatchlistSet.forEach((t) => trackedSet.add(t));
+    const isTracked = (sym) => trackedSet.has(String(sym || '').trim().toUpperCase());
     const nlpTickers = (data.colab_sec_nlp && data.colab_sec_nlp.tickers) || {};
     const riskSyms = [];
     Object.keys(nlpTickers).forEach((sym) => {
         const info = nlpTickers[sym];
-        if (!info || typeof info !== 'object' || info.owner_dismissal) return;
+        if (!isTracked(sym) || !info || typeof info !== 'object' || info.owner_dismissal) return;
         if (info.going_concern_flag || info.offering_overhang_flag || Number(info.dilution_risk_score || 0) >= 60) {
-            riskSyms.push({ sym, score: Number(info.dilution_risk_score || 0) });
+            riskSyms.push({ sym: String(sym).trim().toUpperCase(), score: Number(info.dilution_risk_score || 0) });
         }
     });
     if (typeof secDilutionCache === 'object' && secDilutionCache) {
         Object.keys(secDilutionCache).forEach((sym) => {
-            if (secDilutionCache[sym] && secDilutionCache[sym].dilution_warning_72h && !riskSyms.some((x) => x.sym === sym)) {
-                riskSyms.push({ sym, score: 80 });
+            const symU = String(sym).trim().toUpperCase();
+            if (!isTracked(symU)) return;
+            if (secDilutionCache[sym] && secDilutionCache[sym].dilution_warning_72h && !riskSyms.some((x) => x.sym === symU)) {
+                riskSyms.push({ sym: symU, score: 80 });
             }
         });
     }

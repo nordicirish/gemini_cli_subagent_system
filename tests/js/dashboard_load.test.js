@@ -2055,6 +2055,37 @@ async function main() {
         assert(s7Note.querySelector('[data-inspector-action="filing-restore"][data-ticker="UMAC"]'), 'Restore button missing');
     });
 
+    // Today's Brief filing-risk notice counts only held or watched tickers. Colab results can carry
+    // stale/scout symbols (GOOG) and secDilutionCache fills for any chart opened (TSLA).
+    const s7bHigh = { dilution_risk_score: 90, offering_overhang_flag: true, going_concern_flag: false };
+    const s7bSavedWatch = window.eval('_currentWatchlistSet');
+    const s7bSavedAnalytics = window.eval('_lastQuantAnalytics');
+    // Start from an empty EDGAR cache (earlier tests leave a genuine NVDA warning in it).
+    window.eval(`window.__s7bCache = Object.assign({}, secDilutionCache);
+        Object.keys(secDilutionCache).forEach((k) => { delete secDilutionCache[k]; });
+        _currentWatchlistSet = new Set(['AMD']); secDilutionCache['TSLA'] = { dilution_warning_72h: true };`);
+    const s7bBrief = (nlp) => {
+        window.renderActionBrief({ tickers: [] }, {
+            positions: [{ ticker: 'NVDA', shares: 10 }],
+            global_vetoes: [],
+            colab_sec_nlp: { tickers: nlp },
+        });
+        return ((window.document.getElementById('action-brief-list') || {}).textContent || '');
+    };
+    const s7bMixed = s7bBrief({ GOOG: { ...s7bHigh, dilution_risk_score: 99 }, NVDA: s7bHigh, AMD: { ...s7bHigh, dilution_risk_score: 70 } });
+    const s7bOnlyGoog = s7bBrief({ GOOG: s7bHigh });
+    window.eval(`delete secDilutionCache['TSLA'];
+        Object.assign(secDilutionCache, window.__s7bCache); delete window.__s7bCache;`);
+    window.__s7bWatch = s7bSavedWatch;
+    window.__s7bAnalytics = s7bSavedAnalytics;
+    window.eval('_currentWatchlistSet = window.__s7bWatch; _lastQuantAnalytics = window.__s7bAnalytics; delete window.__s7bWatch; delete window.__s7bAnalytics;');
+    check("Today's Brief filing-risk notice ignores tickers that aren't held or watched", () => {
+        assert(s7bMixed.includes('Filing Risk Notice (NVDA)'), `top tracked ticker should lead: ${s7bMixed}`);
+        assert(s7bMixed.includes('2 stock(s) show dilution'), `only NVDA (held) + AMD (watched) count: ${s7bMixed}`);
+        assert(!s7bMixed.includes('GOOG') && !s7bMixed.includes('TSLA'), `untracked tickers leaked: ${s7bMixed}`);
+        assert(!s7bOnlyGoog.includes('Filing Risk Notice'), `no notice when only untracked tickers are flagged: ${s7bOnlyGoog}`);
+    });
+
     // Half-hour rhythm: names only consistent slots, says so plainly when none, and handles short history
     const s8Consistent = window._rhythmInspectorHtml('AKAM', { sessions: 58, min_sessions: 30, t_threshold: 2.9, enough_history: true,
         consistent_slots: [{ slot: '10:00-10:30', avg_return_pct: -0.21, pct_down_days: 69 }] });
