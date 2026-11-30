@@ -1558,6 +1558,8 @@ async function main() {
     const s1DelTickers = () => Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
         .map((r) => ((r.cells[0] && r.cells[0].textContent) || '').trim());
     const s1DelEq = () => ((window.document.getElementById('cmd-equity-val') || {}).textContent || '').trim();
+    const s1DelPlans = () => Array.from(window.document.querySelectorAll('#cmd-strip-actions .cmd-plan-btn'))
+        .map((b) => b.textContent.trim());
     // Copy into a Node-realm array so deepStrictEqual compares contents, not jsdom's Array prototype.
     const s1DelPending = () => Array.from(window.eval('Array.from(pendingDeletedHoldings)'));
     const s1DelServer = `[
@@ -1578,6 +1580,11 @@ async function main() {
     s1ClearCash();
     window.updatePortfolioTotals();
     const s1DelBefore = s1DelTickers();
+    const s1DelPlansBefore = s1DelPlans();
+    const s1DelPlanNode = window.document.querySelector('#cmd-strip-actions .cmd-plan-btn');
+    // A keystroke that changes nothing must not rebuild the buttons (same DOM node survives).
+    window.updatePortfolioTotals();
+    const s1DelPlanNodeKept = window.document.querySelector('#cmd-strip-actions .cmd-plan-btn') === s1DelPlanNode;
     // × on AAPL: deleteFromPortfolio records the ticker and re-renders the editor without it.
     window.eval("pendingDeletedHoldings.add('AAPL')");
     s1DelEditor(false);
@@ -1585,11 +1592,23 @@ async function main() {
     window.updatePortfolioTotals();
     const s1DelAfter = s1DelTickers();
     const s1DelEqAfter = s1DelEq();
+    const s1DelPlansAfter = s1DelPlans();
+    // A new, unsynced ticker gets a table row but no Plan button (needs server analytics).
+    window.renderPortfolio({
+        portfolio: [{ ticker: 'NVDA', shares: 10, wac: 100 }, { ticker: 'ZZZV', shares: 1, wac: 0, _draft: true }],
+        unallocated_cash_eur: '',
+        _hasDraft: true,
+    });
+    s1ClearCash();
+    window.updatePortfolioTotals();
+    const s1DelPlansNew = s1DelPlans();
+    const s1DelTickersNew = s1DelTickers();
     // Save failed and the editor reloaded with AAPL: it comes back and the pending entry clears.
     s1DelEditor(true);
     s1ClearCash();
     window.updatePortfolioTotals();
     const s1DelRestored = s1DelTickers();
+    const s1DelPlansRestored = s1DelPlans();
     const s1DelPendingRestored = s1DelPending();
     // Delete again, then the server confirms (AAPL gone from analytics): the pending entry clears.
     window.eval("pendingDeletedHoldings.add('AAPL')");
@@ -1610,6 +1629,14 @@ async function main() {
         assert.deepStrictEqual(s1DelPendingRestored, [], `pending not cleared on restore: ${JSON.stringify(s1DelPendingRestored)}`);
         assert.deepStrictEqual(s1DelConfirmed, ['NVDA'], `confirmed: ${JSON.stringify(s1DelConfirmed)}`);
         assert.deepStrictEqual(s1DelPendingConfirmed, [], `pending not cleared on confirm: ${JSON.stringify(s1DelPendingConfirmed)}`);
+    });
+    check('Today strip Plan buttons drop deleted holdings live; none for unsynced new tickers', () => {
+        assert.deepStrictEqual(s1DelPlansBefore, ['⚡ NVDA Plan', '⚡ AAPL Plan'], `before: ${JSON.stringify(s1DelPlansBefore)}`);
+        assert(s1DelPlanNodeKept, 'Plan buttons rebuilt although nothing changed');
+        assert.deepStrictEqual(s1DelPlansAfter, ['⚡ NVDA Plan'], `after delete: ${JSON.stringify(s1DelPlansAfter)}`);
+        assert(s1DelTickersNew.some((t) => t.startsWith('ZZZV')), `new ticker missing from table: ${JSON.stringify(s1DelTickersNew)}`);
+        assert.deepStrictEqual(s1DelPlansNew, ['⚡ NVDA Plan'], `new ticker must have no Plan button: ${JSON.stringify(s1DelPlansNew)}`);
+        assert.deepStrictEqual(s1DelPlansRestored, ['⚡ NVDA Plan', '⚡ AAPL Plan'], `restored: ${JSON.stringify(s1DelPlansRestored)}`);
     });
     check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
         assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');

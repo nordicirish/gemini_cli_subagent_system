@@ -2838,6 +2838,22 @@ function _newEditorPosition(ticker, edit, liveRate) {
     };
 }
 
+// "⚡ TICKER Plan" buttons on the Today strip, one per holding the server has analysed.
+// Deleted holdings are already filtered out of `positions`; unsynced new tickers (_new) are
+// skipped because their trade plan needs server analytics. Rebuilt only when the list changes,
+// so per-keystroke calls don't churn the DOM.
+function _renderCommandStripPlanButtons(positions) {
+    const actionsEl = document.getElementById('cmd-strip-actions');
+    if (!actionsEl) return;
+    const html = positions.filter((p) => p && !p._new).map((p) => {
+        const sym = _escAlertHtml(p.ticker || '');
+        return `<button type="button" class="cmd-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open Execution &amp; Risk Ticket for ${sym}">⚡ ${sym} Plan</button>`;
+    }).join('');
+    if (actionsEl._planButtonsHtml === html) return;
+    actionsEl._planButtonsHtml = html;
+    actionsEl.innerHTML = html;
+}
+
 // Updates the strip's EQUITY, P&L and CASH values and the Portfolio positions table. Cheap
 // enough to call on every keystroke in the Edit Holdings panel (from updatePortfolioTotals);
 // positions default to the last /api/analytics snapshot, adjusted for unsaved share/WAC edits.
@@ -2854,6 +2870,7 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
         : (Array.isArray(positionsArg) || snapshotPositions !== null);
     const { positions, adjusted } = _positionsWithEditorEdits(basePositions, serverLoaded);
     renderPositionsTable(positions);
+    _renderCommandStripPlanButtons(positions);
     const unsavedNote = adjusted ? ' · includes unsaved holdings edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
 
@@ -2950,7 +2967,6 @@ function renderPortfolioCommandStrip(analytics) {
     const strip = document.getElementById('portfolio-command-strip');
     if (!strip) return;
     const vetoEl = document.getElementById('cmd-vetoes-val');
-    const actionsEl = document.getElementById('cmd-strip-actions');
 
     const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
     const positions = Array.isArray(data.positions) ? data.positions : [];
@@ -2964,14 +2980,8 @@ function renderPortfolioCommandStrip(analytics) {
         vetoEl.title = vetoes.length > 0 ? vetoes.map(v => _stripRuleIds(v.reason || v.action || 'Risk guard active')).join(' | ') : 'No global risk vetoes active';
     }
 
-    if (actionsEl) {
-        const planBtns = positions.map((p) => {
-            const sym = _escAlertHtml(p.ticker || '');
-            return `<button type="button" class="cmd-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open Execution &amp; Risk Ticket for ${sym}">⚡ ${sym} Plan</button>`;
-        }).join('');
-        actionsEl.innerHTML = planBtns;
-    }
-    // The positions table is rendered by refreshCommandStripTotals (with unsaved edits applied).
+    // Plan buttons and the positions table are rendered by refreshCommandStripTotals
+    // (with unsaved holdings edits applied).
 }
 
 // Portfolio view: one row per holding with live value, P&L and weight. Values come from
