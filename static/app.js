@@ -2727,7 +2727,7 @@ function _editorHoldingsByTicker() {
 //   server's Decimal results, so this matches what the server will compute).
 // - WAC: cost is recomputed the server's way, shares × WAC(EUR) × EUR/USD, using the same live
 //   rate as the Portfolio panel (falling back to the rate implied by the server's wac_usd), and
-//   P&L = value − cost. With no usable rate, the WAC edit is left out.
+//   P&L = value − cost. With no usable rate, € cost still updates; USD cost and P&L show "—".
 // Positions not in the editor, or with a server share count of 0/unknown, pass through.
 // When `serverLoaded` (an analytics snapshot exists), editor holdings the server doesn't list
 // yet (just added, not synced) are appended as estimated rows — see _newEditorPosition.
@@ -2768,8 +2768,7 @@ function _positionsWithEditorEdits(positions, serverLoaded = true) {
             if (Number.isFinite(liveRate) && liveRate > 0) fx = liveRate;
             else if (Number(p.wac) > 0 && Number(p.wac_usd) > 0) fx = Number(p.wac_usd) / Number(p.wac);
         }
-        const applyWac = wacChanged && fx !== null;
-        if (!sharesChanged && !applyWac) return p;
+        if (!sharesChanged && !wacChanged) return p;
         adjusted = true;
 
         const k = newShares / serverShares;
@@ -2784,11 +2783,13 @@ function _positionsWithEditorEdits(positions, serverLoaded = true) {
             unrealized_pnl_usd: scale(p.unrealized_pnl_usd),
             cost_basis_usd: scale(p.cost_basis_usd),
         };
-        if (applyWac) {
-            const cost = newShares * edit.wac * fx;
+        if (wacChanged) {
+            // € cost (WAC) needs no FX, so it always follows the edit. USD cost and P&L need
+            // the rate; without one they show "—" rather than a figure based on the old WAC.
             next.wac = edit.wac;
+            const cost = fx !== null ? newShares * edit.wac * fx : null;
             next.cost_basis_usd = cost;
-            next.unrealized_pnl_usd = isNum(mvUsd) ? Number(mvUsd) - cost : null;
+            next.unrealized_pnl_usd = cost !== null && isNum(mvUsd) ? Number(mvUsd) - cost : null;
         }
         next.unrealized_pnl_pct = isNum(next.unrealized_pnl_usd) && isNum(next.cost_basis_usd) && Number(next.cost_basis_usd) > 0
             ? (Number(next.unrealized_pnl_usd) / Number(next.cost_basis_usd)) * 100

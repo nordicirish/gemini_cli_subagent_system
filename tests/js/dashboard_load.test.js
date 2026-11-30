@@ -1481,12 +1481,24 @@ async function main() {
     const s1PnlWacText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
     const s1PnlWacTitle = s1PnlEl ? s1PnlEl.title : '';
     const s1EqWacText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    const s1WacRowCells = () => {
+        const r = window.document.querySelector('#portfolio-positions-body tr');
+        return r ? Array.from(r.cells).map((c) => c.textContent.trim()) : [];
+    };
+    const s1WacRowFx = s1WacRowCells();
+    // No EUR/USD rate at all (no live rate, no server wac_usd): € cost still follows the edit,
+    // while P&L shows — instead of a figure based on the old WAC.
+    window.eval('currentEurUsdRate = null');
+    if (s1NvdaWac) s1NvdaWac.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const s1WacRowNoFx = s1WacRowCells();
+    window.eval('currentEurUsdRate = 1.1');
     if (s1NvdaWac) {
         s1NvdaWac.value = savedWac;
         s1NvdaWac.dispatchEvent(new window.Event('input', { bubbles: true }));
     }
     const s1PnlWacBackText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
     const s1PnlWacBackTitle = s1PnlEl ? s1PnlEl.title : '';
+    const s1WacRowBack = s1WacRowCells();
     window.eval(`currentEurUsdRate = ${JSON.stringify(savedRateWac)}`);
     if (s1CashInput) s1CashInput.value = savedCash;
     window.eval('_lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
@@ -1691,6 +1703,14 @@ async function main() {
         // Restoring the saved WAC returns to the server's figure with no unsaved note.
         assert.strictEqual(s1PnlWacBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlWacBackText}`);
         assert(!s1PnlWacBackTitle.includes('unsaved'), `stale unsaved note: ${s1PnlWacBackTitle}`);
+    });
+    check('Positions table € cost updates live while editing WAC (with or without EUR/USD)', () => {
+        assert.strictEqual(s1WacRowFx[2], '€50.00', `€ cost with FX: ${s1WacRowFx[2]}`);
+        assert.strictEqual(s1WacRowFx[5], '▲ +$650.00 (+118.2%)', `P&L with FX: ${s1WacRowFx[5]}`);
+        assert(s1WacRowFx[0].includes('unsaved'), `row not tagged unsaved: ${s1WacRowFx[0]}`);
+        assert.strictEqual(s1WacRowNoFx[2], '€50.00', `€ cost without FX: ${s1WacRowNoFx[2]}`);
+        assert.strictEqual(s1WacRowNoFx[5], '—', `P&L without FX must be — : ${s1WacRowNoFx[5]}`);
+        assert.strictEqual(s1WacRowBack[2], '—', `server row has no wac field, so restored € cost shows — : ${s1WacRowBack[2]}`);
     });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
         assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
