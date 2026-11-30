@@ -92,10 +92,24 @@ def _extract_snippet_around(text: str, start: int, end: int, radius: int = 110) 
     return snippet[:240]
 
 
+SEC_ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+MAX_FILING_IDS = 20
+
+
+def filing_ids_of(filings: Sequence[Dict[str, Any]]) -> List[str]:
+    """Sorted unique SEC accession numbers of the analysed filings (malformed/missing ones skipped)."""
+    ids = {
+        str(f.get("accession") or "").strip()
+        for f in (filings or ())
+        if isinstance(f, dict) and SEC_ACCESSION_RE.match(str(f.get("accession") or "").strip())
+    }
+    return sorted(ids)[:MAX_FILING_IDS]
+
+
 def extract_sec_structural_signals(filings: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Deterministic structural SEC clause & snippet extractor (CPU-only, offline-safe).
-    Each filing dict: {"form": str, "filing_date": str, "text": str}.
+    Each filing dict: {"form": str, "filing_date": str, "text": str, "accession": str (optional)}.
     """
     offering_overhang = False
     going_concern = False
@@ -433,7 +447,8 @@ def _sec_fetch_ticker_texts(
         form = str(forms[i] or "").strip().upper()
         if form not in HIGH_SIGNAL_SEC_FORMS:
             continue
-        acc_clean = str(accs[i] or "").strip().replace("-", "")
+        acc_raw = str(accs[i] or "").strip()
+        acc_clean = acc_raw.replace("-", "")
         pdoc = str(pdocs[i] or "").strip() if i < len(pdocs) else ""
         if not acc_clean or not pdoc:
             continue
@@ -443,6 +458,7 @@ def _sec_fetch_ticker_texts(
             filings_out.append({
                 "form": form,
                 "filing_date": str(dates[i] or "").strip(),
+                "accession": acc_raw,
                 "text": body_text[:120_000],
             })
         except Exception:
@@ -497,6 +513,10 @@ def analyze_ticker_filings(
         out["warrant_overhang_pct"] = struct["warrant_overhang_pct"]
     if struct["evidence_snippets"]:
         out["evidence_snippets"] = struct["evidence_snippets"][:5]
+    # Which filings this result came from, so an Owner dismissal can stay valid until a new one appears.
+    ids = filing_ids_of(filings)
+    if ids:
+        out["filing_ids"] = ids
     return out
 
 

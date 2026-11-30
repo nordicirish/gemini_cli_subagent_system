@@ -324,6 +324,38 @@ class TestSecNlpLlmReview(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(case)):
                 colab_calibration.validate_sec_nlp_artifact(self._artifact(**case))
 
+    # ── filing_ids: which filings a result came from (pins Owner dismissals) ──
+    def test_worker_reports_sorted_valid_accession_numbers(self):
+        filings = [
+            {"form": "S-3", "filing_date": "2026-11-22", "accession": "0001956955-26-000102",
+             "text": "Shelf registration statement up to $50 million at-the-market equity offering. " * 4},
+            {"form": "8-K", "filing_date": "2026-11-10", "accession": "0001956955-26-000101",
+             "text": "Completed acquisition of the target company. " * 4},
+            {"form": "424B3", "filing_date": "2026-11-23", "accession": "not-an-accession", "text": "Prospectus. " * 4},
+            {"form": "8-K", "filing_date": "2026-11-24", "text": "No accession supplied (offline fixture). " * 4},
+        ]
+        out = sec_nlp_worker.analyze_ticker_filings(filings, sentiment_scorer=lambda chunks: [{} for _ in chunks])
+        self.assertEqual(out["filing_ids"], ["0001956955-26-000101", "0001956955-26-000102"])
+        self.assertNotIn("accession", out)  # filings' raw text/metadata never leak into the result
+        no_ids = sec_nlp_worker.analyze_ticker_filings(filings[3:], sentiment_scorer=lambda chunks: [{} for _ in chunks])
+        self.assertNotIn("filing_ids", no_ids)
+
+    def test_validator_accepts_and_normalises_filing_ids_strictly(self):
+        ok = colab_calibration.validate_sec_nlp_artifact(self._artifact(
+            filing_ids=["0001956955-26-000102", "0001956955-26-000101", "0001956955-26-000102"]))
+        self.assertEqual(ok["tickers"]["DILU"]["filing_ids"], ["0001956955-26-000101", "0001956955-26-000102"])
+        self.assertNotIn("filing_ids", colab_calibration.validate_sec_nlp_artifact(self._artifact())["tickers"]["DILU"])
+        bad_cases = [
+            {"filing_ids": "0001956955-26-000101"},                              # not a list
+            {"filing_ids": ["0001956955-26-00010"]},                             # wrong shape
+            {"filing_ids": ["../../etc/passwd"]},                                # junk
+            {"filing_ids": [101]},                                               # not a string
+            {"filing_ids": [f"0001956955-26-{i:06d}" for i in range(21)]},       # too many
+        ]
+        for case in bad_cases:
+            with self.assertRaises(ValueError, msg=str(case)):
+                colab_calibration.validate_sec_nlp_artifact(self._artifact(**case))
+
 
 if __name__ == "__main__":
     unittest.main()

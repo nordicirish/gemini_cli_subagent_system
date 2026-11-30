@@ -75,6 +75,9 @@ _VALID_DEALER_FLOW_REGIMES = frozenset({
 })
 
 _TICKER_RE = re.compile(r"^[A-Z0-9.\-\^]{1,12}$")
+# SEC EDGAR accession number (e.g. 0001956955-26-000123); mirrors colab_workers/sec_nlp_worker.py.
+SEC_ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+SEC_MAX_FILING_IDS = 20
 _HHMM_RE = re.compile(r"^\d{2}:\d{2}$")
 _ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 
@@ -660,7 +663,9 @@ def validate_sec_nlp_artifact(payload: Any) -> Dict[str, Any]:
     bool_fields = ("offering_overhang_flag", "going_concern_flag")
     # Advisory LLM review fields (optional; never alter the deterministic dilution_risk_score).
     llm_fields = {"llm_summary", "llm_flags", "llm_severity"}
-    allowed_fields = set(float_bounds.keys()) | set(bool_fields) | {"filings_analyzed", "evidence_snippets"} | llm_fields
+    allowed_fields = (
+        set(float_bounds.keys()) | set(bool_fields) | {"filings_analyzed", "evidence_snippets", "filing_ids"} | llm_fields
+    )
     required_fields = {"dilution_risk_score", "catalyst_sentiment", "offering_overhang_flag", "going_concern_flag", "filings_analyzed"}
     cleaned_tickers: Dict[str, Dict[str, Any]] = {}
     for raw_sym, entry in raw_tickers.items():
@@ -698,6 +703,19 @@ def validate_sec_nlp_artifact(payload: Any) -> Dict[str, Any]:
                     raise ValueError(f"sec_nlp.tickers[{sym}].evidence_snippets[{s_idx}] must be a string.")
                 clean_snips.append(snip.strip()[:240])
             clean_entry["evidence_snippets"] = clean_snips
+        if "filing_ids" in entry and entry["filing_ids"] is not None:
+            # SEC accession numbers of the analysed filings (pins Owner dismissals to filings, not runs).
+            ids = entry["filing_ids"]
+            if not isinstance(ids, list) or len(ids) > SEC_MAX_FILING_IDS:
+                raise ValueError(
+                    f"sec_nlp.tickers[{sym}].filing_ids must be a list of at most {SEC_MAX_FILING_IDS} accession numbers."
+                )
+            for f_idx, fid in enumerate(ids):
+                if not isinstance(fid, str) or not SEC_ACCESSION_RE.match(fid):
+                    raise ValueError(
+                        f"sec_nlp.tickers[{sym}].filing_ids[{f_idx}] must be an SEC accession number (##########-##-######)."
+                    )
+            clean_entry["filing_ids"] = sorted(set(ids))
         present_llm = {k for k in llm_fields if entry.get(k) is not None}
         if present_llm and present_llm != llm_fields:
             raise ValueError(f"sec_nlp.tickers[{sym}] LLM review must include all of {sorted(llm_fields)}.")

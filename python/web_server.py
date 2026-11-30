@@ -2663,8 +2663,12 @@ async def dismiss_sec_filing_risk(ticker: str, req: Request):
     if not isinstance(tickers, dict) or sym not in tickers:
         return JSONResponse({"status": "error", "detail": f"No filing risk is loaded for {sym}."}, status_code=404)
     try:
+        entry = tickers.get(sym) if isinstance(tickers.get(sym), dict) else {}
         record = sec_risk_overrides.dismiss(
-            sym, (body or {}).get("reason") if isinstance(body, dict) else None, data.get("generated_at_utc")
+            sym,
+            (body or {}).get("reason") if isinstance(body, dict) else None,
+            data.get("generated_at_utc"),
+            filing_ids=entry.get("filing_ids"),
         )
     except ValueError as ve:
         return JSONResponse({"status": "error", "detail": str(ve)}, status_code=422)

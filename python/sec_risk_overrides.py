@@ -3,8 +3,14 @@ Owner dismissals of Colab `sec_nlp` filing-risk flags (e.g. a completed acquisit
 
 A dismissal never alters the deterministic `dilution_risk_score`: it only annotates the ticker entry with
 `owner_dismissal` so the dashboard can grey the badge and the AI Council sees the Owner's reason next to the
-raw score. Each dismissal is pinned to the artifact's `generated_at_utc`; a newer filing run re-arms the flag
-automatically. Stored in gitignored `context/sec_risk_overrides.json` (atomic replace, process lock).
+raw score. Stored in gitignored `context/sec_risk_overrides.json` (atomic replace, process lock).
+
+Pinning (fail-closed):
+- When the dismissed run listed `filing_ids` (SEC accession numbers), the dismissal is pinned to those
+  filings: it stays active across re-scans while every filing a run analysed is one the Owner already
+  dismissed, and re-arms as soon as a new filing appears.
+- Otherwise (older artifacts or dismissals without filing IDs) it is pinned to the artifact's
+  `generated_at_utc`, and any newer run re-arms it.
 """
 
 from __future__ import annotations
@@ -15,13 +21,23 @@ import re
 import tempfile
 import threading
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OVERRIDES_PATH = os.path.join(_REPO_ROOT, "context", "sec_risk_overrides.json")
 MAX_REASON_CHARS = 280
 _TICKER_RE = re.compile(r"^[A-Z0-9.\-]{1,10}$")
+_ACCESSION_RE = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+MAX_FILING_IDS = 20
 _LOCK = threading.Lock()
+
+
+def clean_filing_ids(raw: Any) -> List[str]:
+    """Sorted unique valid SEC accession numbers from `raw`; [] for anything else (never raises)."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    ids = {str(x).strip() for x in raw if isinstance(x, str) and _ACCESSION_RE.match(x.strip())}
+    return sorted(ids)[:MAX_FILING_IDS]
 
 
 def normalize_ticker(ticker: Any) -> str:
@@ -51,7 +67,13 @@ def _read(path: str) -> Dict[str, Dict[str, Any]]:
             and isinstance(rec.get("reason"), str)
             and isinstance(rec.get("artifact_generated_at_utc"), str)
         ):
-            out[sym] = dict(rec)
+            clean = dict(rec)
+            ids = clean_filing_ids(rec.get("filing_ids"))
+            if ids:
+                clean["filing_ids"] = ids
+            else:
+                clean.pop("filing_ids", None)  # malformed IDs never widen a dismissal
+            out[sym] = clean
     return out
 
 
@@ -83,8 +105,13 @@ def dismiss(
     artifact_generated_at_utc: Any,
     path: Optional[str] = None,
     now: Optional[datetime] = None,
+    filing_ids: Any = None,
 ) -> Dict[str, Any]:
-    """Record an Owner dismissal for `ticker`, pinned to the current sec_nlp artifact timestamp."""
+    """Record an Owner dismissal for `ticker`.
+
+    Pinned to `filing_ids` (the flagged filings' SEC accession numbers) when the run supplied them,
+    else to the current sec_nlp artifact timestamp.
+    """
     sym = normalize_ticker(ticker)
     text = " ".join(str(reason or "").split())
     if not text:
@@ -95,7 +122,10 @@ def dismiss(
     if not gen_at:
         raise ValueError("No filing analysis run is loaded to dismiss against.")
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    record = {"reason": text, "dismissed_at_utc": stamp, "artifact_generated_at_utc": gen_at}
+    record: Dict[str, Any] = {"reason": text, "dismissed_at_utc": stamp, "artifact_generated_at_utc": gen_at}
+    ids = clean_filing_ids(filing_ids)
+    if ids:
+        record["filing_ids"] = ids
     target = path or DEFAULT_OVERRIDES_PATH
     with _LOCK:
         current = _read(target)
@@ -121,19 +151,33 @@ def active_dismissal(
     sym: str,
     artifact_generated_at_utc: Any,
     overrides: Mapping[str, Mapping[str, Any]],
+    filing_ids: Any = None,
 ) -> Optional[Dict[str, Any]]:
-    """The dismissal for `sym` if it was made against this exact filing run, else None."""
+    """The Owner dismissal for `sym` if it still applies to this run, else None.
+
+    With filing IDs on both the dismissal and the current entry: active while every filing the run
+    analysed was among those dismissed (a new filing re-arms the flag). Otherwise: active only for
+    the exact run it was made against.
+    """
     rec = overrides.get(sym) if isinstance(overrides, Mapping) else None
     if not isinstance(rec, Mapping):
         return None
-    if str(rec.get("artifact_generated_at_utc") or "") != str(artifact_generated_at_utc or ""):
+    dismissed_ids = clean_filing_ids(rec.get("filing_ids"))
+    current_ids = clean_filing_ids(filing_ids)
+    if dismissed_ids and current_ids:
+        if not set(current_ids) <= set(dismissed_ids):
+            return None
+    elif str(rec.get("artifact_generated_at_utc") or "") != str(artifact_generated_at_utc or ""):
         return None
-    return {
+    out: Dict[str, Any] = {
         "reason": rec.get("reason"),
         "dismissed_at_utc": rec.get("dismissed_at_utc"),
         "artifact_generated_at_utc": rec.get("artifact_generated_at_utc"),
         "note": "Owner dismissed this filing risk as out of context; raw score retained for reference.",
     }
+    if dismissed_ids:
+        out["filing_ids"] = dismissed_ids
+    return out
 
 
 def annotate_sec_nlp_tickers(
@@ -151,6 +195,6 @@ def annotate_sec_nlp_tickers(
         if not isinstance(entry, dict):
             out[sym] = entry
             continue
-        dismissal = active_dismissal(str(sym).upper(), artifact_generated_at_utc, overrides)
+        dismissal = active_dismissal(str(sym).upper(), artifact_generated_at_utc, overrides, entry.get("filing_ids"))
         out[sym] = {**entry, "owner_dismissal": dismissal} if dismissal else entry
     return out

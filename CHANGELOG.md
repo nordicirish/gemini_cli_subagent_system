@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Filing-risk dismissals pinned to SEC filings, not scan runs (`python/sec_risk_overrides.py`, `python/colab_workers/sec_nlp_worker.py`, `python/colab_calibration.py`, `python/web_server.py`)
+- Previously every SEC scan reset your dismissals, even when it re-read exactly the same filings (e.g. UMAC's S-3 / 424B3 / 8-K after a re-scan).
+- The SEC worker now records the **accession numbers** of the filings it analysed, as an optional `filing_ids` list per ticker. The schema validator accepts only well-formed IDs (`##########-##-######`, at most 20).
+- Dismissing a flag stores those filing IDs. The dismissal stays active while every filing in a later scan is one you already dismissed; older filings dropping out of the window don't matter. It **re-arms as soon as a new filing appears**.
+- Fail-closed fallback: dismissals or scan results without filing IDs (older ones, offline imports) keep the old per-scan pinning. Malformed stored IDs are ignored, never treated as "matches anything". The raw `dilution_risk_score` is still never changed.
+- Dashboard tooltips and `docs/USER_GUIDE.md` now describe the new behaviour.
+
 ### Fix: Filing Risk Notice only covers held or watched tickers (`static/app.js`)
 - Today's Brief **Filing Risk Notice** could name a ticker you neither hold nor watch (e.g. GOOG). It came from Colab SEC scan results, which can include stale or scout symbols, or from the live EDGAR cache, which fills for any ticker whose chart you open. The notice, its "N stock(s)" count and its Review button now consider only held and watchlist tickers; if none of those is flagged, the notice doesn't appear.
 

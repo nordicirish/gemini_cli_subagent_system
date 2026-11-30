@@ -1,7 +1,8 @@
 """
 Owner dismissals of out-of-context SEC filing-risk flags (`python/sec_risk_overrides.py`):
 - dismiss/restore round-trip with atomic storage and input validation
-- dismissal is pinned to the sec_nlp run it was made on (a newer run re-arms the flag)
+- dismissal is pinned to the dismissed filings' accession numbers when the run lists them (a new filing
+  re-arms the flag; re-scans of the same filings don't), else to the sec_nlp run it was made on
 - annotation never changes the raw dilution_risk_score and reaches the analytics bundle and Council tool
 """
 
@@ -22,6 +23,10 @@ import tools
 
 RUN_A = "2026-11-28T12:00:00Z"
 RUN_B = "2026-11-30T12:00:00Z"
+ACC_1 = "0001956955-26-000101"
+ACC_2 = "0001956955-26-000102"
+ACC_3 = "0001956955-26-000103"
+ACC_NEW = "0001956955-26-000150"
 
 
 def _entry(score=91.0):
@@ -86,6 +91,56 @@ class TestSecRiskOverrideStore(unittest.TestCase):
 
         newer_run = sec_risk_overrides.annotate_sec_nlp_tickers(tickers, RUN_B, path=self.path)
         self.assertNotIn("owner_dismissal", newer_run["UMAC"])
+
+    def test_filing_pinned_dismissal_survives_rescans_until_a_new_filing(self):
+        sec_risk_overrides.dismiss(
+            "UMAC", "Acquisition already completed", RUN_A, path=self.path,
+            filing_ids=[ACC_3, ACC_1, ACC_2, ACC_1],
+        )
+        with open(self.path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["dismissals"]["UMAC"]["filing_ids"], [ACC_1, ACC_2, ACC_3])
+
+        # Same filings, newer run: still dismissed.
+        same = sec_risk_overrides.annotate_sec_nlp_tickers(
+            {"UMAC": {**_entry(), "filing_ids": [ACC_1, ACC_2, ACC_3]}}, RUN_B, path=self.path)
+        self.assertEqual(same["UMAC"]["owner_dismissal"]["reason"], "Acquisition already completed")
+        self.assertEqual(same["UMAC"]["owner_dismissal"]["filing_ids"], [ACC_1, ACC_2, ACC_3])
+
+        # An older filing dropped out of the window: every filing is still one the Owner saw.
+        subset = sec_risk_overrides.annotate_sec_nlp_tickers(
+            {"UMAC": {**_entry(), "filing_ids": [ACC_2, ACC_3]}}, RUN_B, path=self.path)
+        self.assertIn("owner_dismissal", subset["UMAC"])
+
+        # A new filing appears: the flag re-arms even though the score is unchanged.
+        new_filing = sec_risk_overrides.annotate_sec_nlp_tickers(
+            {"UMAC": {**_entry(), "filing_ids": [ACC_2, ACC_3, ACC_NEW]}}, RUN_B, path=self.path)
+        self.assertNotIn("owner_dismissal", new_filing["UMAC"])
+
+    def test_without_filing_ids_falls_back_to_run_pinning(self):
+        # Legacy dismissal (no IDs) vs a run with IDs, and an ID dismissal vs a run without IDs:
+        # both fall back to exact-run matching, so neither widens the dismissal.
+        sec_risk_overrides.dismiss("UMAC", "legacy", RUN_A, path=self.path)
+        with_ids = {"UMAC": {**_entry(), "filing_ids": [ACC_1]}}
+        self.assertIn("owner_dismissal", sec_risk_overrides.annotate_sec_nlp_tickers(with_ids, RUN_A, path=self.path)["UMAC"])
+        self.assertNotIn("owner_dismissal", sec_risk_overrides.annotate_sec_nlp_tickers(with_ids, RUN_B, path=self.path)["UMAC"])
+
+        sec_risk_overrides.dismiss("UMAC", "pinned", RUN_A, path=self.path, filing_ids=[ACC_1])
+        no_ids = {"UMAC": _entry()}
+        self.assertIn("owner_dismissal", sec_risk_overrides.annotate_sec_nlp_tickers(no_ids, RUN_A, path=self.path)["UMAC"])
+        self.assertNotIn("owner_dismissal", sec_risk_overrides.annotate_sec_nlp_tickers(no_ids, RUN_B, path=self.path)["UMAC"])
+
+    def test_malformed_filing_ids_never_widen_a_dismissal(self):
+        sec_risk_overrides.dismiss("UMAC", "bad ids", RUN_A, path=self.path, filing_ids=["../etc", 42, "1-2-3"])
+        self.assertNotIn("filing_ids", sec_risk_overrides.load_overrides(self.path)["UMAC"])
+        # A hand-edited store with junk IDs is read as run-pinned, not as "matches anything".
+        with open(self.path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        raw["dismissals"]["UMAC"]["filing_ids"] = ["not-an-accession"]
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(raw, fh)
+        later = sec_risk_overrides.annotate_sec_nlp_tickers(
+            {"UMAC": {**_entry(), "filing_ids": [ACC_1]}}, RUN_B, path=self.path)
+        self.assertNotIn("owner_dismissal", later["UMAC"])
 
 
 class TestSecRiskOverrideIntegration(unittest.TestCase):

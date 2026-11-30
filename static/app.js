@@ -2593,7 +2593,7 @@ function _buildSecNlpBadgeHtml(sym) {
         + ` · catalyst tone ${sentiment.toFixed(2)}${flags ? ` · flags: ${flags}` : ''}`
         + ` · model ${model}${staleTxt}${snipPreview}`
         + (aiRead ? ` || ${aiRead.text}` : '')
-        + (dismissal ? ` || You dismissed this: ${String(dismissal.reason || '')} (returns if a newer filing run flags it)` : '');
+        + (dismissal ? ` || You dismissed this: ${String(dismissal.reason || '')} (returns if a new SEC filing appears)` : '');
     if (aiRead && aiRead.disagree) cls += ' ai-disagrees';
     return `<span class="${cls}" title="${_escAlertHtml(tip)}">${_escAlertHtml(label)}${aiRead && aiRead.disagree ? ' ⚠' : ''}</span>`;
 }
@@ -5022,7 +5022,7 @@ function _filingRiskInspectorHtml(sym, info) {
     if (score < 30 && !info.offering_overhang_flag && !info.going_concern_flag) return '';
     return `<p class="inspector-filing-note"><strong>Filing risk ${score.toFixed(0)}/100.</strong> ${evidence} `
         + `<button type="button" class="chart-copy-btn" data-inspector-action="filing-dismiss" data-ticker="${safeSym}"`
-        + ` title="Hide this flag if it is out of context (e.g. a completed acquisition). It returns automatically when a newer filing run flags it again.">✕ Dismiss</button></p>`;
+        + ` title="Hide this flag if it is out of context (e.g. a completed acquisition). It stays dismissed across re-scans of the same filings and returns automatically when a new SEC filing appears.">✕ Dismiss</button></p>`;
 }
 
 async function _filingRiskDismissAction(action, ticker) {
