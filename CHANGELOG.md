@@ -12,6 +12,7 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 - The Today view's **EQUITY** value used to count holdings only, while the Portfolio **TOTAL** row added cash, so the two disagreed by exactly the cash balance. EQUITY now adds cash at the live EUR/USD rate, so it matches TOTAL.
 - If cash or the FX rate hasn't loaded yet, EQUITY shows holdings only and its tooltip says so.
 - EQUITY and CASH on the Today strip now update as you type in the Portfolio cash box, instead of waiting for the next data refresh (`static/portfolio.js`).
+- **P&L** and **EQUITY** also update as you type a new share count in Edit Holdings. Each holding's server-calculated value, cost and P&L are scaled to the new share count. The tooltip notes *"includes unsaved share edits"* until you Sync. Saving now fetches fresh analytics immediately, so the server's figures replace the estimate.
 
 ### Macro calendar: ISM and JOLTS as Tier-2 (`python/macro_calendar.py`, `python/market_timing.py`)
 - Added ISM Manufacturing PMI, ISM Services PMI and JOLTS (10:00 ET) from Dec 2026 to Mar 2027 as `TIER_2`.

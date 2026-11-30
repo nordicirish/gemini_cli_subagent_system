@@ -312,9 +312,9 @@ function updatePortfolioTotals() {
         else el.removeAttribute('title');
     });
 
-    // Keep the Today strip's EQUITY / CASH in step with cash edits as they're typed.
-    if (typeof refreshCommandStripCash === 'function') {
-        refreshCommandStripCash();
+    // Keep the Today strip's EQUITY / P&L / CASH in step with share and cash edits as they're typed.
+    if (typeof refreshCommandStripTotals === 'function') {
+        refreshCommandStripTotals();
     }
 }
 
@@ -466,6 +466,11 @@ async function savePortfolio(portfolioArr, options = {}) {
             updatePortfolioTotals();
             // Trigger an immediate background poll to update the main dashboard table
             await pollData();
+            // Swap the strip's share-edit estimate for fresh server P&L straight away,
+            // rather than waiting for the next analytics cycle.
+            if (typeof refreshQuantAnalyticsLive === 'function') {
+                await refreshQuantAnalyticsLive();
+            }
         } else {
             let detail = `Failed to save portfolio (HTTP ${res.status})`;
             try {

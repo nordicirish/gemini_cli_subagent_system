@@ -1440,6 +1440,36 @@ async function main() {
         assert.strictEqual(s1EqLiveText, '$2750 (€2500)', `got ${s1EqLiveText}`);
         assert(s1CashLiveText.includes('€500.00'), `got ${s1CashLiveText}`);
     });
+
+    // Typing a new share count rescales that holding's P&L / value from the server's per-share figures.
+    window.eval(`window.__savedAnalytics = _lastQuantAnalytics; _lastQuantAnalytics = { positions: [
+        { ticker: 'NVDA', shares: 10, market_value_usd: 1200, market_value_eur: 1100, unrealized_pnl_usd: 100, cost_basis_usd: 1100 },
+    ], global_vetoes: [] }`);
+    const s1NvdaShares = window.document.querySelector('#portfolio-manager-body tr.portfolio-item-row [data-key="shares"]');
+    const savedShares = s1NvdaShares ? s1NvdaShares.value : '';
+    if (s1CashInput) s1CashInput.value = '';
+    if (s1NvdaShares) {
+        s1NvdaShares.value = '20';
+        s1NvdaShares.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1PnlEl = window.document.getElementById('cmd-pnl-val');
+    const s1PnlLiveText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
+    const s1PnlLiveTitle = s1PnlEl ? s1PnlEl.title : '';
+    const s1EqSharesText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    if (s1NvdaShares) {
+        s1NvdaShares.value = savedShares;
+        s1NvdaShares.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    const s1PnlBackText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
+    if (s1CashInput) s1CashInput.value = savedCash;
+    window.eval('_lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
+    check('Command Strip P&L and equity update live while editing share counts', () => {
+        assert(s1NvdaShares, 'NVDA shares input missing from Edit Holdings panel');
+        assert.strictEqual(s1PnlLiveText, '▲ +$200 (+9.1%)', `got ${s1PnlLiveText}`);
+        assert(s1PnlLiveTitle.includes('unsaved share edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
+        assert.strictEqual(s1EqSharesText, '$2400 (€2200)', `got ${s1EqSharesText}`);
+        assert.strictEqual(s1PnlBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlBackText}`);
+    });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
         assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
         assert.strictEqual(s1EqNoCashText, '$2200 (€2000)', `got ${s1EqNoCashText}`);

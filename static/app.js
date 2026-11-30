@@ -2696,16 +2696,94 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
-// Updates only the strip's EQUITY and CASH values. Cheap enough to call on every cash keystroke
-// (from updatePortfolioTotals); positions default to the last /api/analytics snapshot.
-function refreshCommandStripCash(positionsArg) {
+// Unsaved share counts typed into the Edit Holdings panel, keyed by ticker.
+// Empty map when the editor isn't rendered.
+function _editorSharesByTicker() {
+    const out = new Map();
+    const body = document.getElementById('portfolio-manager-body');
+    if (!body) return out;
+    body.querySelectorAll('tr.portfolio-item-row').forEach((row) => {
+        const ticker = ((row.cells[0] && row.cells[0].textContent) || '').trim().toUpperCase();
+        const input = row.querySelector('[data-key="shares"]');
+        if (!ticker || !input || input.value === '') return;
+        const n = Number(input.value);
+        if (Number.isFinite(n) && n >= 0) out.set(ticker, n);
+    });
+    return out;
+}
+
+// Rescales each server position's value, cost and P&L to the share count in the editor.
+// Per-share figures come from the server (Decimal math), so this is exact for a share-count
+// change; the next /api/analytics fetch (triggered on save) replaces it with server totals.
+// Positions whose server share count is 0/unknown, or that aren't in the editor, pass through.
+function _positionsWithEditorShares(positions) {
+    const edited = _editorSharesByTicker();
+    if (!edited.size) return { positions, adjusted: false };
+    let adjusted = false;
+    const scaled = positions.map((p) => {
+        const ticker = String((p && p.ticker) || '').trim().toUpperCase();
+        const serverShares = Number(p && p.shares);
+        if (!edited.has(ticker) || !(Number.isFinite(serverShares) && serverShares > 0)) return p;
+        const newShares = edited.get(ticker);
+        if (newShares === serverShares) return p;
+        adjusted = true;
+        const k = newShares / serverShares;
+        const scale = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) * k : v);
+        return {
+            ...p,
+            shares: newShares,
+            market_value_usd: scale(p.market_value_usd),
+            market_value_eur: scale(p.market_value_eur),
+            unrealized_pnl_usd: scale(p.unrealized_pnl_usd),
+            cost_basis_usd: scale(p.cost_basis_usd),
+        };
+    });
+    return { positions: scaled, adjusted };
+}
+
+// Updates the strip's EQUITY, P&L and CASH values. Cheap enough to call on every keystroke in
+// the Edit Holdings panel (from updatePortfolioTotals); positions default to the last
+// /api/analytics snapshot, adjusted for any unsaved share edits.
+function refreshCommandStripTotals(positionsArg) {
     const eqEl = document.getElementById('cmd-equity-val');
+    const pnlEl = document.getElementById('cmd-pnl-val');
     const cashEl = document.getElementById('cmd-cash-val');
-    if (!eqEl && !cashEl) return;
-    const positions = Array.isArray(positionsArg)
+    if (!eqEl && !pnlEl && !cashEl) return;
+    const basePositions = Array.isArray(positionsArg)
         ? positionsArg
         : (Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : []);
+    const { positions, adjusted } = _positionsWithEditorShares(basePositions);
+    const unsavedNote = adjusted ? ' · includes unsaved share edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
+
+    if (pnlEl) {
+        let totalCostUsd = 0;
+        let hasPnl = false;
+        let totalPnlUsd = 0;
+        positions.forEach((p) => {
+            if (Number.isFinite(Number(p.unrealized_pnl_usd)) && p.unrealized_pnl_usd !== null) {
+                totalPnlUsd += Number(p.unrealized_pnl_usd);
+                hasPnl = true;
+                // WAC is in EUR; the server supplies the USD cost basis converted at the live rate.
+                if (Number.isFinite(Number(p.cost_basis_usd)) && p.cost_basis_usd !== null) {
+                    totalCostUsd += Number(p.cost_basis_usd);
+                }
+            }
+        });
+        if (hasPnl) {
+            const pct = totalCostUsd > 0 ? (totalPnlUsd / totalCostUsd) * 100 : null;
+            const sign = totalPnlUsd >= 0 ? '+' : '';
+            const arrow = totalPnlUsd >= 0 ? '▲' : '▼';
+            const pctTxt = pct !== null ? ` (${sign}${pct.toFixed(1)}%)` : '';
+            const absUsd = Math.abs(totalPnlUsd).toLocaleString('en-US', { maximumFractionDigits: 0 });
+            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}`;
+            pnlEl.className = totalPnlUsd >= 0 ? 'text-green' : 'text-red';
+        } else {
+            pnlEl.textContent = '—';
+            pnlEl.className = 'text-muted';
+        }
+        pnlEl.title = adjusted ? `Unrealized P&L${unsavedNote}` : 'Unrealized P&L at live prices';
+    }
 
     if (eqEl) {
         let totalMvUsd = 0;
@@ -2732,9 +2810,9 @@ function refreshCommandStripCash(positionsArg) {
             totalMvEur += cashEurNum;
             totalMvUsd += cashEurNum * fxRate;
         }
-        eqEl.title = cashIncluded
+        eqEl.title = (cashIncluded
             ? 'Holdings at live prices + cash (same as Portfolio TOTAL)'
-            : 'Holdings only — cash or live EUR/USD rate not loaded yet';
+            : 'Holdings only — cash or live EUR/USD rate not loaded yet') + unsavedNote;
         if (hasMvUsd && hasMvEur) {
             eqEl.textContent = `$${totalMvUsd.toFixed(0)} (€${totalMvEur.toFixed(0)})`;
         } else if (hasMvUsd) {
@@ -2770,7 +2848,6 @@ function refreshCommandStripCash(positionsArg) {
 function renderPortfolioCommandStrip(analytics) {
     const strip = document.getElementById('portfolio-command-strip');
     if (!strip) return;
-    const pnlEl = document.getElementById('cmd-pnl-val');
     const vetoEl = document.getElementById('cmd-vetoes-val');
     const actionsEl = document.getElementById('cmd-strip-actions');
 
@@ -2778,37 +2855,7 @@ function renderPortfolioCommandStrip(analytics) {
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
 
-    let totalCostUsd = 0;
-    let hasPnl = false;
-    let totalPnlUsd = 0;
-
-    positions.forEach((p) => {
-        if (Number.isFinite(Number(p.unrealized_pnl_usd)) && p.unrealized_pnl_usd !== null) {
-            totalPnlUsd += Number(p.unrealized_pnl_usd);
-            hasPnl = true;
-            // WAC is in EUR; the server supplies the USD cost basis converted at the live rate.
-            if (Number.isFinite(Number(p.cost_basis_usd)) && p.cost_basis_usd !== null) {
-                totalCostUsd += Number(p.cost_basis_usd);
-            }
-        }
-    });
-
-    refreshCommandStripCash(positions);
-
-    if (pnlEl) {
-        if (hasPnl) {
-            const pct = totalCostUsd > 0 ? (totalPnlUsd / totalCostUsd) * 100 : null;
-            const sign = totalPnlUsd >= 0 ? '+' : '';
-            const arrow = totalPnlUsd >= 0 ? '▲' : '▼';
-            const pctTxt = pct !== null ? ` (${sign}${pct.toFixed(1)}%)` : '';
-            const absUsd = Math.abs(totalPnlUsd).toLocaleString('en-US', { maximumFractionDigits: 0 });
-            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}`;
-            pnlEl.className = totalPnlUsd >= 0 ? 'text-green' : 'text-red';
-        } else {
-            pnlEl.textContent = '—';
-            pnlEl.className = 'text-muted';
-        }
-    }
+    refreshCommandStripTotals(positions);
 
     if (vetoEl) {
         vetoEl.textContent = String(vetoes.length);
