@@ -107,6 +107,7 @@ try:
     from macro_calendar import get_macro_calendar_status
     from peak_predictor import predict_daily_peak
     from sec_edgar import fetch_recent_sec_filings
+    import sec_risk_overrides
 except ImportError:
     from python.alert_monitor import ALERT_MONITOR, extract_hold_tickers_from_chat, extract_triggers_from_chat
     from python.alert_sentinel import ALERT_SENTINEL
@@ -123,6 +124,7 @@ except ImportError:
     from python.macro_calendar import get_macro_calendar_status
     from python.peak_predictor import predict_daily_peak
     from python.sec_edgar import fetch_recent_sec_filings
+    from python import sec_risk_overrides
 
 # Import the existing FastAPI app from fetch_stocks
 from fetch_stocks import app, run_daemon, GLOBAL_STATE, CHART_SCREENSHOTS_BUFFER
@@ -2643,6 +2645,43 @@ async def import_colab_mcp_artifact_endpoint(artifact_type: str, req: Request):
     except Exception as exc:
         framework.log(f"[Colab MCP] Artifact import failed: {redact_secrets(str(exc))}")
         return JSONResponse({"status": "error", "detail": "Failed to import Colab artifact."}, status_code=500)
+
+
+@app.post("/api/sec_risk/{ticker}/dismiss")
+async def dismiss_sec_filing_risk(ticker: str, req: Request):
+    """Owner dismissal of an out-of-context filing-risk flag. Annotation only: the raw score is kept."""
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Invalid JSON body."}, status_code=422)
+    try:
+        sym = sec_risk_overrides.normalize_ticker(ticker)
+    except ValueError as ve:
+        return JSONResponse({"status": "error", "detail": str(ve)}, status_code=422)
+    data = load_colab_artifact("sec_nlp")
+    tickers = data.get("tickers") if isinstance(data, dict) else None
+    if not isinstance(tickers, dict) or sym not in tickers:
+        return JSONResponse({"status": "error", "detail": f"No filing risk is loaded for {sym}."}, status_code=404)
+    try:
+        record = sec_risk_overrides.dismiss(
+            sym, (body or {}).get("reason") if isinstance(body, dict) else None, data.get("generated_at_utc")
+        )
+    except ValueError as ve:
+        return JSONResponse({"status": "error", "detail": str(ve)}, status_code=422)
+    framework.log(f"[SEC Risk] Owner dismissed {sym} filing risk: {record['reason']}")
+    return {"status": "success", "dismissal": record}
+
+
+@app.delete("/api/sec_risk/{ticker}/dismiss")
+def restore_sec_filing_risk(ticker: str):
+    try:
+        removed = sec_risk_overrides.restore(ticker)
+    except ValueError as ve:
+        return JSONResponse({"status": "error", "detail": str(ve)}, status_code=422)
+    if not removed:
+        return JSONResponse({"status": "error", "detail": "No dismissal found for this ticker."}, status_code=404)
+    framework.log(f"[SEC Risk] Owner restored {str(ticker).strip().upper()} filing risk.")
+    return {"status": "success"}
 
 
 @app.get("/api/system_logs")

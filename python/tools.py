@@ -33,6 +33,7 @@ try:
         get_artifact_status,
         load_colab_artifact,
     )
+    from sec_risk_overrides import annotate_sec_nlp_tickers
 except ImportError:
     from python.persistence import get_persistence_service, PersistenceError, PersistenceValidationError, strip_ssot_history
     from python.colab_calibration import (
@@ -41,6 +42,7 @@ except ImportError:
         get_artifact_status,
         load_colab_artifact,
     )
+    from python.sec_risk_overrides import annotate_sec_nlp_tickers
 
 # We import from the existing fetch_stocks to leverage its battle-tested logic
 from fetch_stocks import handle_paste, run_daemon
@@ -794,6 +796,9 @@ def read_colab_quant_signals(
     for atype in targets:
         st = get_artifact_status(atype, cache_dir=cache_dir)
         data = load_colab_artifact(atype, cache_dir=cache_dir)
+        if atype == "sec_nlp" and isinstance(data, dict) and isinstance(data.get("tickers"), dict):
+            # Owner dismissals are annotations only: the raw dilution_risk_score is never changed.
+            data = {**data, "tickers": annotate_sec_nlp_tickers(data["tickers"], data.get("generated_at_utc"))}
         filtered = data
         if atype == "news_digest" and isinstance(data, dict):
             filtered = _compact_news_digest(data, sym, cache_dir)

@@ -75,3 +75,4 @@ HANDOFF.md
 .agents/logs/
 context/improvement_proposals.json
 context/gem.db.bak-*
+context/sec_risk_overrides.json

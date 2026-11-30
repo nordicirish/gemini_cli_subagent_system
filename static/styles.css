@@ -3408,6 +3408,28 @@ td.num-col {
     opacity: 0.85;
 }
 
+.sec-nlp-badge.is-dismissed {
+    background: transparent;
+    color: var(--text-secondary);
+    border-color: var(--panel-border);
+    border-style: dashed;
+    opacity: 0.6;
+}
+
+.inspector-filing-note {
+    margin: 6px 0 0;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.inspector-filing-note.is-dismissed {
+    opacity: 0.75;
+}
+
+.inspector-filing-note .chart-copy-btn {
+    margin-left: 6px;
+}
+
 .colab-evidence-panel {
     border-top: 1px dashed var(--panel-border);
     padding-top: 8px;

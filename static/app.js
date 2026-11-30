@@ -2568,9 +2568,13 @@ function _buildSecNlpBadgeHtml(sym) {
     const model = String((_lastQuantAnalytics.colab_sec_nlp && _lastQuantAnalytics.colab_sec_nlp.model_used) || info.model_used || 'FinBERT');
     const aiRead = _aiFilingRead(info);
 
+    const dismissal = info.owner_dismissal && typeof info.owner_dismissal === 'object' ? info.owner_dismissal : null;
     let cls = 'sec-nlp-badge';
     let label = `Filing risk ${dilution.toFixed(0)}`;
-    if (goingConcern || overhang || dilution >= 60) {
+    if (dismissal) {
+        cls += ' is-dismissed';
+        label += ' · dismissed';
+    } else if (goingConcern || overhang || dilution >= 60) {
         cls += ' risk-high';
     } else if (sentiment >= 0.35) {
         cls += ' catalyst-pos';
@@ -2582,7 +2586,8 @@ function _buildSecNlpBadgeHtml(sym) {
     const tip = `SEC filing analysis: dilution risk ${dilution.toFixed(1)}/100 (higher = more likely to issue new shares)`
         + ` · catalyst tone ${sentiment.toFixed(2)}${flags ? ` · flags: ${flags}` : ''}`
         + ` · model ${model}${staleTxt}${snipPreview}`
-        + (aiRead ? ` || ${aiRead.text}` : '');
+        + (aiRead ? ` || ${aiRead.text}` : '')
+        + (dismissal ? ` || You dismissed this: ${String(dismissal.reason || '')} (returns if a newer filing run flags it)` : '');
     if (aiRead && aiRead.disagree) cls += ' ai-disagrees';
     return `<span class="${cls}" title="${_escAlertHtml(tip)}">${_escAlertHtml(label)}${aiRead && aiRead.disagree ? ' ⚠' : ''}</span>`;
 }
@@ -3531,7 +3536,7 @@ function renderActionBrief(state, analytics) {
     const riskSyms = [];
     Object.keys(nlpTickers).forEach((sym) => {
         const info = nlpTickers[sym];
-        if (!info || typeof info !== 'object') return;
+        if (!info || typeof info !== 'object' || info.owner_dismissal) return;
         if (info.going_concern_flag || info.offering_overhang_flag || Number(info.dilution_risk_score || 0) >= 60) {
             riskSyms.push({ sym, score: Number(info.dilution_risk_score || 0) });
         }
@@ -4707,8 +4712,9 @@ function _renderChartInspector(symbol) {
             + (aiRead.disagree ? ' <span class="inspector-sub">· models disagree — read the filing</span>' : '')
             + '</p>'
         : '';
+    const filingNote = _filingRiskInspectorHtml(sym, secInfo);
     el.innerHTML = `
-        <dl class="inspector-metrics">${metrics}</dl>${aiNote}
+        <dl class="inspector-metrics">${metrics}</dl>${aiNote}${filingNote}
         <div class="inspector-actions">
             <button type="button" class="chart-copy-btn" data-inspector-action="alert" data-ticker="${safeSym}"
                 title="Set a price alert for ${safeSym} (opens the Alerts view pre-filled)">🔔 Set alert</button>
@@ -4717,9 +4723,64 @@ function _renderChartInspector(symbol) {
         </div>`;
 }
 
+// Filing-risk review row in the Stock Inspector: dismiss an out-of-context flag (reason required) or restore it.
+function _filingRiskInspectorHtml(sym, info) {
+    if (!info || typeof info !== 'object') return '';
+    const safeSym = _escAlertHtml(sym);
+    const score = Number(info.dilution_risk_score || 0);
+    const dismissal = info.owner_dismissal && typeof info.owner_dismissal === 'object' ? info.owner_dismissal : null;
+    const snippets = Array.isArray(info.evidence_snippets) ? info.evidence_snippets.slice(0, 2) : [];
+    const evidence = snippets.length
+        ? `<span class="inspector-sub">Evidence: ${snippets.map((x) => _escAlertHtml(String(x))).join(' · ')}</span>`
+        : '';
+    if (dismissal) {
+        return `<p class="inspector-filing-note is-dismissed"><strong>Filing risk ${score.toFixed(0)} — dismissed by you:</strong> `
+            + `${_escAlertHtml(String(dismissal.reason || ''))} `
+            + `<button type="button" class="chart-copy-btn" data-inspector-action="filing-restore" data-ticker="${safeSym}"`
+            + ` title="Show this filing risk again">↺ Restore</button></p>`;
+    }
+    if (score < 30 && !info.offering_overhang_flag && !info.going_concern_flag) return '';
+    return `<p class="inspector-filing-note"><strong>Filing risk ${score.toFixed(0)}/100.</strong> ${evidence} `
+        + `<button type="button" class="chart-copy-btn" data-inspector-action="filing-dismiss" data-ticker="${safeSym}"`
+        + ` title="Hide this flag if it is out of context (e.g. a completed acquisition). It returns automatically when a newer filing run flags it again.">✕ Dismiss</button></p>`;
+}
+
+async function _filingRiskDismissAction(action, ticker) {
+    const url = `${API_BASE}/sec_risk/${encodeURIComponent(ticker)}/dismiss`;
+    try {
+        let res;
+        if (action === 'filing-dismiss') {
+            const reason = window.prompt(`Why is ${ticker}'s filing risk out of context? (e.g. "acquisition already completed")`, '');
+            if (reason === null) return;
+            if (!reason.trim()) { window.alert('A reason is required to dismiss a filing risk.'); return; }
+            res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim() }) });
+        } else {
+            res = await fetch(url, { method: 'DELETE' });
+        }
+        if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            window.alert(`Could not update filing risk: ${body.detail || res.status}`);
+            return;
+        }
+        const aRes = await fetch(`${API_BASE}/analytics`);
+        if (aRes.ok) {
+            _lastQuantAnalytics = await aRes.json();
+            _lastAnalyticsLiveFetchMs = Date.now();
+            renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+        }
+        _renderChartInspector(ticker);
+    } catch (err) {
+        window.alert(`Could not update filing risk: ${err && err.message ? err.message : err}`);
+    }
+}
+
 function _chartInspectorAction(action, sym) {
     const ticker = String(sym || '').toUpperCase();
     if (!ticker) return;
+    if (action === 'filing-dismiss' || action === 'filing-restore') {
+        _filingRiskDismissAction(action, ticker);
+        return;
+    }
     const row = latestTickersMap && latestTickersMap[ticker];
     closeChartModal();
     if (action === 'alert') {

@@ -1701,6 +1701,26 @@ async function main() {
         assert(!s6Note.querySelector('img'), 'model text must be escaped in the inspector');
     });
 
+    // Owner filing-risk dismissal: high flag offers Dismiss; dismissed flag is greyed, reason escaped, Restore offered
+    window.eval(`_lastQuantAnalytics = Object.assign({}, _lastQuantAnalytics || {}, { colab_sec_nlp: { model_used: 'ProsusAI/finbert',
+        tickers: {
+            NVDA: { dilution_risk_score: 91, catalyst_sentiment: -0.2, offering_overhang_flag: true, going_concern_flag: false, filings_analyzed: 4 },
+            UMAC: { dilution_risk_score: 91, catalyst_sentiment: -0.2, offering_overhang_flag: true, going_concern_flag: false, filings_analyzed: 4,
+                owner_dismissal: { reason: 'Acquisition done <img src=x onerror=alert(1)>', dismissed_at_utc: '2026-11-30T12:00:00Z' } } } } });`);
+    window._renderChartInspector('NVDA');
+    const s7DismissBtn = window.document.querySelector('#chart-inspector-strip [data-inspector-action="filing-dismiss"][data-ticker="NVDA"]');
+    const s7Badge = window._buildSecNlpBadgeHtml('UMAC');
+    window._renderChartInspector('UMAC');
+    const s7Note = window.document.querySelector('#chart-inspector-strip .inspector-filing-note.is-dismissed');
+    check('Filing-risk dismissal: Dismiss offered on a high flag; dismissed badge greyed with escaped reason and Restore', () => {
+        assert(s7DismissBtn, 'a high filing risk should offer a Dismiss button in the inspector');
+        assert(s7Badge.includes('is-dismissed') && !s7Badge.includes('risk-high'), `dismissed badge should not be red: ${s7Badge}`);
+        assert(s7Badge.includes('Filing risk 91 · dismissed') && s7Badge.includes('You dismissed this'), `badge: ${s7Badge}`);
+        assert(!s7Badge.includes('<img'), 'dismissal reason must be escaped in the badge');
+        assert(s7Note && s7Note.textContent.includes('dismissed by you') && !s7Note.querySelector('img'), 'inspector dismissal note missing or unescaped');
+        assert(s7Note.querySelector('[data-inspector-action="filing-restore"][data-ticker="UMAC"]'), 'Restore button missing');
+    });
+
     const s5AppJs = read(path.join(staticDir, 'app.js'));
     check('Stage 5: dead legacy clipboard / mobile-bridge code and CSS removed', () => {
         ['copyMarketSnapshot', 'copySessionBoot', 'copyNewsScan', 'ingestExecutionPayload', 'copySessionReviewPayload', 'dMobileCopyBtn']

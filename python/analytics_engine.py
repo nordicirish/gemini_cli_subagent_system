@@ -20,9 +20,11 @@ from zoneinfo import ZoneInfo
 try:
     from macro_calendar import get_macro_calendar_status
     from colab_calibration import get_artifact_status, load_colab_artifact
+    from sec_risk_overrides import annotate_sec_nlp_tickers
 except ImportError:
     from python.macro_calendar import get_macro_calendar_status
     from python.colab_calibration import get_artifact_status, load_colab_artifact
+    from python.sec_risk_overrides import annotate_sec_nlp_tickers
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -864,11 +866,14 @@ class AnalyticsEngine:
                     "age_hours": freshness.get("age_hours"),
                     "generated_at_utc": gen_at,
                     "model_used": model_used,
-                    "tickers": {
-                        sym: {**entry, "stale": is_stale, "as_of_utc": gen_at, "model_used": model_used}
-                        for sym, entry in nlp_tickers.items()
-                        if isinstance(entry, dict)
-                    },
+                    "tickers": annotate_sec_nlp_tickers(
+                        {
+                            sym: {**entry, "stale": is_stale, "as_of_utc": gen_at, "model_used": model_used}
+                            for sym, entry in nlp_tickers.items()
+                            if isinstance(entry, dict)
+                        },
+                        gen_at,
+                    ),
                 }
         except Exception:
             pass

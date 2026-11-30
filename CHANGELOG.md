@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Owner dismissal of out-of-context filing risk (`python/sec_risk_overrides.py`, `python/web_server.py`, `static/app.js`)
+- `POST /api/sec_risk/{ticker}/dismiss` (reason required, ≤280 chars) and `DELETE` to restore. Stored in gitignored `context/sec_risk_overrides.json` (atomic replace). Each dismissal is pinned to the `sec_nlp` run's `generated_at_utc` and expires automatically when a newer run flags the stock again.
+- Annotation only: the raw `dilution_risk_score` and the cached artifact are never changed. `owner_dismissal` is added to the ticker entry in `/api/analytics`, the SEC lookup and the Council's `read_colab_quant_signals`, so the Council sees the Owner's reason next to the score.
+- UI: the dismissed badge is greyed (*"Filing risk N · dismissed"*, reason in the tooltip) and is skipped by Today's filing-risk notice. The Stock Inspector offers **✕ Dismiss** / **↺ Restore**.
+
 ### Local trade memory (`python/lesson_memory.py`, `python/tools.py`, `python/agent_factory.py`, `python/web_server.py`)
 - Local semantic search over trade lessons and past Council decisions; nothing leaves the machine. Reads via the persistence service (SQLite) with a read-only `context/*.json` fallback; never writes them. Index cached in `cache/lesson_memory_index.json`, rebuilt incrementally.
 - Optional `fastembed` ONNX embeddings (`BAAI/bge-small-en-v1.5`; `GEM_LESSON_MEMORY_MODEL`, `GEM_LESSON_MEMORY_ALLOW_DOWNLOAD=1`, `GEM_LESSON_MEMORY_BACKEND=lexical`), pinned as `fastembed==0.9.1`; model cached in `cache/fastembed_models` (`GEM_LESSON_MEMORY_MODEL_DIR`). Deterministic TF-IDF fallback when unavailable.

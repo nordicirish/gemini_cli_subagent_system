@@ -17,8 +17,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 try:
     from colab_calibration import get_artifact_status, load_colab_artifact
+    from sec_risk_overrides import annotate_sec_nlp_tickers
 except ImportError:
     from python.colab_calibration import get_artifact_status, load_colab_artifact
+    from python.sec_risk_overrides import annotate_sec_nlp_tickers
 
 SEC_USER_AGENT = os.environ.get(
     "SEC_EDGAR_USER_AGENT",
@@ -94,10 +96,12 @@ def _attach_colab_sec_nlp(
         entry = tickers.get(sym) if isinstance(tickers, dict) else None
         if isinstance(entry, dict):
             freshness = (nlp_status or {}).get("freshness", {}) if isinstance(nlp_status, dict) else {}
+            gen_at = nlp_data.get("generated_at_utc")
+            annotated = annotate_sec_nlp_tickers({sym: entry}, gen_at)
             result["sec_nlp"] = {
-                **entry,
+                **annotated[sym],
                 "stale": bool(freshness.get("stale", True)),
-                "as_of_utc": nlp_data.get("generated_at_utc"),
+                "as_of_utc": gen_at,
                 "model_used": nlp_data.get("model_used"),
             }
     except Exception:
