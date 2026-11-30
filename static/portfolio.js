@@ -513,9 +513,16 @@ async function savePortfolio(portfolioArr, options = {}) {
     }
 }
 
+// Tickers removed with × whose deletion the server's analytics haven't confirmed yet.
+// The positions table hides these while they're absent from the editor; app.js prunes an
+// entry once /api/analytics stops listing the ticker or the ticker is back in the editor.
+const pendingDeletedHoldings = new Set();
+
 async function deleteFromPortfolio(index) {
     const portfolio = getCurrentPortfolio();
     if (index >= 0 && index < portfolio.length) {
+        const removed = String(portfolio[index].ticker || '').trim().toUpperCase();
+        if (removed) pendingDeletedHoldings.add(removed);
         portfolio.splice(index, 1);
         const hasDraft = portfolio.some(i => Boolean(i._draft));
         renderPortfolio({

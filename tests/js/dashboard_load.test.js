@@ -1493,7 +1493,7 @@ async function main() {
     check('Command Strip P&L and equity update live while editing share counts', () => {
         assert(s1NvdaShares, 'NVDA shares input missing from Edit Holdings panel');
         assert.strictEqual(s1PnlLiveText, '▲ +$200 (+9.1%)', `got ${s1PnlLiveText}`);
-        assert(s1PnlLiveTitle.includes('unsaved share/WAC edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
+        assert(s1PnlLiveTitle.includes('unsaved holdings edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
         assert.strictEqual(s1EqSharesText, '$2400 (€2200)', `got ${s1EqSharesText}`);
         assert.strictEqual(s1PnlBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlBackText}`);
     });
@@ -1553,12 +1553,70 @@ async function main() {
         assert.strictEqual(zzzu.cells[5], '—', `ZZZU P&L must be — : ${zzzu.cells[5]}`);
         assert(!s1NoSnapshotText.includes('new') && !s1NoSnapshotText.includes('ZZZT'), `rows synthesized before analytics loaded: ${s1NoSnapshotText}`);
     });
+
+    // Holdings deleted with × vanish from the positions table (and EQUITY) before the server confirms.
+    const s1DelTickers = () => Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
+        .map((r) => ((r.cells[0] && r.cells[0].textContent) || '').trim());
+    const s1DelEq = () => ((window.document.getElementById('cmd-equity-val') || {}).textContent || '').trim();
+    // Copy into a Node-realm array so deepStrictEqual compares contents, not jsdom's Array prototype.
+    const s1DelPending = () => Array.from(window.eval('Array.from(pendingDeletedHoldings)'));
+    const s1DelServer = `[
+        { ticker: 'NVDA', shares: 10, market_value_usd: 1200, market_value_eur: 1100, unrealized_pnl_usd: 100, cost_basis_usd: 1100 },
+        { ticker: 'AAPL', shares: 5, market_value_usd: 1000, market_value_eur: 900, unrealized_pnl_usd: 50, cost_basis_usd: 950 },
+    ]`;
+    window.eval(`window.__savedAnalytics = _lastQuantAnalytics;
+        _lastQuantAnalytics = { positions: ${s1DelServer}, global_vetoes: [] };`);
+    const s1DelEditor = (withAapl) => window.renderPortfolio({
+        portfolio: withAapl
+            ? [{ ticker: 'NVDA', shares: 10, wac: 100 }, { ticker: 'AAPL', shares: 5, wac: 190 }]
+            : [{ ticker: 'NVDA', shares: 10, wac: 100 }],
+        unallocated_cash_eur: '',
+    });
+    s1DelEditor(true);
+    const s1CashInputNow = () => window.document.getElementById('cash-input-eur');
+    const s1ClearCash = () => { const el = s1CashInputNow(); if (el) el.value = ''; };
+    s1ClearCash();
+    window.updatePortfolioTotals();
+    const s1DelBefore = s1DelTickers();
+    // × on AAPL: deleteFromPortfolio records the ticker and re-renders the editor without it.
+    window.eval("pendingDeletedHoldings.add('AAPL')");
+    s1DelEditor(false);
+    s1ClearCash();
+    window.updatePortfolioTotals();
+    const s1DelAfter = s1DelTickers();
+    const s1DelEqAfter = s1DelEq();
+    // Save failed and the editor reloaded with AAPL: it comes back and the pending entry clears.
+    s1DelEditor(true);
+    s1ClearCash();
+    window.updatePortfolioTotals();
+    const s1DelRestored = s1DelTickers();
+    const s1DelPendingRestored = s1DelPending();
+    // Delete again, then the server confirms (AAPL gone from analytics): the pending entry clears.
+    window.eval("pendingDeletedHoldings.add('AAPL')");
+    s1DelEditor(false);
+    window.eval(`_lastQuantAnalytics = { positions: ${s1DelServer}.slice(0, 1), global_vetoes: [] };`);
+    s1ClearCash();
+    window.updatePortfolioTotals();
+    const s1DelConfirmed = s1DelTickers();
+    const s1DelPendingConfirmed = s1DelPending();
+    window.eval('pendingDeletedHoldings.clear(); _lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
+    window.renderPortfolio(API['/api/basket']);
+    window.updatePortfolioTotals();
+    check('Positions table drops deleted holdings live; restores them if the editor brings them back', () => {
+        assert.deepStrictEqual(s1DelBefore, ['NVDA', 'AAPL'], `before: ${JSON.stringify(s1DelBefore)}`);
+        assert.deepStrictEqual(s1DelAfter, ['NVDA'], `after delete: ${JSON.stringify(s1DelAfter)}`);
+        assert.strictEqual(s1DelEqAfter, '$1200 (€1100)', `equity must drop AAPL: ${s1DelEqAfter}`);
+        assert.deepStrictEqual(s1DelRestored, ['NVDA', 'AAPL'], `restored: ${JSON.stringify(s1DelRestored)}`);
+        assert.deepStrictEqual(s1DelPendingRestored, [], `pending not cleared on restore: ${JSON.stringify(s1DelPendingRestored)}`);
+        assert.deepStrictEqual(s1DelConfirmed, ['NVDA'], `confirmed: ${JSON.stringify(s1DelConfirmed)}`);
+        assert.deepStrictEqual(s1DelPendingConfirmed, [], `pending not cleared on confirm: ${JSON.stringify(s1DelPendingConfirmed)}`);
+    });
     check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
         assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');
         assert.strictEqual(s1NvdaWac.getAttribute('data-saved-wac'), '100', 'saved WAC not recorded on row');
         // cost = 10 × €50 × 1.1 = $550; P&L = $1200 − $550 = $650 (+118.2%)
         assert.strictEqual(s1PnlWacText, '▲ +$650 (+118.2%)', `got ${s1PnlWacText}`);
-        assert(s1PnlWacTitle.includes('unsaved share/WAC edits'), `missing unsaved note: ${s1PnlWacTitle}`);
+        assert(s1PnlWacTitle.includes('unsaved holdings edits'), `missing unsaved note: ${s1PnlWacTitle}`);
         assert.strictEqual(s1EqWacText, '$1200 (€1100)', `WAC must not change equity: ${s1EqWacText}`);
         // Restoring the saved WAC returns to the server's figure with no unsaved note.
         assert.strictEqual(s1PnlWacBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlWacBackText}`);

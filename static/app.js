@@ -2734,10 +2734,27 @@ function _editorHoldingsByTicker() {
 // The next /api/analytics fetch (triggered on save) replaces all of this with server totals.
 function _positionsWithEditorEdits(positions, serverLoaded = true) {
     const edits = _editorHoldingsByTicker();
-    if (!edits.size) return { positions, adjusted: false };
-    const liveRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
+    const tickerOf = (p) => String((p && p.ticker) || '').trim().toUpperCase();
     let adjusted = false;
-    const out = positions.map((p) => {
+
+    // Holdings deleted with × (pendingDeletedHoldings, portfolio.js) disappear right away.
+    // An entry is dropped once the server no longer lists the ticker (deletion confirmed) or
+    // the ticker is back in the editor (re-added, or the editor reloaded after a failed save).
+    let base = positions;
+    if (typeof pendingDeletedHoldings !== 'undefined' && pendingDeletedHoldings.size) {
+        const serverTickers = new Set(positions.map(tickerOf));
+        Array.from(pendingDeletedHoldings).forEach((t) => {
+            if (edits.has(t) || (serverLoaded && !serverTickers.has(t))) pendingDeletedHoldings.delete(t);
+        });
+        if (pendingDeletedHoldings.size) {
+            base = positions.filter((p) => !pendingDeletedHoldings.has(tickerOf(p)));
+            adjusted = base.length !== positions.length;
+        }
+    }
+
+    if (!edits.size) return { positions: base, adjusted };
+    const liveRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
+    const out = base.map((p) => {
         const ticker = String((p && p.ticker) || '').trim().toUpperCase();
         const serverShares = Number(p && p.shares);
         const edit = edits.get(ticker);
@@ -2780,7 +2797,7 @@ function _positionsWithEditorEdits(positions, serverLoaded = true) {
         return next;
     });
     if (serverLoaded) {
-        const known = new Set(positions.map((p) => String((p && p.ticker) || '').trim().toUpperCase()));
+        const known = new Set(positions.map(tickerOf));
         edits.forEach((edit, ticker) => {
             if (known.has(ticker)) return;
             const row = _newEditorPosition(ticker, edit, liveRate);
@@ -2837,7 +2854,7 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
         : (Array.isArray(positionsArg) || snapshotPositions !== null);
     const { positions, adjusted } = _positionsWithEditorEdits(basePositions, serverLoaded);
     renderPositionsTable(positions);
-    const unsavedNote = adjusted ? ' · includes unsaved share/WAC edits (Sync to confirm)' : '';
+    const unsavedNote = adjusted ? ' · includes unsaved holdings edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
 
     if (pnlEl) {
