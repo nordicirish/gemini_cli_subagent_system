@@ -282,6 +282,9 @@ class ColabJobManager:
         }
         if job_type == "walk_forward":
             payload["decision_log_summary"] = bundle.get("decision_log_summary", [])
+        if job_type == "sec_nlp":
+            # The SEC worker reads ticker strings only; holding weights never need to leave the machine.
+            payload.pop("portfolio_weights_pct", None)
         if job_type == "news_digest":
             # Ticker strings only: portfolio + watchlist first (priority), then cached Stock Finder ideas.
             # No portfolio weights, shares, cash or WAC — the worker expands to the public 500+ universe.

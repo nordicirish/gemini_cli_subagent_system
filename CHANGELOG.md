@@ -15,6 +15,7 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 - The Colab **SEC Filing Risk Scan** was sent every symbol in `cache/daily_history_cache.json` as well as holdings and watchlist. That included tickers no longer followed (GOOG, AMZN) and reference ETFs (UUP, VIXY, SPY…), which used slots in the worker's 25-ticker limit. It now gets only holdings (shares > 0) and the watchlist, excluding `^` indices. Explicitly requested `tickers` still take precedence.
 - If holdings or the watchlist can't be read, the scan gets an empty list instead of falling back to cached symbols. The holdings-and-watchlist list is shared with the News & Earnings Digest, whose inputs are unchanged. Other Colab jobs still receive the full bundle.
 - Existing scan results still include GOOG/AMZN until the next SEC scan runs. The dashboard notice already ignores them.
+- The SEC scan no longer sends `portfolio_weights_pct` (each holding's share of total cost) to Colab; the worker never used it. Its inputs are now ticker strings only, like the News & Earnings Digest. Stock Finder still receives the weights, because its portfolio-correlation score uses them.
 
 ### Fix: Today strip equity now includes cash (`static/app.js`)
 - The Today view's **EQUITY** value used to count holdings only, while the Portfolio **TOTAL** row added cash, so the two disagreed by exactly the cash balance. EQUITY now adds cash at the live EUR/USD rate, so it matches TOTAL.

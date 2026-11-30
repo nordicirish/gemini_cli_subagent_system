@@ -320,6 +320,11 @@ class TestJobsAndEgress(unittest.TestCase):
         with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
             inputs = self._mgr(_Svc())._build_job_inputs("sec_nlp", {}, None)
         self.assertEqual(inputs["symbols"], ["NVDA", "PLTR"])
+        # Ticker strings only: no holding weights, shares, cash or WAC leave the machine.
+        self.assertNotIn("portfolio_weights_pct", inputs)
+        blob = json.dumps(inputs)
+        for forbidden in ("7777", "2359", "shares", "wac", "unallocated", "weights"):
+            self.assertNotIn(forbidden, blob)
 
     def test_sec_nlp_explicit_tickers_win(self):
         with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
@@ -339,6 +344,12 @@ class TestJobsAndEgress(unittest.TestCase):
         with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
             inputs = self._mgr(_Svc())._build_job_inputs("vol_surface", {}, None)
         self.assertEqual(inputs["symbols"], ["NVDA", "PLTR", "GOOG", "AMZN", "UUP", "^VIX"])
+
+    def test_quant_scout_keeps_portfolio_weights(self):
+        # Stock Finder's portfolio-correlation score needs the weights; only sec_nlp/news_digest drop them.
+        with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
+            inputs = self._mgr(_Svc())._build_job_inputs("quant_scout", {}, None)
+        self.assertEqual(inputs["portfolio_weights_pct"], {"NVDA": 100.0})
 
     def test_option_validation(self):
         ok = colab_jobs._sanitize_options({"max_llm_tickers": 60, "lookback_hours": 48, "universe_size": 550,
