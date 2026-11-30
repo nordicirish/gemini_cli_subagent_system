@@ -3420,21 +3420,42 @@ function _analyticsHasUnpricedPositions(analytics, liveState) {
     });
 }
 
-async function refreshQuantAnalyticsLive() {
-    if (_analyticsLiveInFlight) return;
-    _analyticsLiveInFlight = true;
-    try {
-        const res = await fetch(`${API_BASE}/analytics`);
-        _lastAnalyticsLiveFetchMs = Date.now();
-        if (res && res.ok) {
-            _lastQuantAnalytics = await res.json();
-            renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+let _analyticsLivePromise = null;
+
+// Fetches /api/analytics and re-renders. Routine polls skip if a fetch is already running.
+// `force` (used after a portfolio save) instead waits for that fetch — which may have started
+// before the save and so miss new holdings — and then fetches again, so the result is
+// guaranteed to reflect the save (e.g. Plan buttons for newly synced tickers).
+async function refreshQuantAnalyticsLive(options = {}) {
+    const force = Boolean(options && options.force);
+    if (_analyticsLiveInFlight) {
+        if (!force) return;
+        // Wait out any fetch(es) already running; one started after this call by another
+        // forced caller also post-dates the save, so reusing it is enough.
+        const startedBefore = _analyticsLivePromise;
+        try { await startedBefore; } catch (_) { /* handled inside the fetch */ }
+        if (_analyticsLiveInFlight && _analyticsLivePromise !== startedBefore) {
+            try { await _analyticsLivePromise; } catch (_) { /* handled inside the fetch */ }
+            return;
         }
-    } catch (_) {
-        /* ignore transient analytics poll errors */
-    } finally {
-        _analyticsLiveInFlight = false;
     }
+    _analyticsLiveInFlight = true;
+    _analyticsLivePromise = (async () => {
+        try {
+            const res = await fetch(`${API_BASE}/analytics`);
+            _lastAnalyticsLiveFetchMs = Date.now();
+            if (res && res.ok) {
+                _lastQuantAnalytics = await res.json();
+                renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+            }
+        } catch (_) {
+            /* ignore transient analytics poll errors */
+        } finally {
+            _analyticsLiveInFlight = false;
+            _analyticsLivePromise = null;
+        }
+    })();
+    await _analyticsLivePromise;
 }
 
 async function fetchAnalyticsAndBacktest() {

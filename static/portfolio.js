@@ -469,7 +469,7 @@ async function savePortfolio(portfolioArr, options = {}) {
             // Swap the strip's share-edit estimate for fresh server P&L straight away,
             // rather than waiting for the next analytics cycle.
             if (typeof refreshQuantAnalyticsLive === 'function') {
-                await refreshQuantAnalyticsLive();
+                await refreshQuantAnalyticsLive({ force: true });
             }
         } else {
             let detail = `Failed to save portfolio (HTTP ${res.status})`;

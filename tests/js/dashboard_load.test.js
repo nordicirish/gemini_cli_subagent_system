@@ -1638,6 +1638,49 @@ async function main() {
         assert.deepStrictEqual(s1DelPlansNew, ['⚡ NVDA Plan'], `new ticker must have no Plan button: ${JSON.stringify(s1DelPlansNew)}`);
         assert.deepStrictEqual(s1DelPlansRestored, ['⚡ NVDA Plan', '⚡ AAPL Plan'], `restored: ${JSON.stringify(s1DelPlansRestored)}`);
     });
+
+    // Sync race: a routine analytics fetch that started before the save (and so lacks the new
+    // ticker) is still running when savePortfolio asks for fresh analytics. The forced refresh
+    // must wait for it and fetch again, so the new ticker's Plan button appears.
+    const syncOld = { positions: [{ ticker: 'NVDA', shares: 10, market_value_usd: 1200, market_value_eur: 1100 }], global_vetoes: [] };
+    const syncNew = { positions: [...syncOld.positions, { ticker: 'ZZZW', shares: 3, market_value_usd: 300, market_value_eur: 270 }], global_vetoes: [] };
+    const syncSavedAnalytics = window.eval('_lastQuantAnalytics');
+    const syncOrigFetch = window.fetch;
+    let syncAnalyticsCalls = 0;
+    let releaseOld = null;
+    window.fetch = async (url, opts = {}) => {
+        if (String(url).split('?')[0] === '/api/analytics') {
+            syncAnalyticsCalls += 1;
+            if (syncAnalyticsCalls === 1) {
+                await new Promise((r) => { releaseOld = r; });
+                return { ok: true, json: async () => syncOld };
+            }
+            return { ok: true, json: async () => syncNew };
+        }
+        return syncOrigFetch(url, opts);
+    };
+    let syncPlans = [];
+    let syncCallsAfterRoutine = -1;
+    try {
+        const routine = window.refreshQuantAnalyticsLive(); // pre-save poll, hangs
+        const forced = window.refreshQuantAnalyticsLive({ force: true }); // savePortfolio's call
+        await window.refreshQuantAnalyticsLive(); // another routine poll: must skip, not fetch
+        syncCallsAfterRoutine = syncAnalyticsCalls;
+        if (releaseOld) releaseOld();
+        await Promise.all([routine, forced]);
+        syncPlans = Array.from(window.document.querySelectorAll('#cmd-strip-actions .cmd-plan-btn')).map((b) => b.textContent.trim());
+    } finally {
+        if (releaseOld) releaseOld();
+        window.fetch = syncOrigFetch;
+        window.__syncSaved = syncSavedAnalytics;
+        window.eval('_lastQuantAnalytics = window.__syncSaved; delete window.__syncSaved;');
+        window.updatePortfolioTotals();
+    }
+    check('Sync shows Plan buttons for newly synced tickers even if an older analytics fetch was running', () => {
+        assert.strictEqual(syncCallsAfterRoutine, 1, `routine poll during an in-flight fetch must not fetch again (calls: ${syncCallsAfterRoutine})`);
+        assert.strictEqual(syncAnalyticsCalls, 2, `forced refresh must fetch again after the in-flight one (calls: ${syncAnalyticsCalls})`);
+        assert.deepStrictEqual(syncPlans, ['⚡ NVDA Plan', '⚡ ZZZW Plan'], `plan buttons: ${JSON.stringify(syncPlans)}`);
+    });
     check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
         assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');
         assert.strictEqual(s1NvdaWac.getAttribute('data-saved-wac'), '100', 'saved WAC not recorded on row');
