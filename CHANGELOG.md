@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Tooling: demo-data dashboard screenshots (`scripts/capture_demo_screenshot.js`)
+- New zero-dependency Node script that captures the real dashboard UI with the AI Council docked, using only made-up demo data. A private `127.0.0.1` server serves `static/` and answers `/api/*` from an in-script demo map, and headless Edge/Chrome is driven over the DevTools protocol. It never touches the running app, the database or real holdings.
+- `node scripts/capture_demo_screenshot.js [--out file.png] [--scale 1|2] [--width 1440 --height 900]`. The default output is the gitignored `.agents/state/screenshots/demo-ai-council.png` at 2880×1800. Used for the rogergraham.fi portfolio cover; the 1.5:1 cover recipe is in the script header.
+
 ### Filing-risk dismissals pinned to SEC filings, not scan runs (`python/sec_risk_overrides.py`, `python/colab_workers/sec_nlp_worker.py`, `python/colab_calibration.py`, `python/web_server.py`)
 - Previously every SEC scan reset your dismissals, even when it re-read exactly the same filings (e.g. UMAC's S-3 / 424B3 / 8-K after a re-scan).
 - The SEC worker now records the **accession numbers** of the filings it analysed, as an optional `filing_ids` list per ticker. The schema validator accepts only well-formed IDs (`##########-##-######`, at most 20).
