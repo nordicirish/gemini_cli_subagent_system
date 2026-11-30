@@ -306,6 +306,40 @@ class TestJobsAndEgress(unittest.TestCase):
         with self.assertRaises(ValueError):
             colab_mcp_client.sanitize_job_inputs({**inputs, "shares": {"NVDA": 12}})
 
+    def _mgr(self, svc):
+        return colab_jobs.ColabJobManager(cache_dir=self.td, service_provider=lambda: svc,
+                                          config_loader=lambda: colab_mcp_client.ColabMCPConfig(mode="stdio"),
+                                          client_factory=lambda cfg: MagicMock())
+
+    def _stale_bundle(self, service=None):
+        # Bundle symbols as export_colab_bundle builds them: holdings, watchlist, then every
+        # daily-history cache symbol (stale tickers, reference ETFs, ^ indices).
+        return {"symbols": ["NVDA", "PLTR", "GOOG", "AMZN", "UUP", "^VIX"], "portfolio_weights_pct": {"NVDA": 100.0}}
+
+    def test_sec_nlp_inputs_only_held_and_watched(self):
+        with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
+            inputs = self._mgr(_Svc())._build_job_inputs("sec_nlp", {}, None)
+        self.assertEqual(inputs["symbols"], ["NVDA", "PLTR"])
+
+    def test_sec_nlp_explicit_tickers_win(self):
+        with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
+            inputs = self._mgr(_Svc())._build_job_inputs("sec_nlp", {"tickers": ["TSLA"]}, None)
+        self.assertEqual(inputs["symbols"], ["TSLA"])
+
+    def test_sec_nlp_fails_closed_without_stale_fallback(self):
+        class _Broken(_Svc):
+            def get_watchlist(self):
+                raise RuntimeError("persistence unavailable")
+
+        with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
+            inputs = self._mgr(_Broken())._build_job_inputs("sec_nlp", {}, None)
+        self.assertEqual(inputs["symbols"], [])
+
+    def test_other_jobs_keep_full_bundle_symbols(self):
+        with patch.object(colab_jobs, "export_colab_bundle", side_effect=self._stale_bundle):
+            inputs = self._mgr(_Svc())._build_job_inputs("vol_surface", {}, None)
+        self.assertEqual(inputs["symbols"], ["NVDA", "PLTR", "GOOG", "AMZN", "UUP", "^VIX"])
+
     def test_option_validation(self):
         ok = colab_jobs._sanitize_options({"max_llm_tickers": 60, "lookback_hours": 48, "universe_size": 550,
                                            "llm_model_id": "google/gemma-4-e4b-it"})

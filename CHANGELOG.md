@@ -11,6 +11,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ### Fix: Filing Risk Notice only covers held or watched tickers (`static/app.js`)
 - Today's Brief **Filing Risk Notice** could name a ticker you neither hold nor watch (e.g. GOOG). It came from Colab SEC scan results, which can include stale or scout symbols, or from the live EDGAR cache, which fills for any ticker whose chart you open. The notice, its "N stock(s)" count and its Review button now consider only held and watchlist tickers; if none of those is flagged, the notice doesn't appear.
 
+### Fix: SEC Filing Risk Scan only scans held and watched tickers (`python/colab_jobs.py`)
+- The Colab **SEC Filing Risk Scan** was sent every symbol in `cache/daily_history_cache.json` as well as holdings and watchlist. That included tickers no longer followed (GOOG, AMZN) and reference ETFs (UUP, VIXY, SPY…), which used slots in the worker's 25-ticker limit. It now gets only holdings (shares > 0) and the watchlist, excluding `^` indices. Explicitly requested `tickers` still take precedence.
+- If holdings or the watchlist can't be read, the scan gets an empty list instead of falling back to cached symbols. The holdings-and-watchlist list is shared with the News & Earnings Digest, whose inputs are unchanged. Other Colab jobs still receive the full bundle.
+- Existing scan results still include GOOG/AMZN until the next SEC scan runs. The dashboard notice already ignores them.
+
 ### Fix: Today strip equity now includes cash (`static/app.js`)
 - The Today view's **EQUITY** value used to count holdings only, while the Portfolio **TOTAL** row added cash, so the two disagreed by exactly the cash balance. EQUITY now adds cash at the live EUR/USD rate, so it matches TOTAL.
 - If cash or the FX rate hasn't loaded yet, EQUITY shows holdings only and its tooltip says so.

@@ -245,12 +245,33 @@ class ColabJobManager:
             "jobs": {},
         }
 
+    @staticmethod
+    def _held_and_watched_symbols(eff_service: Any) -> List[str]:
+        """Ticker strings only: holdings with shares > 0, then the watchlist; no ^ indices.
+
+        Returns [] if either source can't be read, so callers never fall back to stale symbols.
+        """
+        out: List[str] = []
+        try:
+            for pos in (eff_service.get_portfolio_basket() or {}).get("portfolio", []) or []:
+                if isinstance(pos, dict) and float(pos.get("shares") or 0) > 0:
+                    out.append(str(pos.get("ticker") or "").strip().upper())
+            out.extend(str(w or "").strip().upper() for w in (eff_service.get_watchlist() or []))
+        except Exception:
+            return []
+        return [s for s in dict.fromkeys(out) if s and not s.startswith("^")]
+
     def _build_job_inputs(self, job_type: str, options: Dict[str, Any], service: Optional[Any]) -> Dict[str, Any]:
         eff_service = service if service is not None else self._service_provider()
         bundle = export_colab_bundle(service=eff_service)
         symbols = list(bundle.get("symbols", []))
         if options.get("tickers"):
             symbols = list(options["tickers"])
+        elif job_type == "sec_nlp":
+            # Filing risk only matters for what the owner holds or watches. The bundle also carries
+            # every daily-history cache symbol (stale tickers, reference ETFs), which wasted the
+            # worker's 25-ticker cap and surfaced unrelated names (e.g. GOOG) in the dashboard.
+            symbols = self._held_and_watched_symbols(eff_service)
         payload: Dict[str, Any] = {
             "job_type": job_type,
             "artifact_type": JOB_SPEC[job_type]["artifact_type"],
@@ -264,15 +285,7 @@ class ColabJobManager:
         if job_type == "news_digest":
             # Ticker strings only: portfolio + watchlist first (priority), then cached Stock Finder ideas.
             # No portfolio weights, shares, cash or WAC — the worker expands to the public 500+ universe.
-            priority: List[str] = []
-            try:
-                for pos in (eff_service.get_portfolio_basket() or {}).get("portfolio", []) or []:
-                    if isinstance(pos, dict) and float(pos.get("shares") or 0) > 0:
-                        priority.append(str(pos.get("ticker") or "").strip().upper())
-                priority.extend(str(w or "").strip().upper() for w in (eff_service.get_watchlist() or []))
-            except Exception:
-                priority = []
-            priority = [s for s in dict.fromkeys(priority) if s and not s.startswith("^")]
+            priority = self._held_and_watched_symbols(eff_service)
             scout_syms: List[str] = []
             try:
                 scout = load_colab_artifact("quant_scout", cache_dir=self.cache_dir) or {}
