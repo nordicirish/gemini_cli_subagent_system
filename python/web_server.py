@@ -99,7 +99,7 @@ try:
     from alert_sentinel import ALERT_SENTINEL
     from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
-    from decision_backtester import backtest_decision_log, extract_chat_recommendations
+    from decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score
     from improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -116,7 +116,7 @@ except ImportError:
     from python.alert_sentinel import ALERT_SENTINEL
     from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
-    from python.decision_backtester import backtest_decision_log, extract_chat_recommendations
+    from python.decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score
     from python.improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -523,8 +523,17 @@ def _live_spot_prices() -> Dict[str, float]:
     return prices
 
 
-def _log_chat_recommendations(response_text: str, turn_id: str, known_tickers: Optional[set]) -> int:
-    """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply."""
+def _log_chat_recommendations(
+    response_text: str,
+    turn_id: str,
+    known_tickers: Optional[set],
+    raw_payload_json: Optional[str] = None,
+) -> int:
+    """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply.
+
+    Amendment A-2: each row carries the reply's agreement score (S_A) when the Council states one;
+    rows without it are still logged but flagged `agreement_score_missing` and a warning is logged.
+    """
     conflicts: List[Dict[str, Any]] = []
     try:
         recos = extract_chat_recommendations(response_text, known_tickers or None, conflicts_out=conflicts)
@@ -539,6 +548,15 @@ def _log_chat_recommendations(response_text: str, turn_id: str, known_tickers: O
         )
     if not recos:
         return 0
+    try:
+        agreement_sa = extract_agreement_score(raw_payload_json, response_text)
+    except Exception:
+        agreement_sa = None
+    if agreement_sa is None:
+        framework.log(
+            "[System Warning] Council reply states no agreement score (S_A); its "
+            f"{len(recos)} recommendation(s) are logged as unverified (amendment A-2)."
+        )
     from datetime import datetime as _dt, timezone as _tz
     ts = _dt.now(_tz.utc).isoformat()
     spot_by_ticker = _live_spot_prices()
@@ -553,7 +571,13 @@ def _log_chat_recommendations(response_text: str, turn_id: str, known_tickers: O
                 "action_proposed": reco["action"],
                 "decision_outcome": "RECOMMENDED",
                 # price = live spot at decision time (backtest entry); level = stop/limit the bullet cites
-                "votes": {"source": "chat_recommendation", "price": spot, "level": reco["level"]},
+                "votes": {
+                    "source": "chat_recommendation",
+                    "price": spot,
+                    "level": reco["level"],
+                    "agreement_score_sa": agreement_sa,
+                    "agreement_score_missing": agreement_sa is None,
+                },
                 "transcript_text": reco["text"],
                 "timestamp": ts,
                 "price": spot,
@@ -1244,7 +1268,7 @@ def chat_endpoint(req: ChatRequest):
 
             # Record each per-ticker recommendation as its own scorable decision_log row
             # (the payload path stores one SESSION-level blob the backtester cannot evaluate).
-            _log_chat_recommendations(full_response_original, turn_id, known_tickers)
+            _log_chat_recommendations(full_response_original, turn_id, known_tickers, raw_payload_json=raw_payload_json)
 
             # Reconcile active mandate alerts & auto-arm key-level triggers (never from halted/vetoed turns)
             if payload_result is None or payload_result.get("state") != "skipped":

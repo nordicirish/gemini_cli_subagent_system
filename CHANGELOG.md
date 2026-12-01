@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Amendment A-2 — agreement score recorded with every logged recommendation (`python/decision_backtester.py`, `python/web_server.py`)
+- `extract_agreement_score()` reads the Council's S_A (0..1) from the reply's EXECUTION_PAYLOAD (`risk_metrics.agreement_score_sa`, `Agreement_Score_Sa`, nested) or an explicit "Agreement Score: 0.82" / "S_A = 0.82" in the text; out-of-range or missing values give `None` (never clamped or guessed).
+- `_log_chat_recommendations` stores it in each row's `votes.agreement_score_sa` (the field the backtester already reads). Replies without a score are still logged but flagged `agreement_score_missing: true`, with a server warning naming A-2. The backtest reports `missing_agreement_score` for scored decisions lacking it.
+
 ### Feature: 90-day rolling delete for the decision log (`python/persistence/sqlite_adapter.py`, `python/persistence/service.py`, `python/persistence/contracts.py`, `python/web_server.py`)
 - `prune_decision_log(older_than_days)` deletes `decision_log` rows whose UTC timestamp is older than the cutoff, in one transaction (batched by 500, all-or-nothing) behind `authorize_financial_mutation("update_decision_log")`. Rows with missing, naive or unparseable timestamps are kept. Non-SQLite backends fail closed.
 - The server prunes at startup and every 24 h. `DECISION_LOG_RETENTION_DAYS` sets the window (default 90; `0` disables).

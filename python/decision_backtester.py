@@ -8,6 +8,7 @@ excursion (MAE), and directional hit rates without burning LLM tokens.
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import math
 import re
 import threading
@@ -197,6 +198,63 @@ def extract_chat_recommendations(
                 conflicts_out.append({"ticker": t, "actions": sorted({r["action"] for r in results if r["ticker"] == t})})
         results = [r for r in results if r["ticker"] not in conflicted]
     return results
+
+
+_SA_KEYS = ("agreement_score_sa", "agreement_score", "s_a")
+_SA_TEXT_RE = re.compile(
+    r"(?:agreement[\s_]*score(?:[\s_]*\(?s[\s_]*a\)?)?|\bs[\s_]*a\b)\s*[:=]\s*\**\s*([01](?:\.\d+)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _valid_sa(val: Any) -> Optional[float]:
+    if isinstance(val, bool):
+        return None
+    f = _safe_float(val)
+    return round(f, 4) if f is not None and 0.0 <= f <= 1.0 else None
+
+
+def _find_sa(node: Any, depth: int = 0) -> Optional[float]:
+    if depth > 6:
+        return None
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if str(key).strip().lower() in _SA_KEYS:
+                found = _valid_sa(value)
+                if found is not None:
+                    return found
+        for value in node.values():
+            found = _find_sa(value, depth + 1)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = _find_sa(value, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def extract_agreement_score(raw_payload_json: Optional[str], response_text: str = "") -> Optional[float]:
+    """The Council's agreement score (S_A, 0..1) for a reply, or None when it does not state one.
+
+    Looks in the EXECUTION_PAYLOAD JSON first (`risk_metrics.agreement_score_sa`,
+    `Agreement_Score_Sa`, ...), then for an explicit "Agreement Score: 0.82" / "S_A = 0.82" in
+    the reply text. Out-of-range values are ignored, never clamped.
+    """
+    if isinstance(raw_payload_json, str) and raw_payload_json.strip():
+        try:
+            found = _find_sa(json.loads(raw_payload_json))
+        except ValueError:
+            found = None
+        if found is not None:
+            return found
+    if isinstance(response_text, str) and response_text:
+        for m in _SA_TEXT_RE.finditer(response_text):
+            found = _valid_sa(m.group(1))
+            if found is not None:
+                return found
+    return None
 
 
 def dedupe_decision_entries(
@@ -415,6 +473,8 @@ def backtest_decision_log(
         "duplicates_removed": duplicates_removed,
         "conflicting_sessions": conflicting_sessions,
         "conflicts_excluded": sum(1 for _ in conflicting_sessions),
+        # Amendment A-2: scored decisions logged without the Council's agreement score (S_A).
+        "missing_agreement_score": sum(1 for e in evaluated if e.get("agreement_score_sa") is None),
         "evaluated_count": n,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,

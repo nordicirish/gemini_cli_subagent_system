@@ -185,6 +185,51 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         # Without the out-param the conflicting tickers are still dropped.
         self.assertEqual(len(extract_chat_recommendations(reply)), 2)
 
+    def test_amendment_a2_agreement_score_extraction(self):
+        from decision_backtester import extract_agreement_score
+        payload = json.dumps({"EXECUTION_PAYLOAD": {"risk_metrics": {"agreement_score_sa": 0.82}}})
+        self.assertEqual(extract_agreement_score(payload), 0.82)
+        self.assertEqual(extract_agreement_score(json.dumps({"Agreement_Score_Sa": "0.6"})), 0.6)
+        self.assertEqual(extract_agreement_score(None, "Council consensus — Agreement Score (S_A): **0.74**"), 0.74)
+        self.assertEqual(extract_agreement_score("", "S_A = 1.0 across all three agents"), 1.0)
+        # Payload wins over text; out-of-range / booleans / missing -> None (never clamped or guessed).
+        self.assertEqual(extract_agreement_score(json.dumps({"agreement_score_sa": 0.55}), "S_A: 0.99"), 0.55)
+        for bad_payload, text in (
+            (json.dumps({"agreement_score_sa": 1.7}), ""),
+            (json.dumps({"agreement_score_sa": True}), ""),
+            (json.dumps({"risk_metrics": {"other": 1}}), "Agreement is broad, 0.9 of agents bullish"),
+            ("{not json", ""),
+            (None, ""),
+        ):
+            with self.subTest(payload=bad_payload, text=text):
+                self.assertIsNone(extract_agreement_score(bad_payload, text))
+
+    def test_amendment_a2_backtest_counts_missing_agreement_scores(self):
+        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04"], utc=True)
+        hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0]}, index=idx)
+        log = [
+            {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0, "votes": {"agreement_score_sa": 0.8}},
+            {"date": "2026-11-02", "ticker": "UMAC", "action": "HOLD", "price": 10.0, "votes": {}},
+        ]
+        res = backtest_decision_log(log, history_provider=lambda s: hist)
+        self.assertEqual(res["evaluated_count"], 2)
+        self.assertEqual(res["missing_agreement_score"], 1)
+
+    def test_chat_logging_records_agreement_score_or_flags_it_missing(self):
+        reply = "### 🎯 Actionable Recommendations\n- [TRIM] UMAC — sell 25% at $9.90\n- [HOLD] AKAM — hold"
+        logged = []
+        fake_service = type("S", (), {"append_decision_log": lambda self, row: logged.append(row)})()
+        with patch.object(web_server, "get_persistence_service", return_value=fake_service), \
+                patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 9.6}):
+            web_server._log_chat_recommendations(
+                reply, "turn-x", None, raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71}}))
+            web_server._log_chat_recommendations(reply, "turn-y", None)
+        with_sa, without_sa = logged[:2], logged[2:]
+        self.assertEqual([r["votes"]["agreement_score_sa"] for r in with_sa], [0.71, 0.71])
+        self.assertEqual([r["votes"]["agreement_score_missing"] for r in with_sa], [False, False])
+        self.assertEqual([r["votes"]["agreement_score_sa"] for r in without_sa], [None, None])
+        self.assertEqual([r["votes"]["agreement_score_missing"] for r in without_sa], [True, True])
+
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
         hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0, 10.8, 11.5, 12.0]}, index=idx)
