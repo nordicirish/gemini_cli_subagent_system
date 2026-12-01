@@ -406,5 +406,69 @@ class TestDashboardUiVerifier(unittest.TestCase):
         self.assertIn("UI_HELPER_OK", proc.stdout)
 
 
+import hook_pre_tool_guard  # noqa: E402
+
+
+class TestPreToolGuardHook(unittest.TestCase):
+    """PreToolUse guard: Protocol 06 / secret / generated-file denies, destructive-git denies, approval asks."""
+
+    def _ag(self, name, args):
+        payload = {"hookEventName": "PreToolUse", "cwd": str(ROOT), "toolCall": {"name": name, "args": args}}
+        return hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps(payload), repo_root=ROOT)
+
+    def test_file_writes_deny_protected_and_allow_lane_files(self):
+        for rel in (
+            "gem_trading_rules/rules.md",
+            "engine_instructions/terminal.md",
+            "context/ssot.json",
+            ".env",
+            "context/gem.db",
+            ".agents/agents/browser-subagent/agent.md",
+            "docs/engineering/STAGE_99.md",
+        ):
+            for tool in ("edit_file", "write_file"):
+                self.assertEqual(self._ag(tool, {"Path": str(ROOT / rel)})["decision"], "deny", (tool, rel))
+        self.assertEqual(self._ag("edit_file", {"Path": "context/config.json"})["decision"], "deny")
+        for rel in ("python/web_server.py", "static/app.js", "AGENTS.md", ".agents/hooks.json"):
+            self.assertEqual(self._ag("edit_file", {"Path": str(ROOT / rel)}), {"decision": "allow"}, rel)
+
+    def test_shell_commands_deny_destructive_ask_writes_allow_reads(self):
+        for cmd in ("git push --force origin main", "git reset --hard HEAD", "git commit --amend",
+                    "git -C C:\\repo push -f origin main", "git clean -fd"):
+            self.assertEqual(self._ag("run_command", {"CommandLine": cmd})["decision"], "deny", cmd)
+        for cmd in ('git push origin main', 'git commit -m "feat: add x"', "pip install requests",
+                    "npm install left-pad", "git -C C:\\repo merge --ff-only work"):
+            self.assertEqual(self._ag("run_command", {"CommandLine": cmd})["decision"], "ask", cmd)
+        for cmd in ("git status --short", "pip check", "npm run test:dashboard",
+                    "@'\nprint('git push --force')\n'@ | python -",
+                    'git log -n 5 --oneline'):
+            self.assertEqual(self._ag("run_command", {"CommandLine": cmd}), {"decision": "allow"}, cmd)
+        # Commit message text never triggers the amend deny.
+        self.assertEqual(self._ag("run_command", {"CommandLine": 'git commit -m "docs: no --amend here"'})["decision"], "ask")
+
+    def test_claude_code_payload_contract(self):
+        blocked = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
+            "hook_event_name": "PreToolUse", "cwd": str(ROOT),
+            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "gem_trading_rules" / "rules.md")},
+        }), repo_root=ROOT)
+        self.assertEqual(blocked["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(blocked["hookSpecificOutput"]["hookEventName"], "PreToolUse")
+        allowed = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
+            "hook_event_name": "PreToolUse", "cwd": str(ROOT),
+            "tool_name": "Write", "tool_input": {"file_path": str(ROOT / "python" / "tools.py")},
+        }), repo_root=ROOT)
+        self.assertEqual(allowed, {})
+
+    def test_hooks_json_pretooluse_command_runs_end_to_end(self):
+        hooks_data = json.loads((ROOT / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+        cmd = hooks_data["protocol-06-and-command-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+        payload = {"hookEventName": "PreToolUse", "cwd": str(ROOT),
+                   "toolCall": {"name": "edit_file", "args": {"Path": str(ROOT / "context" / "ssot.json")}}}
+        proc = subprocess.run(cmd, shell=True, cwd=str(ROOT / ".agents"), input=json.dumps(payload),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout.strip())["decision"], "deny")
+
+
 if __name__ == "__main__":
     unittest.main()

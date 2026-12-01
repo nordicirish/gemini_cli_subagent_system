@@ -78,3 +78,18 @@ Canonical rules live in `docs/agents/`; runtime metadata in `docs/agents/roles.j
 - Read `docs/governance/project-state.md` only for architecture/planning work, and `HANDOFF.md` when resuming a thread or switching models.
 - Map large files (`python/fetch_stocks.py`, `python/web_server.py`, `static/app.js`, `static/styles.css`) with one search before reading targeted ranges; never re-read unchanged ranges.
 - Directive files stay under 23,500 bytes and `project-state.md` under 150 lines (enforced by `tests/test_agentic_governance.py`).
+
+## 9. Multi-Agent Lanes (`/swarm`) & Done Criteria
+Use a single Orchestrator for 1–4 coupled files, `/boost` for one hard bug, and `/swarm` only when work splits into 2+ non-overlapping lanes after the coordinator freezes shared API contracts. `scripts/hook_pre_tool_guard.py` (PreToolUse) hard-blocks Protocol 06, secret, DB/lock, and generated-manifest writes plus destructive git; git writes and package installs prompt for approval.
+
+| Lane | Model & workspace | Owns | Must not touch |
+|---|---|---|---|
+| `@coordinator` | Neon High / Carbon High (`inherit`) | Contract freeze, briefs, landing `share` copies | Code edits |
+| `@backend` | Hydrogen High (`share`) | `python/**`, `prompts/**`, `tests/test_*.py` | `static/**`, `docs/**`, Protocol 06 |
+| `@ui` | Hydrogen High (`share`) | `static/**`, `tests/js/**` (bump `?v=` in `index.html`) | `python/**`, Protocol 06 |
+| `@docs` | Hydrogen Low (`share`) | `README.md`, `CHANGELOG.md`, `docs/USER_GUIDE.md`, `docs/governance/project-state.md` | `python/**`, `static/**`, Protocol 06 |
+| `@verifier` | Carbon High or Sonnet (`inherit`, read-only) | Cross-model `path:line` + command-output audit | All file writes |
+
+- **Briefs:** every worker brief states `OWNS`, `MUST NOT TOUCH`, `DONE MEANS`, `REPORT`, `BLOCKED?`. Board posts are `[started]`, `[blocked]`, `[done]`, `[approved]` only; no private worker DMs; `@all` only for plan or `AGENTS.md` changes.
+- **Verifier:** opens every cited `path:line`, reruns the lane command, rejects claims without output or with skipped tests / weakened assertions, posts verdicts publicly, escalates to the coordinator after 2 rejects on one lane.
+- **Done means:** `scripts/stage_gate.py --scoped`, `scripts/audit_security.py`, and `scripts/sync_agent_manifests.py --check` exit `0`, evidence is `path:line` + ≤20 output lines, and the diff stays uncommitted for Human Owner sign-off.
