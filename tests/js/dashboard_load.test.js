@@ -837,6 +837,40 @@ async function main() {
         assert(execBody.textContent.includes('SELL_ZONE') && execBody.textContent.includes('Arm Peak Sell ($123.19)'), 'Peak exhaustion / Arm Peak Sell button missing');
     });
 
+    // Peak Zone Exceeded & Client-Side Below-Spot Guard
+    const origNvdaPeak = API['/api/analytics/peak/NVDA'];
+    try {
+        API['/api/analytics/peak/NVDA'] = {
+            ...origNvdaPeak,
+            predicted_peak_low_usd: 118.00,
+            predicted_peak_high_usd: 119.50,
+            front_run_sell_limit_usd: null,
+            peak_zone_exceeded: true,
+        };
+        await window.openExecutionPlanModal('NVDA');
+        check('Execution Ticket suppresses Peak Sell and shows Above Peak Zone when spot exceeds Peak Zone', () => {
+            const execBody = window.document.getElementById('exec-modal-body');
+            assert(execBody && execBody.textContent.includes('Above Peak Zone'), 'Above Peak Zone label missing');
+            assert(!execBody.textContent.includes('Arm Peak Sell'), 'Arm Peak Sell button must be suppressed above Peak Zone');
+            assert(!execBody.textContent.includes('Copy Peak Limit'), 'Copy Peak Limit button must be suppressed above Peak Zone');
+        });
+
+        API['/api/analytics/peak/NVDA'] = {
+            ...origNvdaPeak,
+            current_price_usd: 120.50,
+            front_run_sell_limit_usd: 119.00,
+            peak_zone_exceeded: false,
+        };
+        await window.openExecutionPlanModal('NVDA');
+        check('Execution Ticket client guard suppresses stale front_run_sell_limit_usd below spot', () => {
+            const execBody = window.document.getElementById('exec-modal-body');
+            assert(execBody && execBody.textContent.includes('Above Peak Zone'), 'Fallback Above Peak Zone label missing');
+            assert(!execBody.textContent.includes('Arm Peak Sell'), 'Arm Peak Sell must be suppressed when limit <= spot');
+        });
+    } finally {
+        API['/api/analytics/peak/NVDA'] = origNvdaPeak;
+    }
+
     // Stage A UI regressions: watchlist save without ReferenceError, Command Strip EUR cash, FX-missing draft guard
     await window.saveWatchlist(['AMD', 'MSFT']);
     check('Stage A: saveWatchlist succeeds without dDataStatus ReferenceError and updates #watchlist-status', () => {

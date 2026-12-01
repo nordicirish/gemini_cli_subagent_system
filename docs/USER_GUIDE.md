@@ -73,7 +73,7 @@ The **Portfolio** view shows a **Positions** table — shares, average cost (€
 
 ![Portfolio view](images/ui-portfolio.png)
 
-**Trade plans (Execution Ticket)** open from **Trade plan**, the `⚡` on a held row, the summary bar, or the chart. Each starts with a one-line summary (*"Protective stop at $X. Scale-out sell limits at $Y / $Z."*), then shows the trailing stop, profit-taking limits (set 0.25% below each Fibonacci level), defensive trims (0.50% below price), the typical time the stock tops out, and a cash balance check. Use **🔔 Arm** to set an alert or **📋 Copy** to copy an order — **GEM never places broker orders**.
+**Trade plans (Execution Ticket)** open from **Trade plan**, the `⚡` on a held row, the summary bar, or the chart. Each starts with a one-line summary (*"Protective stop at $X. Scale-out sell limits at $Y / $Z."*), then shows the trailing stop, profit-taking limits (set 0.25% below each Fibonacci level), defensive trims (0.50% below price), the typical time the stock tops out, and a cash balance check. Its early sell limit steps from the bottom to the top of today's Peak Zone once price enters that range, and switches to **Above Peak Zone** if price breaks above the whole Peak Zone so it never recommends a sell limit below the current price. Use **🔔 Arm** to set an alert or **📋 Copy** to copy an order — **GEM never places broker orders**.
 
 ![Execution Ticket](images/ui-execution-ticket.png)
 

@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_PEAK_CACHE_PATH = os.path.join("cache", "peak_profiles_cache.json")
 PEAK_PROFILE_TTL_SEC = 21600  # 6 hours
+PEAK_SELL_MIN_HEADROOM = 0.001  # 0.1% above spot minimum for actionable front-run sell limit
 
 _CACHE_LOCK = threading.RLock()
 
@@ -365,6 +366,8 @@ def predict_daily_peak(
     peak_low = None
     peak_high = None
     front_run_sell = None
+    front_run_target = None
+    peak_zone_exceeded = False
 
     if profile.get("status") == "ok" and anchor and anchor > 0:
         use_gap = gap_pct > 0.5 and (profile.get("gap_up_sessions") or 0) >= 8 and profile.get("gap_up_upside_p50_pct") is not None
@@ -384,7 +387,22 @@ def predict_daily_peak(
         if atr_cap and atr_cap >= peak_low:
             high_cands.append(atr_cap)
         peak_high = round(max(peak_low, min(high_cands)), 2)
-        front_run_sell = round(peak_low * 0.9975, 2)
+
+        if price is not None and price > 0:
+            min_above_spot = max(
+                math.ceil(price * (1.0 + PEAK_SELL_MIN_HEADROOM) * 100.0 - 1e-9) / 100.0,
+                round(price + 0.01, 2),
+            )
+            for cand in (peak_low, peak_high):
+                if cand is not None and cand >= min_above_spot:
+                    front_run_target = cand
+                    front_run_sell = min(cand, max(round(cand * 0.9975, 2), min_above_spot))
+                    break
+            if front_run_sell is None:
+                peak_zone_exceeded = True
+        else:
+            front_run_target = peak_low
+            front_run_sell = round(peak_low * 0.9975, 2)
 
     # Exhaustion Score (0-100)
     score = 0
@@ -401,7 +419,10 @@ def predict_daily_peak(
             signals.append(f"TIME_WINDOW ({now_ny.strftime('%H:%M')} ET inside peak corridor)")
 
     if price and p50_peak and p50_peak > 0:
-        if price >= p50_peak * 0.985:
+        if peak_high and price > peak_high:
+            score += 25
+            signals.append(f"ABOVE_PEAK_ZONE (spot > ${peak_high:.2f})")
+        elif price >= p50_peak * 0.985:
             score += 25
             signals.append(f"RANGE_REACHED (spot >= p50 ${p50_peak:.2f})")
         elif price >= p50_peak * 0.96:
@@ -459,6 +480,8 @@ def predict_daily_peak(
         "predicted_peak_low_usd": peak_low,
         "predicted_peak_high_usd": peak_high,
         "front_run_sell_limit_usd": front_run_sell,
+        "front_run_target_usd": front_run_target,
+        "peak_zone_exceeded": peak_zone_exceeded,
         "exhaustion_score": score,
         "exhaustion_state": ex_state,
         "signals": signals,

@@ -837,7 +837,7 @@ class AlertSentinel:
                     if held_tickers and sym not in held_tickers:
                         continue
                     pk = predict_daily_peak(sym, live_row=raw_by_sym.get(sym, {}))
-                    if pk.get("status") == "ok":
+                    if pk.get("status") == "ok" and pk.get("front_run_sell_limit_usd") is not None:
                         pub["peak_zone"] = {
                             "front_run_sell_limit_usd": pk.get("front_run_sell_limit_usd"),
                             "median_peak_time_et": (pk.get("profile") or {}).get("median_peak_time_et"),

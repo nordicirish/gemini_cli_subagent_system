@@ -3167,7 +3167,8 @@ async function armQuickTriggerFromPlan(ticker, op, target, label) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         if (data.alerts && Array.isArray(data.alerts.rules)) renderAlertRules(data.alerts.rules);
-        showFeedback(null, '', `Armed alert: ${ticker} ${op} $${Number(target).toFixed(2)}`, false, fb);
+        const opLabel = op === 'crosses_above' ? 'crosses above' : (op === 'crosses_below' ? 'crosses below' : op);
+        showFeedback(null, '', `Armed alert: ${ticker} ${opLabel} $${Number(target).toFixed(2)}`, false, fb);
         pollData();
     } catch (e) {
         showFeedback(null, '', e.message || 'Failed to arm trigger', true, fb);
@@ -3241,12 +3242,21 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             : '';
 
         let peakHtml = '';
+        let peakZoneExceeded = false;
         if (peakData && peakData.status === 'ok') {
             const prof = peakData.profile || {};
             const exScore = Number(peakData.exhaustion_score || 0);
             const exState = String(peakData.exhaustion_state || 'BUILDING');
             const exCls = exState === 'SELL_ZONE' ? 'sell-zone' : (exState === 'APPROACHING_PEAK' ? 'approaching' : 'building');
-            const frLim = peakData.front_run_sell_limit_usd != null ? Number(peakData.front_run_sell_limit_usd).toFixed(2) : null;
+            const spotRef = (pos.price != null && Number.isFinite(Number(pos.price)) && Number(pos.price) > 0)
+                ? Number(pos.price)
+                : ((peakData.current_price_usd != null && Number.isFinite(Number(peakData.current_price_usd)) && Number(peakData.current_price_usd) > 0)
+                    ? Number(peakData.current_price_usd)
+                    : null);
+            const rawFr = peakData.front_run_sell_limit_usd != null ? Number(peakData.front_run_sell_limit_usd) : null;
+            const validAboveSpot = rawFr != null && Number.isFinite(rawFr) && rawFr > 0 && (spotRef == null || rawFr > spotRef);
+            const frLim = validAboveSpot ? rawFr.toFixed(2) : null;
+            peakZoneExceeded = Boolean(peakData.peak_zone_exceeded) || (rawFr != null && spotRef != null && rawFr <= spotRef);
             const zoneTxt = (peakData.predicted_peak_low_usd != null && peakData.predicted_peak_high_usd != null)
                 ? `$${Number(peakData.predicted_peak_low_usd).toFixed(2)} – $${Number(peakData.predicted_peak_high_usd).toFixed(2)}`
                 : '—';
@@ -3257,10 +3267,17 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                 .join('');
             const peakBtns = frLim
                 ? `<div class="exec-actions-cell" style="margin-top:6px;">
-                        <button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', '>=', ${Number(frLim)}, 'Predicted Daily Peak Sell')">🔔 Arm Peak Sell ($${frLim})</button>
+                        <button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', 'crosses_above', ${Number(frLim)}, 'Predicted Daily Peak Sell')">🔔 Arm Peak Sell ($${frLim})</button>
                         <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${_escAlertHtml(copyPeakOrd)}', this)">📋 Copy Peak Limit</button>
                    </div>`
-                : '';
+                : (peakZoneExceeded
+                    ? '<div class="text-muted" style="margin-top:6px;font-size:0.82rem;">Price is already above today\'s predicted Peak Zone — use Trailing Stop, Scale-Out Targets, or Defensive Trim below.</div>'
+                    : '');
+            const earlyLimitHtml = frLim
+                ? `<span title="Sell limit set 0.25% below the active Peak Zone target above current price">Early sell limit: <strong>$${frLim}</strong></span>`
+                : (peakZoneExceeded
+                    ? '<span title="Current price is already above today\'s predicted Peak Zone — use Trailing Stop, Scale-Out Targets, or Defensive Trim below">Early sell limit: <strong>Above Peak Zone</strong></span>'
+                    : '<span title="Sell limit set 0.25% below the predicted peak so it fills before the top">Early sell limit: <strong>—</strong></span>');
 
             peakHtml = `
                 <div class="exec-ticket-section">
@@ -3273,7 +3290,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     </div>
                     <div class="exec-kv-row" style="margin-top:6px;">
                         <span>Peak Zone: <strong>${zoneTxt}</strong></span>
-                        <span title="Sell limit set 0.25% below the predicted peak so it fills before the top">Early sell limit: <strong>${frLim ? `$${frLim}` : '—'}</strong></span>
+                        ${earlyLimitHtml}
                         <span title="0–100: how close today's move is to running out of steam">Exhaustion: <strong>${exScore}/100 (${_escAlertHtml(exState)})</strong></span>
                     </div>
                     <div class="peak-meter-track"><div class="peak-meter-fill ${exCls}" style="width:${Math.max(4, Math.min(100, exScore))}%"></div></div>
@@ -3283,7 +3300,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         }
 
         const needsLivePrice = pos.price == null
-            || (peakData && peakData.status === 'ok' && peakData.front_run_sell_limit_usd == null);
+            || (peakData && peakData.status === 'ok' && peakData.front_run_sell_limit_usd == null && !peakZoneExceeded);
         const awaitingLabel = (needsLivePrice && _retryAttempt < 8)
             ? 'Awaiting live price — auto-refreshing...'
             : null;

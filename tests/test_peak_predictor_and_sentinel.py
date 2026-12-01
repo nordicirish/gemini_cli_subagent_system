@@ -80,7 +80,9 @@ class TestPeakPredictor(unittest.TestCase):
         self.assertEqual(pred_hot["exhaustion_state"], "SELL_ZONE")
         self.assertGreaterEqual(pred_hot["exhaustion_score"], 70)
         self.assertEqual(pred_hot["p50_peak_usd"], 10.50)
-        self.assertEqual(pred_hot["front_run_sell_limit_usd"], round(10.50 * 0.9975, 2))
+        self.assertEqual(pred_hot["front_run_sell_limit_usd"], 10.50)
+        self.assertGreater(pred_hot["front_run_sell_limit_usd"], sell_row["price"])
+        self.assertFalse(pred_hot["peak_zone_exceeded"])
 
         # Afternoon pullback well below open & low RSI -> BUILDING
         cool_row = {"ticker": "UMAC", "open": 10.00, "price": 9.85, "vwap": 10.10, "rsi": 42.0, "rvol": 1.2}
@@ -93,6 +95,56 @@ class TestPeakPredictor(unittest.TestCase):
         )
         self.assertEqual(pred_cool["exhaustion_state"], "BUILDING")
         self.assertLess(pred_cool["exhaustion_score"], 45)
+
+    def test_peak_sell_limit_steps_up_in_zone_and_clears_above_peak_zone(self):
+        """Early sell limit steps up to peak_high inside the Peak Zone and clears above it."""
+        rows = []
+        idx = []
+        dates = pd.bdate_range("2026-10-01", periods=20, tz=NY_TZ)
+        for i, d in enumerate(dates):
+            # 12 sessions peak at 10.61 (+6.1% -> p50 = 10.61), 8 sessions peak at 10.79 (+7.9% -> p75 = 10.79)
+            peak_hi = 10.61 if i < 12 else 10.79
+            bar_times = [
+                (9, 30, 10.00, 10.20, 9.95, 10.15, 50000),
+                (10, 0, 10.15, peak_hi, 10.10, 10.40, 60000),
+                (10, 30, 10.40, 10.42, 10.15, 10.20, 20000),
+                (11, 0, 10.20, 10.25, 10.10, 10.15, 15000),
+                (12, 0, 10.15, 10.18, 10.08, 10.14, 10000),
+                (13, 0, 10.14, 10.16, 10.05, 10.10, 12000),
+                (13, 30, 10.10, 10.14, 10.05, 10.10, 12000),
+                (14, 0, 10.10, 10.14, 10.05, 10.10, 12000),
+                (14, 30, 10.10, 10.14, 10.05, 10.10, 12000),
+                (15, 55, 10.10, 10.15, 10.06, 10.12, 25000),
+            ]
+            for hh, mm, o, h, lo, c, v in bar_times:
+                idx.append(d.replace(hour=hh, minute=mm, second=0))
+                rows.append({"Open": o, "High": h, "Low": lo, "Close": c, "Volume": v})
+        df = pd.DataFrame(rows, index=pd.DatetimeIndex(idx))
+
+        base_row = {"ticker": "UMAC", "open": 10.00, "vwap": 10.42, "rsi": 64.0, "rvol": 1.1}
+        ny_t = datetime(2026, 11, 25, 9, 50, tzinfo=NY_TZ)
+
+        # 1. Below Peak Zone ($10.30 < $10.61): front-runs peak_low ($10.61 -> $10.58)
+        pred_below = predict_daily_peak("UMAC", live_row={**base_row, "price": 10.30}, bars_df=df, ny_dt=ny_t, cache_path=None)
+        self.assertEqual(pred_below["predicted_peak_low_usd"], 10.61)
+        self.assertEqual(pred_below["predicted_peak_high_usd"], 10.79)
+        self.assertEqual(pred_below["front_run_target_usd"], 10.61)
+        self.assertEqual(pred_below["front_run_sell_limit_usd"], 10.58)
+        self.assertGreater(pred_below["front_run_sell_limit_usd"], 10.30)
+        self.assertFalse(pred_below["peak_zone_exceeded"])
+
+        # 2. Inside Peak Zone ($10.66 in $10.61-$10.79): steps up to front-run peak_high ($10.79 -> $10.76)
+        pred_in = predict_daily_peak("UMAC", live_row={**base_row, "price": 10.66}, bars_df=df, ny_dt=ny_t, cache_path=None)
+        self.assertEqual(pred_in["front_run_target_usd"], 10.79)
+        self.assertEqual(pred_in["front_run_sell_limit_usd"], 10.76)
+        self.assertGreater(pred_in["front_run_sell_limit_usd"], 10.66)
+        self.assertFalse(pred_in["peak_zone_exceeded"])
+
+        # 3. Above entire Peak Zone ($10.90 > $10.79): clears sell limit & flags peak_zone_exceeded
+        pred_above = predict_daily_peak("UMAC", live_row={**base_row, "price": 10.90}, bars_df=df, ny_dt=ny_t, cache_path=None)
+        self.assertIsNone(pred_above["front_run_sell_limit_usd"])
+        self.assertTrue(pred_above["peak_zone_exceeded"])
+        self.assertTrue(any("ABOVE_PEAK_ZONE" in s for s in pred_above["signals"]))
 
     def test_predict_daily_peak_handles_frozen_immutable_live_row(self):
         import fetch_stocks

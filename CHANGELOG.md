@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Peak sell limit never recommended below current price (`python/peak_predictor.py`, `python/alert_sentinel.py`, `static/app.js`)
+- `predict_daily_peak` now guarantees `front_run_sell_limit_usd` sits strictly above current spot (`>= spot + 0.1%` / `$0.01`): when spot enters the Peak Zone (`peak_low < spot <= peak_high`), the early sell limit steps up to front-run `peak_high`; once spot breaks above `peak_high`, `front_run_sell_limit_usd` becomes `None` with `peak_zone_exceeded: True` and `ABOVE_PEAK_ZONE`.
+- `AlertSentinel` only attaches `peak_zone` when an actionable limit above spot exists, and the Execution & Risk Ticket (`static/app.js`, bumped to `v=19.24` in `static/index.html`) uses `crosses_above`, enforces a client-side `> spot` guard, and shows `Above Peak Zone` without triggering false auto-retries.
+
 ### Antigravity Model Tier Migration: Retired Flash → Gemini 4 Hydrogen (`python/agent_framework.py`, `python/alert_sentinel.py`, `static/modern_ui.js`)
 - Migrated local `agy.exe` model tier defaults from retired `gemini-3.8-flash*` IDs to Gemini 4 Hydrogen (`gemini-4-hydrogen-high` for `PRO`/`THINKING`/Orchestrator default; `gemini-4-hydrogen-low` for `FAST`/`FLASH`/`GEMMA` and `AlertSentinel` Antigravity fallback).
 - Added automatic in-memory normalization of legacy `gemini-3.8-flash*` model overrides to their `gemini-4-hydrogen-*` equivalents across `AgentFramework`, `AntigravityAgentRunner`, and `AlertSentinel`.
