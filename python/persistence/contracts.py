@@ -411,6 +411,12 @@ class PersistenceAdapter(ABC):
         """Wipes the decision log history."""
         pass
 
+    def prune_decision_log(self, older_than_days: int = 90, now_utc: Any = None, caller_role: Optional[str] = None) -> int:
+        """Rolling delete of decision_log rows older than the cutoff (SQLite only; others fail closed)."""
+        raise PersistenceError(
+            f"Decision-log pruning requires the SQLite backend (active backend: {self.backend_name})."
+        )
+
     # --- Trade Journal (non-abstract: backends without a journal fail closed) ---
 
     def record_trade(

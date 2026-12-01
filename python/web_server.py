@@ -1732,6 +1732,45 @@ def _refresh_live_state_after_portfolio_change(service: Any, held_set: set) -> N
         pass
 
 
+DEFAULT_DECISION_LOG_RETENTION_DAYS = 90
+_DECISION_LOG_PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+
+def _decision_log_retention_days(env: Optional[Dict[str, str]] = None) -> int:
+    """DECISION_LOG_RETENTION_DAYS (default 90). 0 disables; invalid values fall back to the default."""
+    raw = ((env if env is not None else os.environ).get("DECISION_LOG_RETENTION_DAYS") or "").strip()
+    if not raw:
+        return DEFAULT_DECISION_LOG_RETENTION_DAYS
+    try:
+        days = int(raw)
+    except ValueError:
+        return DEFAULT_DECISION_LOG_RETENTION_DAYS
+    return days if days >= 0 else DEFAULT_DECISION_LOG_RETENTION_DAYS
+
+
+def _prune_decision_log_once(retention_days: int) -> int:
+    deleted = get_persistence_service().prune_decision_log(older_than_days=retention_days)
+    if deleted:
+        framework.log(f"[System] Decision log retention: deleted {deleted} row(s) older than {retention_days} days.")
+    return deleted
+
+
+def _start_decision_log_retention(retention_days: int) -> threading.Thread:
+    stop = threading.Event()
+
+    def _loop() -> None:
+        while not stop.is_set():
+            try:
+                _prune_decision_log_once(retention_days)
+            except Exception as e:
+                framework.log(f"[System Warning] Decision log retention failed: {redact_secrets(str(e))}")
+            stop.wait(_DECISION_LOG_PRUNE_INTERVAL_SECONDS)
+
+    t = threading.Thread(target=_loop, name="decision-log-retention", daemon=True)
+    t.start()
+    return t
+
+
 def _market_quote_snapshot(ticker: str) -> Dict[str, Any]:
     """The quote the dashboard currently holds for `ticker`, stored with a recorded trade.
 
@@ -2891,6 +2930,18 @@ def main() -> int:
         framework.log(f"[Colab MCP] Startup pipeline: {pipe.get('state')} — {pipe.get('step_label')}")
     except Exception as e:
         framework.log(f"[Colab MCP] Startup pipeline skipped: {redact_secrets(str(e))}")
+
+    # Rolling delete: decision_log rows older than DECISION_LOG_RETENTION_DAYS (default 90; 0 disables),
+    # pruned at startup and then every 24 h.
+    try:
+        retention_days = _decision_log_retention_days()
+        if retention_days > 0:
+            _start_decision_log_retention(retention_days)
+            framework.log(f"[System] Decision log retention: rows older than {retention_days} days are deleted daily.")
+        else:
+            framework.log("[System] Decision log retention disabled (DECISION_LOG_RETENTION_DAYS=0).")
+    except Exception as e:
+        framework.log(f"[System Warning] Decision log retention not started: {redact_secrets(str(e))}")
 
     # Local vanna / vol-surface: chains every 15 min + live-spot recompute every 60 s while open (VANNA_AUTO_REFRESH=0 disables).
     try:

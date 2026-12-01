@@ -208,6 +208,9 @@ class PersistenceService:
     def clear_decision_log(self, caller_role: Optional[str] = None) -> None:
         return self._adapter.clear_decision_log(caller_role=caller_role)
 
+    def prune_decision_log(self, older_than_days: int = 90, now_utc: Any = None, caller_role: Optional[str] = None) -> int:
+        return self._adapter.prune_decision_log(older_than_days=older_than_days, now_utc=now_utc, caller_role=caller_role)
+
     def record_trade(
         self,
         trade: Dict[str, Any],

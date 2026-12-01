@@ -1224,6 +1224,55 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
         except Exception as e:
             raise PersistenceError(f"Failed to clear decision log in SQLite: {e}") from e
 
+    def prune_decision_log(
+        self,
+        older_than_days: int = 90,
+        now_utc: Optional[datetime] = None,
+        caller_role: Optional[str] = None,
+    ) -> int:
+        """Rolling delete: removes decision_log rows whose timestamp is older than the cutoff.
+
+        Rows with a missing or unparseable timestamp are kept (never deleted on a guess).
+        Returns the number of rows deleted.
+        """
+        if isinstance(older_than_days, bool) or not isinstance(older_than_days, int) or older_than_days < 1:
+            raise PersistenceValidationError("older_than_days must be a positive integer")
+        authorize_financial_mutation(
+            operation_name="update_decision_log",
+            target_resource="decision_log",
+            payload={"action": "prune", "older_than_days": older_than_days},
+            caller_role=caller_role,
+        )
+        now = now_utc or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise PersistenceValidationError("now_utc must be timezone-aware")
+        from datetime import timedelta
+        cutoff = now - timedelta(days=older_than_days)
+
+        def _parse(ts: Any) -> Optional[datetime]:
+            if not isinstance(ts, str) or not ts.strip():
+                return None
+            try:
+                dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            return dt if dt.tzinfo is not None else None  # naive timestamps are ambiguous: keep
+
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=True) as uow:
+                rows = uow.connection.execute("SELECT id, timestamp_utc FROM decision_log").fetchall()
+                stale = [row[0] for row in rows if (_parse(row[1]) is not None and _parse(row[1]) < cutoff)]
+                for start in range(0, len(stale), 500):
+                    chunk = stale[start:start + 500]
+                    uow.connection.execute(
+                        f"DELETE FROM decision_log WHERE id IN ({', '.join('?' for _ in chunk)})", chunk
+                    )
+                return len(stale)
+        except PermissionError:
+            raise
+        except Exception as e:
+            raise PersistenceError(f"Failed to prune decision log in SQLite: {e}") from e
+
     def close(self) -> None:
         """Disposes resources and connections cleanly."""
         if hasattr(self._db_manager, "close"):

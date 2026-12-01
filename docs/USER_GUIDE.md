@@ -20,7 +20,7 @@ The dashboard has five views. Switch with the tabs under the header or press **`
 
 Badges on the tabs show counts (holdings, stock ideas, active alerts). Links like `http://127.0.0.1:8000/#portfolio` open a view directly.
 
-**⚙ Settings** (top right) holds *Manage tracked indices* and *Clear decision log*.
+**⚙ Settings** (top right) holds *Manage tracked indices* and *Clear decision log*. The decision log also keeps itself tidy: entries older than 90 days are deleted automatically (checked when the app starts and once a day). Set `DECISION_LOG_RETENTION_DAYS` to another number of days, or `0` to keep everything.
 
 ![Today view](images/ui-today.png)
 

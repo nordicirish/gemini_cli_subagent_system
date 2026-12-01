@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: 90-day rolling delete for the decision log (`python/persistence/sqlite_adapter.py`, `python/persistence/service.py`, `python/persistence/contracts.py`, `python/web_server.py`)
+- `prune_decision_log(older_than_days)` deletes `decision_log` rows whose UTC timestamp is older than the cutoff, in one transaction (batched by 500, all-or-nothing) behind `authorize_financial_mutation("update_decision_log")`. Rows with missing, naive or unparseable timestamps are kept. Non-SQLite backends fail closed.
+- The server prunes at startup and every 24 h. `DECISION_LOG_RETENTION_DAYS` sets the window (default 90; `0` disables).
+
 ### Feature: Amendment A-1 enforced in code — decision-log dedup and conflicting-call block (`python/decision_backtester.py`, `python/web_server.py`)
 - `backtest_decision_log` now runs `dedupe_decision_entries()` before taking the most-recent window: entries for one ticker from the same session (same `session_id`, or the same exact timestamp) that point in opposite directions (e.g. HOLD + TRIM) are excluded, and one entry per (date, ticker, action) is kept. The result reports `duplicates_removed`, `conflicting_sessions` and `conflicts_excluded`. On the live log: 34 entries → 21 (11 duplicates, the 2026-11-27 UMAC HOLD+TRIM reply excluded).
 - `extract_chat_recommendations` drops every bullet for a ticker that one reply both holds/buys and trims/sells, so self-contradictory calls are neither logged nor armed as triggers; the server logs a warning naming the ticker and actions.
