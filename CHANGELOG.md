@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Existing databases now upgrade to the current schema on startup (`python/persistence/service.py`)
+- `get_persistence_service()` only ran `PRAGMA integrity_check` on `context/gem.db`, so the v3 `trade_journal` table was never created on an existing database ("Trade journal unavailable"). It now calls `SchemaMigrator.initialize_core_schema()` after the integrity check: a current DB is only verified, v1/v2 migrate in one transaction that rolls back on any failure, and newer/unknown versions fail closed with `PersistenceIntegrityError`.
+
 ### Perf: Vectorized vanna/charm exposures + exposures-only live recompute (`python/colab_workers/vol_surface_worker.py`, `python/vanna_scheduler.py`)
 - Dealer GEX/vanna/charm per contract now use one array `norm.pdf` call (log/sqrt kept per contract with `math`, sums left-to-right): full surface output is identical to the previous loop on real SPY/NVDA/AKAM chains and randomized chains (`tests/test_vanna_vectorized.py`).
 - New `compute_dealer_exposures()` recomputes only the spot-dependent fields; the 60 s live path merges them over the last download's IV-surface fields (ATM IV, skew, term slope, RMSE), skipping the SVI refit whose IV inputs only change per download. Live recompute ~10 ms per symbol (was ~0.4-0.7 s). Symbols without a live quote keep their last saved values.

@@ -286,6 +286,44 @@ class TestSchemaV3Migration(unittest.TestCase):
                         conn.execute(f"INSERT INTO trade_journal ({cols}) VALUES ({', '.join('?' * 13)})", row)
 
 
+class TestStartupSchemaUpgrade(unittest.TestCase):
+    """get_persistence_service() brings an existing context/gem.db to the current schema."""
+
+    def setUp(self):
+        from persistence.service import reset_persistence_service
+        self._reset = reset_persistence_service
+        self._reset()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        os.makedirs(os.path.join(self.temp_dir.name, "context"))
+        self.db_path = os.path.join(self.temp_dir.name, "context", "gem.db")
+        self.mgr = DatabaseManager(self.db_path, profile=PRIMARY_FINANCIAL_PROFILE)
+        with self.mgr.connection() as conn:
+            TestSchemaV3Migration._create_v2_database(self, conn)
+
+    def tearDown(self):
+        self._reset()
+        self.temp_dir.cleanup()
+
+    def _version(self):
+        with self.mgr.connection() as conn:
+            return conn.execute("SELECT schema_version FROM database_metadata").fetchone()[0]
+
+    def test_v2_database_is_upgraded_on_service_start(self):
+        from persistence.service import get_persistence_service
+        service = get_persistence_service(repo_root=self.temp_dir.name)
+        self.assertEqual(self._version(), CURRENT_SCHEMA_VERSION)
+        self.assertEqual(service.list_trades(), [])
+        self.assertEqual(service.get_portfolio_basket()["portfolio"][0]["ticker"], "AAA")
+
+    def test_future_version_fails_closed_without_changes(self):
+        from persistence.service import get_persistence_service
+        with self.mgr.connection() as conn:
+            conn.execute("UPDATE database_metadata SET schema_version = ?", (CURRENT_SCHEMA_VERSION + 1,))
+        with self.assertRaises(PersistenceError):
+            get_persistence_service(repo_root=self.temp_dir.name)
+        self.assertEqual(self._version(), CURRENT_SCHEMA_VERSION + 1)
+
+
 class TestTradeRoutes(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient

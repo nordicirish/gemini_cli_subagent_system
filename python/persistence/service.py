@@ -256,6 +256,10 @@ def get_persistence_service(repo_root: Optional[Union[str, Path]] = None) -> Per
                             rows = cur.fetchall()
                             if rows != [("ok",)]:
                                 raise PersistenceIntegrityError(f"Database integrity check failed for '{db_path}': {rows}")
+                            # Bring the core schema to CURRENT_SCHEMA_VERSION: a current DB is only
+                            # verified; a supported older one (v1/v2) migrates in one transaction that
+                            # rolls back on any failure; newer/unknown versions fail closed.
+                            SchemaMigrator.initialize_core_schema(conn)
                         adapter = SqlitePersistenceAdapter(mgr, base_ssot_path=str(root_path / "context" / "ssot.json"))
                         _ACTIVE_PERSISTENCE_SERVICE = PersistenceService(adapter)
                     except (PersistenceIntegrityError, PersistenceError):
