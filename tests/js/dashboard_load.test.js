@@ -1928,6 +1928,19 @@ async function main() {
         assert(s3PortfolioBadge && !s3PortfolioBadge.hidden && s3PortfolioBadge.textContent === '2', 'Portfolio nav badge should count holdings');
     });
 
+    // Quick-prompt chips wrap instead of scrolling: a no-wrap row with a hidden scrollbar left
+    // Risk Regime / Deep Dive / Review Log unreachable off the right edge of the 560px panel.
+    const qpBar = window.document.getElementById('quick-prompt-bar');
+    check('AI Council quick-prompt chips wrap so every chip (incl. Review Log) stays reachable', () => {
+        assert(qpBar, 'quick-prompt bar rendered');
+        assert.strictEqual(qpBar.style.flexWrap, 'wrap', `flex-wrap: ${qpBar.style.flexWrap}`);
+        assert.notStrictEqual(qpBar.style.overflowX, 'auto', 'no hidden horizontal scroller');
+        const ids = [...qpBar.children].map((c) => c.id);
+        for (const id of ['qp-news-scan', 'qp-analysis', 'qp-audit-portfolio', 'qp-risk', 'qp-review-log']) {
+            assert(ids.includes(id), `missing chip ${id}: ${ids.join(',')}`);
+        }
+    });
+
     // Trade journal: history renders from /api/trades; the form sends exact strings.
     const tjRows = [...window.document.querySelectorAll('#trades-body tr')];
     const tjCells = tjRows.length ? [...tjRows[0].cells].map((c) => c.textContent.trim()) : [];

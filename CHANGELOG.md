@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: AI Council quick-prompt chips hidden off-screen (`static/modern_ui.js`)
+- The chip bar was a single no-wrap row with a hidden scrollbar: in the 560px docked panel only News Scan, Market Analysis and Audit Portfolio were visible (473px bar, 971px of chips), so **Risk Regime**, **Deep Dive Watchlist** and **Review Log** could not be found. Chips now wrap onto a second row (gap 8px, chip padding 6px 12px). Bumped `modern_ui.js` to `v=18.72`.
+
 ### Fix: Existing databases now upgrade to the current schema on startup (`python/persistence/service.py`)
 - `get_persistence_service()` only ran `PRAGMA integrity_check` on `context/gem.db`, so the v3 `trade_journal` table was never created on an existing database ("Trade journal unavailable"). It now calls `SchemaMigrator.initialize_core_schema()` after the integrity check: a current DB is only verified, v1/v2 migrate in one transaction that rolls back on any failure, and newer/unknown versions fail closed with `PersistenceIntegrityError`.
 

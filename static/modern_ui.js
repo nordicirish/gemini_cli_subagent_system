@@ -352,16 +352,15 @@ const ModernChat = {
 
         const bar = document.createElement('div');
         bar.id = 'quick-prompt-bar';
+        // Chips wrap onto extra rows: a single no-wrap row with a hidden scrollbar left half of them
+        // (Risk Regime, Deep Dive, Review Log) unreachable off the right edge of the 560px panel.
         bar.style.cssText = `
             display: flex;
-            flex-wrap: nowrap;
-            overflow-x: auto;
-            gap: 16px;
+            flex-wrap: wrap;
+            gap: 8px;
             padding: 10px 16px 12px;
             border-bottom: 1px solid rgba(255,255,255,0.07);
             margin-bottom: 10px;
-            scrollbar-width: none;
-            -webkit-overflow-scrolling: touch;
         `;
 
         this.QUICK_PROMPTS.forEach(qp => {
@@ -375,7 +374,7 @@ const ModernChat = {
                 align-items: center;
                 justify-content: center;
                 gap: 6px;
-                padding: 6px 16px;
+                padding: 6px 12px;
                 border-radius: 20px;
                 border: 1px solid rgba(255,255,255,0.18);
                 background: rgba(255,255,255,0.07);
