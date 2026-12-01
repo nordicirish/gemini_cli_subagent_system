@@ -146,88 +146,123 @@ def fit_svi_slice(
     }
 
 
-def compute_ticker_vol_surface(
-    spot: float,
-    expiries_chains: Sequence[Dict[str, Any]],
-    r: float = DEFAULT_RISK_FREE_RATE,
-) -> Optional[Dict[str, Any]]:
-    """
-    Compute multi-expiry SVI parameters + dealer GEX/Vanna/Charm exposure for one ticker.
-    `expiries_chains` items: {"dte": float, "calls": [...], "puts": [...]} where contract dicts contain
-    strike, impliedVolatility (decimal or %), openInterest.
-    """
-    s = float(spot)
-    if not math.isfinite(s) or s <= 0.0 or not expiries_chains:
-        return None
-
-    selected = sorted(
+def _select_expiries(expiries_chains: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
         (ex for ex in expiries_chains if 0.5 <= float(ex.get("dte") or 0.0) <= MAX_DTE),
         key=lambda x: float(x.get("dte") or 999.0),
     )[:MAX_EXPIRIES]
-    if not selected:
-        return None
 
+
+def _parse_slice(ex: Dict[str, Any], s: float) -> Dict[str, Any]:
+    """Parses one expiry in original row order: SVI points near the money + contracts with OI."""
+    dte = float(ex["dte"])
+    t_years = max(dte / 365.0, 1.0 / 365.0)
+    log_k_list: List[float] = []
+    tot_w_list: List[float] = []
+    ks: List[float] = []
+    ivs: List[float] = []
+    ois: List[float] = []
+    signs: List[float] = []
+    for opt_type, sign in (("calls", 1.0), ("puts", -1.0)):
+        for row in ex.get(opt_type) or ():
+            try:
+                k = float(row.get("strike") or 0.0)
+                iv_raw = float(row.get("impliedVolatility") or 0.0)
+                oi = float(row.get("openInterest") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if k <= 0.0 or iv_raw <= 0.0 or not (math.isfinite(k) and math.isfinite(iv_raw) and math.isfinite(oi)):
+                continue
+            iv = iv_raw / 100.0 if iv_raw > 5.0 else iv_raw
+            iv = max(0.01, min(5.0, iv))
+
+            # Collect near-the-money implied total variance for SVI fit
+            log_m = math.log(k / s)
+            if -0.75 <= log_m <= 0.75:
+                log_k_list.append(log_m)
+                tot_w_list.append((iv * iv) * t_years)
+
+            if oi <= 0.0:
+                continue
+            ks.append(k)
+            ivs.append(iv)
+            ois.append(oi)
+            signs.append(sign)
+    return {"dte": dte, "t_years": t_years, "log_k": log_k_list, "tot_w": tot_w_list,
+            "k": ks, "iv": ivs, "oi": ois, "sign": signs}
+
+
+def _greeks_vec(s: float, ks: List[float], t_years: float, ivs: List[float], r: float):
+    """Vectorized black_scholes_greeks: same formula, clamps and zeroing; returns (gamma, vanna, charm).
+
+    log/sqrt stay per-contract math calls (exactly as the scalar version); norm.pdf, the costly
+    part, runs once over the array.
+    """
+    n = len(ks)
+    t = max(float(t_years), 1.0 / (365.0 * 24.0))
+    sqrt_t = math.sqrt(t)
+    d1 = np.zeros(n)
+    d2 = np.zeros(n)
+    sig = np.ones(n)
+    vst = np.ones(n)
+    valid = np.zeros(n, dtype=bool)
+    for i in range(n):
+        k = float(ks[i])
+        sigma = max(float(ivs[i]), 1e-4)
+        if s <= 0.0 or k <= 0.0 or not math.isfinite(s) or not math.isfinite(k) or not math.isfinite(sigma):
+            continue
+        vol_sqrt_t = sigma * sqrt_t
+        d1_i = (math.log(s / k) + (r + 0.5 * sigma * sigma) * t) / vol_sqrt_t
+        d1[i] = d1_i
+        d2[i] = d1_i - vol_sqrt_t
+        sig[i] = sigma
+        vst[i] = vol_sqrt_t
+        valid[i] = True
+    pdf = norm.pdf(d1)
+    with np.errstate(all="ignore"):
+        gamma = pdf / (s * vst)
+        vanna = -(pdf * d2) / sig
+        charm = -pdf * ((2.0 * r * t - d2 * vst) / (2.0 * t * vst))
+    out = []
+    for arr in (gamma, vanna, charm):
+        arr = np.where(valid & np.isfinite(arr), arr, 0.0)
+        out.append(arr)
+    return out[0], out[1], out[2]
+
+
+def _sequential_sum(values: np.ndarray) -> float:
+    """Left-to-right sum matching a `total += x` loop from 0.0."""
+    return float(np.cumsum(values)[-1]) if values.size else 0.0
+
+
+def _dealer_exposures(s: float, slices: List[Dict[str, Any]], r: float) -> Dict[str, Any]:
+    """Net GEX / vanna / charm, strike-level gamma flip and regime at spot `s` (rounded/clamped)."""
+    gex_parts: List[np.ndarray] = []
+    vanna_parts: List[np.ndarray] = []
+    charm_parts: List[np.ndarray] = []
     strike_gex: Dict[float, float] = {}
-    total_net_gex = 0.0
-    total_vanna = 0.0
-    total_charm = 0.0
-    slice_stats: List[Tuple[float, float, float, float]] = []  # (dte, atm_iv, skew, rmse)
+    for sl in slices:
+        if not sl["k"]:
+            continue
+        gamma, vanna, charm = _greeks_vec(s, sl["k"], sl["t_years"], sl["iv"], r)
+        sign = np.array(sl["sign"], dtype=float)
+        oi = np.array(sl["oi"], dtype=float)
+        # Dealer assumed long calls (+1), short puts (-1) convention matching standard GEM GEX sign
+        gex_c = sign * gamma * oi * 100.0 * (s * s) * 0.01 / 1_000_000.0
+        vanna_c = sign * vanna * oi * 100.0 * s * 0.01 / 1_000_000.0
+        charm_c = sign * charm * oi * 100.0 / 1_000_000.0
+        gex_parts.append(gex_c)
+        vanna_parts.append(vanna_c)
+        charm_parts.append(charm_c)
+        for k, g in zip(sl["k"], gex_c.tolist()):
+            strike_gex[k] = strike_gex.get(k, 0.0) + g
 
-    for ex in selected:
-        dte = float(ex["dte"])
-        t_years = max(dte / 365.0, 1.0 / 365.0)
-        log_k_list: List[float] = []
-        tot_w_list: List[float] = []
+    def _total(parts: List[np.ndarray]) -> float:
+        return _sequential_sum(np.concatenate(parts)) if parts else 0.0
 
-        for opt_type, sign in (("calls", 1.0), ("puts", -1.0)):
-            for row in ex.get(opt_type) or ():
-                try:
-                    k = float(row.get("strike") or 0.0)
-                    iv_raw = float(row.get("impliedVolatility") or 0.0)
-                    oi = float(row.get("openInterest") or 0.0)
-                except (TypeError, ValueError):
-                    continue
-                if k <= 0.0 or iv_raw <= 0.0 or not (math.isfinite(k) and math.isfinite(iv_raw) and math.isfinite(oi)):
-                    continue
-                iv = iv_raw / 100.0 if iv_raw > 5.0 else iv_raw
-                iv = max(0.01, min(5.0, iv))
-
-                # Collect near-the-money implied total variance for SVI fit
-                log_m = math.log(k / s)
-                if -0.75 <= log_m <= 0.75:
-                    log_k_list.append(log_m)
-                    tot_w_list.append((iv * iv) * t_years)
-
-                if oi <= 0.0:
-                    continue
-                greeks = black_scholes_greeks(s, k, t_years, iv, r=r, option_type=opt_type[:-1])
-                # Dealer assumed long calls (+1), short puts (-1) convention matching standard GEM GEX sign
-                gex_contrib = sign * greeks["gamma"] * oi * 100.0 * (s * s) * 0.01 / 1_000_000.0
-                vanna_contrib = sign * greeks["vanna"] * oi * 100.0 * s * 0.01 / 1_000_000.0
-                charm_contrib = sign * greeks["charm"] * oi * 100.0 / 1_000_000.0
-
-                total_net_gex += gex_contrib
-                total_vanna += vanna_contrib
-                total_charm += charm_contrib
-                strike_gex[k] = strike_gex.get(k, 0.0) + gex_contrib
-
-        if log_k_list:
-            svi = fit_svi_slice(log_k_list, tot_w_list, t_years=t_years)
-            slice_stats.append((dte, svi.get("atm_iv_pct", 30.0), svi["skew_25d"], svi["fit_rmse"]))
-
-    if not slice_stats:
-        return None
-
-    # Interpolate ~30D ATM IV and term-structure slope across fitted expiries
-    dtes = np.array([x[0] for x in slice_stats], dtype=float)
-    ivs = np.array([x[1] for x in slice_stats], dtype=float)
-    skews = np.array([x[2] for x in slice_stats], dtype=float)
-    rmses = np.array([x[3] for x in slice_stats], dtype=float)
-
-    atm_iv_30d = float(np.interp(30.0, dtes, ivs))
-    svi_skew_25d = float(np.interp(30.0, dtes, skews))
-    term_slope = float((ivs[-1] - ivs[0]) if len(ivs) >= 2 else 0.0)
-    fit_rmse = float(np.mean(rmses))
+    total_net_gex = _total(gex_parts)
+    total_vanna = _total(vanna_parts)
+    total_charm = _total(charm_parts)
 
     # Multi-expiry gamma flip strike interpolation
     gamma_flip = s
@@ -260,15 +295,83 @@ def compute_ticker_vol_surface(
         regime = "NEUTRAL"
 
     return {
-        "atm_iv_30d": round(max(0.0, min(1000.0, atm_iv_30d)), 4),
-        "svi_skew_25d": round(max(-200.0, min(200.0, svi_skew_25d)), 4),
-        "term_structure_slope": round(max(-200.0, min(200.0, term_slope)), 4),
-        "fit_rmse": round(max(0.0, min(100.0, fit_rmse)), 6),
         "gamma_flip_multi_expiry": round(max(0.0, min(1_000_000.0, gamma_flip)), 4),
         "net_gex_multi_expiry": round(max(-1_000_000.0, min(1_000_000.0, total_net_gex)), 4),
         "vanna_exposure": round(max(-1_000_000.0, min(1_000_000.0, total_vanna)), 4),
         "charm_decay_bias": round(max(-1_000_000.0, min(1_000_000.0, total_charm)), 4),
         "dealer_flow_regime": regime,
+    }
+
+
+def compute_dealer_exposures(
+    spot: float,
+    expiries_chains: Sequence[Dict[str, Any]],
+    r: float = DEFAULT_RISK_FREE_RATE,
+) -> Optional[Dict[str, Any]]:
+    """Spot-dependent fields only (GEX, vanna, charm, gamma flip, regime) without the SVI refit.
+
+    Used to recompute cached chains against a live spot between downloads: the implied-vol
+    surface fields only change when the chains (IVs) are refreshed.
+    """
+    s = float(spot)
+    if not math.isfinite(s) or s <= 0.0 or not expiries_chains:
+        return None
+    selected = _select_expiries(expiries_chains)
+    if not selected:
+        return None
+    return _dealer_exposures(s, [_parse_slice(ex, s) for ex in selected], r)
+
+
+def compute_ticker_vol_surface(
+    spot: float,
+    expiries_chains: Sequence[Dict[str, Any]],
+    r: float = DEFAULT_RISK_FREE_RATE,
+) -> Optional[Dict[str, Any]]:
+    """
+    Compute multi-expiry SVI parameters + dealer GEX/Vanna/Charm exposure for one ticker.
+    `expiries_chains` items: {"dte": float, "calls": [...], "puts": [...]} where contract dicts contain
+    strike, impliedVolatility (decimal or %), openInterest.
+    """
+    s = float(spot)
+    if not math.isfinite(s) or s <= 0.0 or not expiries_chains:
+        return None
+
+    selected = _select_expiries(expiries_chains)
+    if not selected:
+        return None
+
+    slices = [_parse_slice(ex, s) for ex in selected]
+    slice_stats: List[Tuple[float, float, float, float]] = []  # (dte, atm_iv, skew, rmse)
+    for sl in slices:
+        if sl["log_k"]:
+            svi = fit_svi_slice(sl["log_k"], sl["tot_w"], t_years=sl["t_years"])
+            slice_stats.append((sl["dte"], svi.get("atm_iv_pct", 30.0), svi["skew_25d"], svi["fit_rmse"]))
+
+    if not slice_stats:
+        return None
+
+    # Interpolate ~30D ATM IV and term-structure slope across fitted expiries
+    dtes = np.array([x[0] for x in slice_stats], dtype=float)
+    ivs = np.array([x[1] for x in slice_stats], dtype=float)
+    skews = np.array([x[2] for x in slice_stats], dtype=float)
+    rmses = np.array([x[3] for x in slice_stats], dtype=float)
+
+    atm_iv_30d = float(np.interp(30.0, dtes, ivs))
+    svi_skew_25d = float(np.interp(30.0, dtes, skews))
+    term_slope = float((ivs[-1] - ivs[0]) if len(ivs) >= 2 else 0.0)
+    fit_rmse = float(np.mean(rmses))
+
+    exposures = _dealer_exposures(s, slices, r)
+    return {
+        "atm_iv_30d": round(max(0.0, min(1000.0, atm_iv_30d)), 4),
+        "svi_skew_25d": round(max(-200.0, min(200.0, svi_skew_25d)), 4),
+        "term_structure_slope": round(max(-200.0, min(200.0, term_slope)), 4),
+        "fit_rmse": round(max(0.0, min(100.0, fit_rmse)), 6),
+        "gamma_flip_multi_expiry": exposures["gamma_flip_multi_expiry"],
+        "net_gex_multi_expiry": exposures["net_gex_multi_expiry"],
+        "vanna_exposure": exposures["vanna_exposure"],
+        "charm_decay_bias": exposures["charm_decay_bias"],
+        "dealer_flow_regime": exposures["dealer_flow_regime"],
         "expiries_analyzed": len(selected),
     }
 

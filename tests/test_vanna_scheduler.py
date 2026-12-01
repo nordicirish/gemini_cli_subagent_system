@@ -68,7 +68,7 @@ class TestVannaScheduler(unittest.TestCase):
                 except Exception:
                     continue
                 if fetched:
-                    tickers[sym] = {"vanna_exposure": 1.0}
+                    tickers[sym] = {"vanna_exposure": 1.0, "atm_iv_30d": 42.0}
             return {"schema_version": "2.0", "generated_at_utc": "2026-12-01T15:00:00Z", "tickers": tickers}
 
         def _default_raw_fetch(sym):
@@ -152,8 +152,9 @@ class TestVannaScheduler(unittest.TestCase):
         self.assertEqual(self.fetched, [], "live recompute never calls Yahoo")
         payload = self.imported[0][1]
         self.assertEqual(payload["source"], "local_scheduler_live")
-        self.assertEqual(payload["tickers"]["NVDA"]["vanna_exposure"], 120.0)   # live spot
-        self.assertEqual(payload["tickers"]["AMD"]["vanna_exposure"], 100.0)    # fetch-time spot kept
+        self.assertEqual(payload["tickers"]["NVDA"]["vanna_exposure"], 120.0)   # exposures at live spot
+        self.assertEqual(payload["tickers"]["NVDA"]["atm_iv_30d"], 42.0)        # IV surface from last download
+        self.assertEqual(payload["tickers"]["AMD"], {"vanna_exposure": 1.0, "atm_iv_30d": 42.0})  # no quote: last saved
 
     def test_live_recompute_skips_stale_chains_and_missing_spots(self):
         sch = self._scheduler()

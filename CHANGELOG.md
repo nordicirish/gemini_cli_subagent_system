@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Perf: Vectorized vanna/charm exposures + exposures-only live recompute (`python/colab_workers/vol_surface_worker.py`, `python/vanna_scheduler.py`)
+- Dealer GEX/vanna/charm per contract now use one array `norm.pdf` call (log/sqrt kept per contract with `math`, sums left-to-right): full surface output is identical to the previous loop on real SPY/NVDA/AKAM chains and randomized chains (`tests/test_vanna_vectorized.py`).
+- New `compute_dealer_exposures()` recomputes only the spot-dependent fields; the 60 s live path merges them over the last download's IV-surface fields (ATM IV, skew, term slope, RMSE), skipping the SVI refit whose IV inputs only change per download. Live recompute ~10 ms per symbol (was ~0.4-0.7 s). Symbols without a live quote keep their last saved values.
+
 ### Feature: Live GEX and vanna between Yahoo option-chain fetches (`python/fetch_stocks.py`, `python/vanna_scheduler.py`, `python/yahoo_throttle.py`, `python/colab_workers/vol_surface_worker.py`)
 - **GEX math vectorized** (`_bs_gamma_vec` / `_bs_delta_vec`): same Black-Scholes formulas, edge cases and left-to-right summation; output is bit-identical to the old per-contract loop on real SPY/NVDA/AKAM chains and on randomized inventories (`tests/test_live_gex.py` keeps the scalar version as the oracle). SPY 10 s → 0.04 s.
 - **GEX:** chains refetch every `GEX_CHAIN_REFRESH_SECONDS` (900 s, was 1,800 s). Each published result carries its validated option inventory (`cache.gex_inventory`), and `recompute_live_gex()` runs every daemon cycle to recompute GEX against the current actionable spot with no requests. Chains older than `GEX_REFRESH_TTL_SECONDS` (still 1,800 s) are not reused; `last_gex_fetch` stays the chain fetch time.

@@ -9,10 +9,12 @@ yfinance + numpy + scipy, so it does not have to run on Colab. This scheduler ru
   are paced (0.5 s between symbols) and respect the shared Yahoo 429 cooldown
   (`yahoo_throttle.YAHOO_THROTTLE`). A run that hits a rate limit is discarded, so the artifact
   never shrinks to a partial symbol list.
-- Live recompute: every 60 seconds while OPEN, vanna/charm/regime are recomputed from the cached
-  chains against the live spot price (no Yahoo requests). Yahoo's free option data is ~15 min
-  delayed and open interest updates daily, so spot is the input that moves intraday. Cached
-  chains older than 30 minutes are not reused.
+- Live recompute: every 60 seconds while OPEN, the spot-dependent dealer fields (GEX, vanna,
+  charm, gamma flip, regime) are recomputed from the cached chains against the live spot price
+  (no Yahoo requests, ~10 ms per symbol). The implied-vol surface fields (ATM IV, skew, term
+  slope, fit RMSE) come from the last download, the only time their IV inputs change. Yahoo's
+  free option data is ~15 min delayed and open interest updates daily, so spot is the input that
+  moves intraday. Cached chains older than 30 minutes are not reused.
 
 Results go through the same fail-closed `import_colab_artifact("vol_surface", ...)` validation
 and atomic cache write as a Colab run. Each write holds the Colab job manager's single-flight
@@ -37,7 +39,7 @@ try:
     from colab_jobs import ColabJobManager, get_colab_job_manager
     from colab_workers.vol_surface_worker import (
         _yfinance_chain_fetcher,
-        compute_ticker_vol_surface,
+        compute_dealer_exposures,
         run_vol_surface_job,
     )
     from persistence import get_persistence_service
@@ -47,7 +49,7 @@ except ImportError:  # pragma: no cover - package-mode import
     from python.colab_jobs import ColabJobManager, get_colab_job_manager
     from python.colab_workers.vol_surface_worker import (
         _yfinance_chain_fetcher,
-        compute_ticker_vol_surface,
+        compute_dealer_exposures,
         run_vol_surface_job,
     )
     from python.persistence import get_persistence_service
@@ -116,7 +118,7 @@ class VannaScheduler:
         service_provider: Callable[[], Any] = get_persistence_service,
         worker: Callable[..., Dict[str, Any]] = run_vol_surface_job,
         raw_chain_fetcher: Callable[[str], Optional[ChainData]] = _yfinance_chain_fetcher,
-        compute: Callable[[float, List[Dict[str, Any]]], Optional[Dict[str, Any]]] = compute_ticker_vol_surface,
+        compute: Callable[[float, List[Dict[str, Any]]], Optional[Dict[str, Any]]] = compute_dealer_exposures,
         live_spots: Callable[[], Dict[str, float]] = _default_live_spots,
         importer: Callable[..., Dict[str, Any]] = import_colab_artifact,
         artifact_status: Callable[..., Dict[str, Any]] = get_artifact_status,
@@ -150,6 +152,8 @@ class VannaScheduler:
         self._last_fetch_attempt: Optional[float] = None
         # symbol -> (fetched_at, spot_at_fetch, chains); written only by the fetch path
         self._chains: Dict[str, Tuple[float, float, List[Dict[str, Any]]]] = {}
+        # symbol -> full surface metrics from the last successful download (IV-surface fields)
+        self._surface: Dict[str, Dict[str, Any]] = {}
         self._run_rate_limited = False
         self._fetched_this_run = 0
 
@@ -259,6 +263,11 @@ class VannaScheduler:
             result = dict(result)
             result["source"] = "local_scheduler"
             summary = self._importer(ARTIFACT_TYPE, result)
+            self._surface = {
+                str(sym).strip().upper(): dict(metrics)
+                for sym, metrics in (result.get("tickers") or {}).items()
+                if isinstance(metrics, dict)
+            }
             count = len(result.get("tickers") or {})
             self._set("_last_run", "succeeded", f"{count} symbol(s)")
             self._log(f"[Vanna] Local vol-surface refresh saved {count} symbol(s).")
@@ -287,18 +296,23 @@ class VannaScheduler:
             spots = self._live_spots() or {}
             tickers: Dict[str, Dict[str, Any]] = {}
             live_count = 0
-            for sym, (_fetched, spot_at_fetch, chains) in fresh.items():
+            for sym, (_fetched, _spot_at_fetch, chains) in fresh.items():
+                surface = self._surface.get(sym)
+                if not surface:
+                    continue  # not in the last saved artifact: nothing to update
                 spot = spots.get(sym)
-                if spot is not None and spot > 0:
+                if spot is None or spot <= 0:
+                    tickers[sym] = dict(surface)  # no live quote: keep the last saved values
+                    continue
+                try:
+                    exposures = self._compute(spot, chains)
+                except Exception:
+                    exposures = None
+                if exposures:
+                    tickers[sym] = {**surface, **exposures}
                     live_count += 1
                 else:
-                    spot = spot_at_fetch  # no live quote: keep the fetch-time spot for this symbol
-                try:
-                    metrics = self._compute(spot, chains)
-                except Exception:
-                    metrics = None
-                if metrics is not None:
-                    tickers[sym] = metrics
+                    tickers[sym] = dict(surface)
             if not tickers or live_count == 0:
                 self._set("_last_live", "skipped", "No live spot prices to recompute against")
                 return {"status": "skipped", "reason": "no_live_spot"}
