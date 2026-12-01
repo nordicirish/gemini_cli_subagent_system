@@ -717,6 +717,11 @@ class TestStage223OptionsGexAcquisition(_HeavyMarketDataTestBase):
         self.assertNotEqual(fs.cache.gex["SPY"]["net_gex"], 0.0)
 
     def test_15_gex_1800_second_ttl_and_no_premature_timestamp_advance(self):
+        # Name kept for history: chains now refetch every GEX_CHAIN_REFRESH_SECONDS (900 s);
+        # GEX_REFRESH_TTL_SECONDS (1,800 s) remains the max age for publication / live recompute.
+        refresh = fs.GEX_CHAIN_REFRESH_SECONDS
+        self.assertEqual(refresh, 900)
+        self.assertEqual(fs.GEX_REFRESH_TTL_SECONDS, 1800)
         chain_calls = 0
 
         fs.cache.prices["IWM"] = 200.0
@@ -746,19 +751,19 @@ class TestStage223OptionsGexAcquisition(_HeavyMarketDataTestBase):
                 audit1 = fs.apply_background_heavy_market_data_results(now_ts=t0)
                 self.assertTrue(audit1[0][1])
 
-            # Within 1,800s TTL -> skipped without provider calls
+            # Within the refetch interval -> skipped without provider calls
             fs.cache.gex.pop("IWM", None)  # Also verifies gex is restored from gex_cache
-            acc2, _ = fs.enqueue_options_gex("IWM", ticker_obj=_GexTicker(), spot_price=200.0, now_ts=t0 + 1799.0)
+            acc2, _ = fs.enqueue_options_gex("IWM", ticker_obj=_GexTicker(), spot_price=200.0, now_ts=t0 + refresh - 1.0)
             self.assertFalse(acc2)
             self.assertEqual(chain_calls, 1)
             self.assertIn("IWM", fs.cache.gex)
 
-            # At 1,800s -> re-enqueued and refreshed
-            with patch.object(fs.t_time, "time", return_value=t0 + 1800.0):
-                acc3, _ = fs.enqueue_options_gex("IWM", ticker_obj=_GexTicker(), spot_price=200.0, now_ts=t0 + 1800.0)
+            # At the refetch interval -> re-enqueued and refreshed
+            with patch.object(fs.t_time, "time", return_value=t0 + refresh):
+                acc3, _ = fs.enqueue_options_gex("IWM", ticker_obj=_GexTicker(), spot_price=200.0, now_ts=t0 + refresh)
                 self.assertTrue(acc3)
                 self.assertTrue(_wait_workers_idle(heavy_coord, timeout=3.0))
-                audit3 = fs.apply_background_heavy_market_data_results(now_ts=t0 + 1800.0)
+                audit3 = fs.apply_background_heavy_market_data_results(now_ts=t0 + refresh)
                 self.assertTrue(audit3[0][1])
                 self.assertEqual(chain_calls, 2)
 
@@ -1171,7 +1176,7 @@ class TestStage223Finding1GexCalculationIntegrity(_HeavyMarketDataTestBase):
 
     def test_f1_02_nan_in_calculated_output_raises_value_error(self):
         inv = [{"K": 100.0, "T": 0.1, "sigma": 0.20, "oi": 100.0, "type": "call"}]
-        with patch.object(fs, "calculate_gamma", return_value=float("nan")):
+        with patch.object(fs, "_bs_gamma_vec", side_effect=lambda S, K, *a: fs.np.full(K.shape, float("nan"))):
             with self.assertRaises(ValueError) as cm:
                 fs._compute_gex_profile_from_inventory(
                     symbol="SPY",
@@ -1184,7 +1189,7 @@ class TestStage223Finding1GexCalculationIntegrity(_HeavyMarketDataTestBase):
 
     def test_f1_03_positive_or_negative_infinity_raises_value_error(self):
         inv = [{"K": 100.0, "T": 0.1, "sigma": 0.20, "oi": 100.0, "type": "call"}]
-        with patch.object(fs, "calculate_gamma", return_value=float("inf")):
+        with patch.object(fs, "_bs_gamma_vec", side_effect=lambda S, K, *a: fs.np.full(K.shape, float("inf"))):
             with self.assertRaises(ValueError) as cm_pos:
                 fs._compute_gex_profile_from_inventory(
                     symbol="SPY",
@@ -1195,7 +1200,7 @@ class TestStage223Finding1GexCalculationIntegrity(_HeavyMarketDataTestBase):
                 )
             self.assertIn("Non-finite GEX calculation result", str(cm_pos.exception))
 
-        with patch.object(fs, "calculate_gamma", return_value=float("-inf")):
+        with patch.object(fs, "_bs_gamma_vec", side_effect=lambda S, K, *a: fs.np.full(K.shape, float("-inf"))):
             with self.assertRaises(ValueError) as cm_neg:
                 fs._compute_gex_profile_from_inventory(
                     symbol="SPY",

@@ -2885,11 +2885,11 @@ def main() -> int:
     except Exception as e:
         framework.log(f"[Colab MCP] Startup pipeline skipped: {redact_secrets(str(e))}")
 
-    # Local vanna / vol-surface refresh every 30 min while the market is open (VANNA_AUTO_REFRESH=0 disables).
+    # Local vanna / vol-surface: chains every 15 min + live-spot recompute every 60 s while open (VANNA_AUTO_REFRESH=0 disables).
     try:
         if auto_refresh_enabled():
             get_vanna_scheduler(log=framework.log).start()
-            framework.log("[Vanna] Auto-refresh scheduler started (every 30 min during market hours).")
+            framework.log("[Vanna] Auto-refresh started: option chains every 15 min, live recompute every 60 s during market hours.")
     except Exception as e:
         framework.log(f"[Vanna] Auto-refresh scheduler not started: {redact_secrets(str(e))}")
 

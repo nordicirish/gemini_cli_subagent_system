@@ -273,6 +273,14 @@ def compute_ticker_vol_surface(
     }
 
 
+def _looks_rate_limited(exc: BaseException) -> bool:
+    """HTTP 429 / yfinance YFRateLimitError (self-contained: this worker also runs on Colab)."""
+    if type(exc).__name__ == "YFRateLimitError":
+        return True
+    text = str(exc).lower()
+    return "too many requests" in text or "http error 429" in text or "429 client error" in text
+
+
 def _yfinance_chain_fetcher(ticker: str) -> Optional[Tuple[float, List[Dict[str, Any]]]]:
     import yfinance as yf
 
@@ -297,7 +305,9 @@ def _yfinance_chain_fetcher(ticker: str) -> Optional[Tuple[float, List[Dict[str,
             calls = oc.calls[["strike", "impliedVolatility", "openInterest"]].fillna(0.0).to_dict("records")
             puts = oc.puts[["strike", "impliedVolatility", "openInterest"]].fillna(0.0).to_dict("records")
             chains.append({"dte": dte, "calls": calls, "puts": puts})
-        except Exception:
+        except Exception as exc:
+            if _looks_rate_limited(exc):
+                raise  # let the caller back off instead of silently returning fewer expiries
             continue
         if len(chains) >= MAX_EXPIRIES:
             break

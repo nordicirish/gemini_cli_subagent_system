@@ -53,6 +53,11 @@ import math
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from scipy.stats import norm
+# Bare import first so the cooldown is one process-wide instance shared with vanna_scheduler.
+try:
+    from yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
+except ImportError:  # pragma: no cover - package-mode import
+    from python.yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
 from yfinance.data import YfData
 import threading
 import logging
@@ -475,7 +480,13 @@ def get_market_data_result_applicator() -> BackgroundResultApplicator:
     return MARKET_DATA_RESULT_APPLICATOR
 
 
+# Max age of fetched option chains: older GEX results are not published and cached chains are
+# no longer recomputed against live spot.
 GEX_REFRESH_TTL_SECONDS = 1800
+# How often option chains are refetched from Yahoo (checked on heavy cycles). Yahoo's free
+# option data is ~15 min delayed and open interest updates daily, so fetching faster buys
+# little; GEX is instead recomputed every cycle from cached chains + live spot (no requests).
+GEX_CHAIN_REFRESH_SECONDS = 900
 
 HEAVY_MARKET_DATA_COORDINATOR = BackgroundIntelligenceCoordinator(
     max_workers=2,
@@ -1638,6 +1649,8 @@ class MarketDataCache:
         self.premarket_vol_cache: dict[str, int] = {}
         self.last_gex_fetch: dict[str, float] = {}
         self.gex_cache: dict[str, dict] = {}
+        # Detached option inventory from the last chain fetch, for live-spot GEX recompute.
+        self.gex_inventory: dict[str, dict] = {}
         self.qualitative_grounding: dict[str, dict] = {} # Google Search Grounding Cache
         self.last_history_fetch_date: dict[str, str] = {}
         # Daily session peak, floor, and open tracking for daily trading Fib optimization
@@ -2872,6 +2885,50 @@ def _default_gex_profile() -> dict:
     }
 
 
+def _sequential_sum(values: np.ndarray) -> float:
+    """Left-to-right sum (np.cumsum), matching a Python `total += x` loop starting at 0.0."""
+    if values.size == 0:
+        return 0.0
+    return float(np.cumsum(values)[-1])
+
+
+def _bs_d1_vec(S: float, K: np.ndarray, T: np.ndarray, r: float, sigma: np.ndarray):
+    valid = (K > 0) & (T > 0) & (sigma > 0) if S > 0 else np.zeros(K.shape, dtype=bool)
+    d1 = np.zeros(K.shape, dtype=float)
+    if valid.any():
+        Kv, Tv, sv = K[valid], T[valid], sigma[valid]
+        with np.errstate(all="ignore"):
+            d1[valid] = (np.log(S / Kv) + (r + 0.5 * sv ** 2) * Tv) / (sv * np.sqrt(Tv))
+    return d1, valid
+
+
+def _bs_gamma_vec(S: float, K: np.ndarray, T: np.ndarray, r: float, sigma: np.ndarray) -> np.ndarray:
+    """Vectorized calculate_gamma: same formula; 0.0 for invalid inputs or non-finite results."""
+    out = np.zeros(K.shape, dtype=float)
+    d1, valid = _bs_d1_vec(S, K, T, r, sigma)
+    if valid.any():
+        with np.errstate(all="ignore"):
+            g = norm.pdf(d1[valid]) / (S * sigma[valid] * np.sqrt(T[valid]))
+        g[~np.isfinite(g)] = 0.0
+        out[valid] = g
+    return out
+
+
+def _bs_delta_vec(
+    S: float, K: np.ndarray, T: np.ndarray, r: float, sigma: np.ndarray,
+    is_call: np.ndarray, is_put: np.ndarray,
+) -> np.ndarray:
+    """Vectorized calculate_delta: call N(d1), put N(d1) - 1, 0.0 for invalid inputs / other types."""
+    out = np.zeros(K.shape, dtype=float)
+    d1, valid = _bs_d1_vec(S, K, T, r, sigma)
+    if valid.any():
+        cdf = norm.cdf(d1[valid])
+        vals = np.where(is_call[valid], cdf, np.where(is_put[valid], cdf - 1.0, 0.0))
+        vals[~np.isfinite(vals)] = 0.0
+        out[valid] = vals
+    return out
+
+
 def _compute_gex_profile_from_inventory(
     symbol: str,
     spot_price: float,
@@ -2889,24 +2946,28 @@ def _compute_gex_profile_from_inventory(
 
     r = 0.045  # Approx risk-free rate
 
+    # Vectorized over contracts (same formulas and edge cases as calculate_gamma/calculate_delta).
+    # Sums use left-to-right cumulative addition, matching the original per-contract loop.
+    K_arr = np.array([float(opt['K']) for opt in option_inventory], dtype=float)
+    T_arr = np.array([float(opt['T']) for opt in option_inventory], dtype=float)
+    sig_arr = np.array([float(opt['sigma']) for opt in option_inventory], dtype=float)
+    oi_arr = np.array([float(opt['oi']) for opt in option_inventory], dtype=float)
+    types = [opt['type'] for opt in option_inventory]
+    is_call = np.array([t == 'call' for t in types], dtype=bool)
+    is_put = np.array([t == 'put' for t in types], dtype=bool)
+    sign_arr = np.where(is_call, 1.0, -1.0)  # calls add, every other type subtracts
+
+    def _signed_gex_sum(price: float) -> float:
+        g = _bs_gamma_vec(price, K_arr, T_arr, r, sig_arr)
+        return _sequential_sum(sign_arr * (g * oi_arr * (price**2)))
+
     # 1. Calc Current GEX and Net Delta (Inventory Velocity Delta)
-    net_gex = 0.0
-    net_delta = 0.0
-
-    for opt in option_inventory:
-        gamma = calculate_gamma(spot_price, opt['K'], opt['T'], r, opt['sigma'])
-        delta = calculate_delta(spot_price, opt['K'], opt['T'], r, opt['sigma'], opt['type'])
-
-        # Standard GEX = Gamma * S^2 * OI (Dollar Gamma per 1% move)
-        # Origin formula had extra * 100 which implied 100% move or share-multiplier duplication
-        # We want "Notional value of delta change for 1% move"
-        term = gamma * opt['oi'] * (spot_price**2)
-        if opt['type'] == 'call':
-            net_gex += term
-            net_delta += (-delta * opt['oi'] * 100)  # Dealer Short Call
-        else:
-            net_gex -= term
-            net_delta += (-delta * opt['oi'] * 100)  # Dealer Short Put
+    # Standard GEX = Gamma * S^2 * OI (Dollar Gamma per 1% move)
+    # Origin formula had extra * 100 which implied 100% move or share-multiplier duplication
+    # We want "Notional value of delta change for 1% move"
+    net_gex = _signed_gex_sum(spot_price)
+    delta_arr = _bs_delta_vec(spot_price, K_arr, T_arr, r, sig_arr, is_call, is_put)
+    net_delta = _sequential_sum(-delta_arr * oi_arr * 100)  # Dealer short calls and puts
 
     final_gex = net_gex
     final_slope = 0.0
@@ -2927,15 +2988,7 @@ def _compute_gex_profile_from_inventory(
     gex_values = []
 
     for p_sim in prices:
-        g_sim = 0.0
-        for opt in option_inventory:
-            val = calculate_gamma(p_sim, opt['K'], opt['T'], r, opt['sigma'])
-            term = val * opt['oi'] * (p_sim**2)  # Removed * 100 scaling
-            if opt['type'] == 'call':
-                g_sim += term
-            else:
-                g_sim -= term
-        gex_values.append(g_sim)
+        gex_values.append(_signed_gex_sum(p_sim))  # Removed * 100 scaling
 
     for i in range(len(gex_values) - 1):
         if (gex_values[i] > 0 and gex_values[i + 1] < 0) or (gex_values[i] < 0 and gex_values[i + 1] > 0):
@@ -2949,14 +3002,7 @@ def _compute_gex_profile_from_inventory(
 
     # 3. Calc GEX Slope (Local derivative at spot)
     p_up = spot_price * 1.01
-    gex_up = 0.0
-    for opt in option_inventory:
-        val = calculate_gamma(p_up, opt['K'], opt['T'], r, opt['sigma'])
-        term = val * opt['oi'] * (p_up**2)  # Removed * 100 scaling
-        if opt['type'] == 'call':
-            gex_up += term
-        else:
-            gex_up -= term
+    gex_up = _signed_gex_sum(p_up)  # Removed * 100 scaling
 
     raw_slope = (gex_up - net_gex) / (p_up - spot_price)
     final_slope = raw_slope
@@ -3032,7 +3078,13 @@ def _acquire_options_gex_raw(
 
     eff_ticker = ticker_obj if ticker_obj is not None else yf.Ticker(sym_clean)
 
-    expirations = eff_ticker.options
+    YAHOO_THROTTLE.check(f"GEX option chains for {sym_clean}")
+    try:
+        expirations = eff_ticker.options
+    except Exception as exp_err:
+        if is_rate_limit_error(exp_err):
+            YAHOO_THROTTLE.record_rate_limited(f"GEX {sym_clean}: {exp_err}")
+        raise
     if not expirations:
         raise ValueError(f"No options expirations available for {sym_clean}")
 
@@ -3091,14 +3143,19 @@ def _acquire_options_gex_raw(
                     option_inventory.append({
                         'K': k_num, 'T': T, 'sigma': iv_num,
                         'oi': oi_num, 'type': opt_type,
+                        'exp_ts': exp_dt.timestamp(),
                     })
         except Exception as chain_err:
+            if is_rate_limit_error(chain_err):
+                YAHOO_THROTTLE.record_rate_limited(f"GEX {sym_clean}: {chain_err}")
+                raise
             chain_errors.append(f"{exp_date_str}: {chain_err}")
             continue
 
     if not option_inventory:
         detail = "; ".join(chain_errors) if chain_errors else "empty or invalid option chains"
         raise ValueError(f"No valid option contracts acquired for {sym_clean}: {detail}")
+    YAHOO_THROTTLE.record_success()
 
     if cancel_check and cancel_check():
         raise RuntimeError("Cancelled before GEX average volume retrieval")
@@ -3127,6 +3184,12 @@ def _acquire_options_gex_raw(
         "source": "YAHOO_OPTIONS",
         "expirations_used": target_exps,
         "contract_count": len(option_inventory),
+        # Detached copy for live-spot recompute between chain fetches (recompute_live_gex).
+        "inventory": {
+            "options": [dict(opt) for opt in option_inventory],
+            "strike_oi_map": dict(strike_oi_map),
+            "avg_vol": float(to_float(avg_vol) or 0.0),
+        },
     }
     if spot_snapshot is not None:
         res_data["spot_snapshot"] = dict(spot_snapshot) if isinstance(spot_snapshot, dict) else spot_snapshot
@@ -6061,7 +6124,105 @@ def _build_gex_cache_candidate(
         "gex_cache": dict(clean_profile),
         "last_gex_fetch": float(fetched_num),
     }
+    inventory = _validate_gex_inventory(res.data.get("inventory"), contract_count, float(fetched_num))
+    if inventory is not None:
+        updates["gex_inventory"] = inventory
     return target_sym, updates
+
+
+def _validate_gex_inventory(raw: Any, contract_count: int, fetched_at: float) -> Optional[Dict[str, Any]]:
+    """Validates the detached option inventory carried by a GEX result (None when absent)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("GEX candidate inventory must be a dict")
+    options = raw.get("options")
+    if not isinstance(options, list) or len(options) != contract_count:
+        raise ValueError("GEX candidate inventory does not match contract_count")
+
+    def _finite(v: Any, positive: bool = True) -> float:
+        status, num = classify_market_numeric(v)
+        if isinstance(v, bool) or status != "VALID" or num is None or (positive and num <= 0) or num < 0:
+            raise ValueError(f"GEX candidate inventory has invalid value {v!r}")
+        return float(num)
+
+    clean_opts = []
+    for opt in options:
+        if not isinstance(opt, dict) or opt.get("type") not in ("call", "put"):
+            raise ValueError("GEX candidate inventory has an invalid contract")
+        item = {
+            "K": _finite(opt.get("K")),
+            "T": _finite(opt.get("T")),
+            "sigma": _finite(opt.get("sigma")),
+            "oi": _finite(opt.get("oi")),
+            "type": opt["type"],
+        }
+        if opt.get("exp_ts") is not None:
+            item["exp_ts"] = _finite(opt.get("exp_ts"))
+        clean_opts.append(item)
+    raw_map = raw.get("strike_oi_map")
+    if not isinstance(raw_map, dict):
+        raise ValueError("GEX candidate inventory strike_oi_map must be a dict")
+    clean_map = {_finite(k): _finite(v) for k, v in raw_map.items()}
+    return {
+        "options": tuple(clean_opts),
+        "strike_oi_map": clean_map,
+        "avg_vol": _finite(raw.get("avg_vol", 0.0), positive=False),
+        "fetched_at": float(fetched_at),
+    }
+
+
+def recompute_live_gex(
+    symbols: Optional[Sequence[str]] = None,
+    now_ts: Optional[float] = None,
+) -> int:
+    """
+    Recomputes GEX for each symbol from its cached option inventory against the current live
+    spot, on the coordinating thread. No Yahoo requests are made. Skipped unless the spot is
+    actionable (VALID, current) and the cached chains are younger than GEX_REFRESH_TTL_SECONDS.
+    Publishes gex/gex_cache atomically; last_gex_fetch stays the chain fetch time, so chain
+    refetch cadence is unchanged. Returns the number of symbols recomputed.
+    """
+    eff_now = float(t_time.time() if now_ts is None else now_ts)
+    syms = list(symbols) if symbols is not None else list(cache.gex_inventory.keys())
+    recomputed = 0
+    for sym in syms:
+        sym_clean = str(sym or "").strip().upper()
+        inv = cache.gex_inventory.get(sym_clean)
+        if not sym_clean or not isinstance(inv, dict):
+            continue
+        age = eff_now - float(inv.get("fetched_at") or 0.0)
+        if not (0.0 <= age < GEX_REFRESH_TTL_SECONDS):
+            continue
+        if not _is_symbol_active(sym_clean) or not is_price_actionable(sym_clean):
+            continue
+        spot_raw = cache.prices.get(sym_clean)
+        spot_status, spot_num = classify_market_numeric(spot_raw)
+        if isinstance(spot_raw, bool) or spot_status != "VALID" or spot_num is None or spot_num <= 0:
+            continue
+        options = []
+        for opt in inv.get("options") or ():
+            item = dict(opt)
+            exp_ts = item.get("exp_ts")
+            if exp_ts is not None:
+                t_years = (float(exp_ts) - eff_now) / (365 * 24 * 3600)
+                item["T"] = t_years if t_years > 0.001 else 0.001
+            options.append(item)
+        if not options:
+            continue
+        try:
+            profile = _compute_gex_profile_from_inventory(
+                symbol=sym_clean,
+                spot_price=float(spot_num),
+                option_inventory=options,
+                strike_oi_map=dict(inv.get("strike_oi_map") or {}),
+                avg_vol=inv.get("avg_vol", 0.0),
+            )
+            _publish_market_data_candidate(sym_clean, {"gex": dict(profile), "gex_cache": dict(profile)})
+            recomputed += 1
+        except Exception as live_err:
+            logger.warning(f"[GEX] Live recompute skipped for {sym_clean}: {live_err}")
+    return recomputed
 
 
 def enqueue_historical_data(
@@ -6126,8 +6287,9 @@ def enqueue_options_gex(
     """
     Non-blocking options/GEX enqueue onto HEAVY_MARKET_DATA_COORDINATOR.
     Enforces valid positive spot price, actionable spot observation identity, and the
-    1,800-second GEX refresh TTL without advancing cache.last_gex_fetch before worker
-    completion and coordinating-thread publication.
+    GEX_CHAIN_REFRESH_SECONDS chain refetch cadence without advancing cache.last_gex_fetch
+    before worker completion and coordinating-thread publication. Between fetches,
+    recompute_live_gex() refreshes GEX against live spot from the cached chains.
     Captures canonical spot observation identity (price, observation_time, retrieval_time)
     to enforce spot freshness validation at the publication boundary.
     """
@@ -6177,7 +6339,7 @@ def enqueue_options_gex(
         and not isinstance(last_fetch, bool)
         and isinstance(last_fetch, (int, float))
         and math.isfinite(float(last_fetch))
-        and 0 <= (eff_now - float(last_fetch)) < GEX_REFRESH_TTL_SECONDS
+        and 0 <= (eff_now - float(last_fetch)) < GEX_CHAIN_REFRESH_SECONDS
         and isinstance(cached_gex, dict)
     ):
         if sym_clean not in cache.gex:
@@ -7303,6 +7465,11 @@ def run_daemon():
                 applicator=daemon_heavy_app,
                 force=False,
             )
+            # Live GEX: recompute from cached option chains against this cycle's spot (no requests).
+            try:
+                recompute_live_gex(ALL_TICKERS)
+            except Exception as live_gex_err:
+                logger.warning(f"[GEX] Live recompute failed: {live_gex_err}")
 
             sep_line = "-" * table_width
             print(sep_line)
