@@ -2267,3 +2267,11 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Content:** [ENH_262] GAMMA_FLIP_INTERPOLATION_BOUND_GUARD — Mathematical bound check for option chain gamma flip interpolation. If `abs(gamma_flip_price - price) / price > 0.15` (for single equities) or `> 0.05` (for broad market indices such as SPY), the calculated flip price is flagged as an interpolation outlier caused by sparse option strikes. The engine MUST set `data_quality_flag = "INTERPOLATION_OUTLIER"`, quarantine `gamma_flip_price` (setting it to `0.0`), and fall back strictly to the sign of `net_gex_total` and ENH_20 Synthetic GEX for dealer posture classification.
 - **Justification:** Prevents ungrounded mathematical artifacts ($428.86 on SPY, $11.35 on UMAC) from corrupting the SSoT during sparse options chains.
 - **Cross-Reference:** MANDATE_51 / ENH_256 (Fail-Fast Data Invariants), `gex_engine.md`, `rule_enforcer_engine.md`.
+
+## Owner-Approved Amendments
+Rules approved by the owner from Review Engine proposals. Where an amendment conflicts with an earlier rule it names, the amendment takes precedence.
+
+### [AMENDMENT A-1] NEW_RULE (ADD) — owner-approved 2026-12-01
+- **Rule:** Deduplicate per-ticker decision_log entries by (date, ticker, action) before backtest aggregation and block conflicting simultaneous HOLD/TRIM emissions on the same ticker-session
+- **Justification:** 8 of 14 scored rows are UMAC duplicates, including simultaneous HOLD and TRIM at $9.57 on 2026-11-27.
+- **Source:** Review Engine proposal `imp-1a7c67c8d9fb`
