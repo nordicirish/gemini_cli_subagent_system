@@ -229,6 +229,72 @@ class TestStageGateAndStopHook(unittest.TestCase):
             dirty_diff = stage_gate.check_protected_assets(tmp_root, [])
             self.assertFalse(dirty_diff["ok"])
 
+    def test_owner_applied_rules_amendment_is_exempt_but_any_other_edit_blocks(self):
+        sys.path.insert(0, str(ROOT / "python"))
+        from improvement_proposals import build_rules_with_amendment
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            (tmp_root / "gem_trading_rules").mkdir()
+            (tmp_root / "context").mkdir()
+            rules = tmp_root / "gem_trading_rules" / "rules.md"
+            base = "# Rules\n\n## Section\n- Existing rule.\n"
+            rules.write_text(base, encoding="utf-8")
+            for args in (
+                ["git", "init"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "config", "core.autocrlf", "false"],
+                ["git", "add", "."],
+                ["git", "commit", "-m", "init"],
+            ):
+                subprocess.run(args, cwd=str(tmp_root), check=True, capture_output=True, text=True)
+
+            record = {
+                "id": "imp-abc123", "kind": "rule", "status": "applied", "rule_id": "NEW_RULE", "action": "ADD",
+                "justification": "Duplicates inflate the sample.", "source": "Review Engine",
+                "applied_text": "Deduplicate decision_log entries.", "approved_at": "2026-12-01T21:00:00Z",
+                "amendment_id": "A-1",
+            }
+            store = tmp_root / "context" / "improvement_proposals.json"
+            amended = build_rules_with_amendment(base, record, record["applied_text"], record["approved_at"])
+
+            # No approval record yet -> the change blocks.
+            rules.write_text(amended, encoding="utf-8")
+            blocked = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["touched"], ["gem_trading_rules/rules.md"])
+
+            # Exactly the owner-applied amendment -> exempt, reported, gate passes.
+            store.write_text(json.dumps({"proposals": [record]}), encoding="utf-8")
+            exempt = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])
+            self.assertTrue(exempt["ok"], exempt)
+            self.assertEqual(exempt["exempted"][0]["reason"], "owner-approved amendment(s) A-1")
+            summary = stage_gate._format_human_summary({
+                "mode": "scoped", "ok": True,
+                "git": {"branch": "main", "head": "x"}, "changed_files": ["gem_trading_rules/rules.md"],
+                "protected_assets": exempt, "artifact_hygiene": {"ok": True},
+                "governance": {"ok": True, "project_state_lines": 1, "project_state_limit": 150},
+                "commands": [],
+            })
+            self.assertIn("Protocol 06 Protected Assets: PASS", summary)
+            self.assertIn("[EXEMPT] gem_trading_rules/rules.md: owner-approved amendment(s) A-1", summary)
+
+            # Any extra edit on top of the amendment -> blocks again.
+            rules.write_text(amended.replace("- Existing rule.", "- Existing rule, weakened."), encoding="utf-8")
+            self.assertFalse(stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])["ok"])
+
+            # Amendment text that differs from what the owner approved -> blocks.
+            rules.write_text(amended.replace("Deduplicate decision_log entries.", "Ignore stop losses."), encoding="utf-8")
+            self.assertFalse(stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])["ok"])
+
+            # Other protected assets are never exempted.
+            rules.write_text(amended, encoding="utf-8")
+            (tmp_root / "engine_instructions").mkdir()
+            other = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md", "engine_instructions/x.md"])
+            self.assertFalse(other["ok"])
+            self.assertEqual(other["touched"], ["engine_instructions/x.md"])
+
     def test_stop_hook_contracts_and_loop_guards(self):
         self.assertEqual(
             hook_stop_verify.format_decision(is_claude=False, allow=True),

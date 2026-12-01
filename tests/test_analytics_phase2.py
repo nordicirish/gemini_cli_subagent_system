@@ -145,6 +145,46 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(nested_res["evaluated_count"], 1)
         self.assertAlmostEqual(nested_res["entries"][0]["agreement_score_sa"], 0.91, places=2)
 
+    def test_amendment_a1_dedupes_and_excludes_simultaneous_conflicts(self):
+        idx = pd.to_datetime(["2026-11-27", "2026-11-28", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], utc=True)
+        hist = pd.DataFrame({"Close": [9.57, 9.8, 10.0, 9.9, 10.2, 10.4]}, index=idx)
+        log = [
+            # One reply that both holds and trims UMAC -> excluded (cannot be right and wrong at once).
+            {"session_id": "turn-A", "ticker": "UMAC", "action_proposed": "HOLD", "timestamp": "2026-11-27T16:09:30+00:00", "price": 9.57},
+            {"session_id": "turn-A", "ticker": "UMAC", "action_proposed": "TRIM", "timestamp": "2026-11-27T16:09:30+00:00", "price": 9.57},
+            # Same-day repeats of the same call from later turns -> one kept (the earliest).
+            {"session_id": "turn-B", "ticker": "UMAC", "action_proposed": "HOLD", "timestamp": "2026-11-27T14:31:17+00:00", "price": 9.5},
+            {"session_id": "turn-C", "ticker": "UMAC", "action_proposed": "HOLD", "timestamp": "2026-11-27T16:55:14+00:00", "price": 9.6},
+            {"session_id": "turn-D", "ticker": "UMAC", "action_proposed": "HOLD", "timestamp": "2026-11-27T20:09:39+00:00", "price": 9.6},
+            # A different action from a separate turn the same day is a real change of mind -> kept.
+            {"session_id": "turn-E", "ticker": "UMAC", "action_proposed": "TRIM", "timestamp": "2026-11-27T20:30:00+00:00", "price": 9.6},
+        ]
+        res = backtest_decision_log(log, history_provider=lambda s: hist if s == "UMAC" else None)
+        self.assertEqual(res["total_logged"], 6)
+        self.assertEqual(res["conflicts_excluded"], 1)
+        self.assertEqual(res["conflicting_sessions"][0]["actions"], ["HOLD", "TRIM"])
+        self.assertEqual(res["conflicting_sessions"][0]["session_id"], "turn-A")
+        self.assertEqual(res["duplicates_removed"], 2)
+        self.assertEqual(sorted((e["action"], e["entry_price"]) for e in res["entries"]), [("HOLD", 9.5), ("TRIM", 9.6)])
+
+    def test_chat_extraction_blocks_conflicting_calls_for_one_ticker(self):
+        reply = "\n".join([
+            "### 🎯 Actionable Recommendations",
+            "- [HOLD] UMAC — keep the core position, stop $9.20",
+            "- [TRIM] UMAC — sell 25% into strength at $9.90",
+            "- [TRIM] AKAM — trim 10% at $98.50",
+            "- [HOLD] AKAM — hold the rest",
+            "- [HOLD] KOPN — hold",
+            "- [BUY] KOPN — add on dip at $3.00",
+        ])
+        conflicts = []
+        recos = extract_chat_recommendations(reply, conflicts_out=conflicts)
+        self.assertEqual([(r["ticker"], r["action"]) for r in recos], [("KOPN", "HOLD"), ("KOPN", "BUY")])
+        self.assertEqual(conflicts, [{"ticker": "AKAM", "actions": ["HOLD", "TRIM"]},
+                                     {"ticker": "UMAC", "actions": ["HOLD", "TRIM"]}])
+        # Without the out-param the conflicting tickers are still dropped.
+        self.assertEqual(len(extract_chat_recommendations(reply)), 2)
+
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
         hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0, 10.8, 11.5, 12.0]}, index=idx)

@@ -525,11 +525,18 @@ def _live_spot_prices() -> Dict[str, float]:
 
 def _log_chat_recommendations(response_text: str, turn_id: str, known_tickers: Optional[set]) -> int:
     """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply."""
+    conflicts: List[Dict[str, Any]] = []
     try:
-        recos = extract_chat_recommendations(response_text, known_tickers or None)
+        recos = extract_chat_recommendations(response_text, known_tickers or None, conflicts_out=conflicts)
     except Exception as e:
         framework.log(f"[System Warning] Recommendation extraction failed: {redact_secrets(str(e))}")
         return 0
+    for c in conflicts:
+        # Amendment A-1: a reply that both holds and trims a ticker is not logged for that ticker.
+        framework.log(
+            f"[System Warning] Not logging {c['ticker']}: the reply recommends conflicting actions "
+            f"({' + '.join(c['actions'])}) in the same session (amendment A-1)."
+        )
     if not recos:
         return 0
     from datetime import datetime as _dt, timezone as _tz

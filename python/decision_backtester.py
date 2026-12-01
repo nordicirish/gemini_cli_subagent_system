@@ -12,7 +12,7 @@ import math
 import re
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
@@ -128,14 +128,23 @@ _RECO_BULLET_RE = re.compile(
 _PRICE_RE = re.compile(r"\$\s?([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]{1,4})?)")
 
 
+def _direction(action: str) -> str:
+    return "DEFENSIVE" if action in DEFENSIVE_ACTIONS else "POSITIVE"
+
+
 def extract_chat_recommendations(
     response_text: str,
     known_tickers: Optional[set] = None,
+    conflicts_out: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Extracts per-ticker `[ACTION] TICKER ... $price` bullets from the Actionable Recommendations section.
 
     Only BUY/ADD/TRIM/SELL/EXIT/REDUCE/HOLD/AVOID bullets are returned (LESSON/TRIGGER/WATCH are not
     scorable decisions). When known_tickers is given, symbols outside it are dropped.
+
+    Amendment A-1: a reply that recommends opposite directions for the same ticker (e.g. HOLD and
+    TRIM UMAC) is self-contradictory, so none of that ticker's bullets are returned. Each blocked
+    ticker is appended to `conflicts_out` (when given) as {"ticker", "actions"}.
     """
     if not isinstance(response_text, str) or not response_text:
         return []
@@ -177,7 +186,81 @@ def extract_chat_recommendations(
             "level": level,
             "text": line.strip().lstrip("*-+ ").strip()[:500],
         })
+
+    directions: Dict[str, set] = {}
+    for r in results:
+        directions.setdefault(r["ticker"], set()).add(_direction(r["action"]))
+    conflicted = {t for t, dirs in directions.items() if len(dirs) > 1}
+    if conflicted:
+        if conflicts_out is not None:
+            for t in sorted(conflicted):
+                conflicts_out.append({"ticker": t, "actions": sorted({r["action"] for r in results if r["ticker"] == t})})
+        results = [r for r in results if r["ticker"] not in conflicted]
     return results
+
+
+def dedupe_decision_entries(
+    entries: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], int, List[Dict[str, Any]]]:
+    """Amendment A-1 backtest hygiene, applied to oldest-first entries before scoring.
+
+    1. Simultaneous conflicts: entries for one ticker from the same session (same session_id, or the
+       same timestamp when no session_id) that point in opposite directions (e.g. HOLD + TRIM) are
+       excluded, since one reply cannot be scored as both right and wrong.
+    2. Duplicates: one entry per (date, ticker, action) is kept (the earliest).
+
+    Returns (kept_entries, duplicates_removed, conflicting_sessions). Entries without a ticker pass
+    through untouched (they are skipped during scoring anyway).
+    """
+    def _ts(e: Dict[str, Any]) -> Any:
+        return e.get("date") or e.get("timestamp") or e.get("timestamp_utc")
+
+    def _session(e: Dict[str, Any]) -> str:
+        sid = str(e.get("session_id") or "").strip()
+        if sid:
+            return sid
+        # Fall back to an exact timestamp only; a bare date cannot tell one reply from two
+        # separate decisions made the same day.
+        ts = str(_ts(e) or "").strip()
+        return ts if len(ts) > 10 else ""
+
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for e in entries:
+        ticker = _extract_ticker_from_entry(e)
+        sess = _session(e)
+        if ticker and sess:
+            groups.setdefault((sess, ticker), []).append(e)
+
+    excluded_ids: set = set()
+    conflicts: List[Dict[str, Any]] = []
+    for (sess, ticker), group in groups.items():
+        actions = sorted({_extract_action_from_entry(e) for e in group})
+        if len({_direction(a) for a in actions}) > 1:
+            excluded_ids.update(id(e) for e in group)
+            dt = _parse_entry_date(_ts(group[0]))
+            conflicts.append({
+                "date": dt.strftime("%Y-%m-%d") if dt else "",
+                "ticker": ticker,
+                "session_id": sess,
+                "actions": actions,
+            })
+
+    kept: List[Dict[str, Any]] = []
+    seen: set = set()
+    duplicates = 0
+    for e in entries:
+        if id(e) in excluded_ids:
+            continue
+        ticker = _extract_ticker_from_entry(e)
+        if ticker:
+            dt = _parse_entry_date(_ts(e))
+            key = (dt.strftime("%Y-%m-%d") if dt else "", ticker, _extract_action_from_entry(e))
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+        kept.append(e)
+    return kept, duplicates, conflicts
 
 
 def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
@@ -208,6 +291,10 @@ def backtest_decision_log(
     entries_list.sort(
         key=lambda e: _parse_entry_date(e.get("date") or e.get("timestamp") or e.get("timestamp_utc")) or datetime.min
     )
+    total_logged = len(entries_list)
+    # Amendment A-1: dedupe and drop simultaneous HOLD/TRIM conflicts BEFORE taking the recent
+    # tail, so repeats neither inflate the sample nor crowd distinct decisions out of the window.
+    entries_list, duplicates_removed, conflicting_sessions = dedupe_decision_entries(entries_list)
     provider = history_provider or _default_history_provider
 
     evaluated: List[Dict[str, Any]] = []
@@ -324,7 +411,10 @@ def backtest_decision_log(
     }
 
     return {
-        "total_logged": len(entries_list),
+        "total_logged": total_logged,
+        "duplicates_removed": duplicates_removed,
+        "conflicting_sessions": conflicting_sessions,
+        "conflicts_excluded": sum(1 for _ in conflicting_sessions),
         "evaluated_count": n,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,

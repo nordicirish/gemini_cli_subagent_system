@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Amendment A-1 enforced in code — decision-log dedup and conflicting-call block (`python/decision_backtester.py`, `python/web_server.py`)
+- `backtest_decision_log` now runs `dedupe_decision_entries()` before taking the most-recent window: entries for one ticker from the same session (same `session_id`, or the same exact timestamp) that point in opposite directions (e.g. HOLD + TRIM) are excluded, and one entry per (date, ticker, action) is kept. The result reports `duplicates_removed`, `conflicting_sessions` and `conflicts_excluded`. On the live log: 34 entries → 21 (11 duplicates, the 2026-11-27 UMAC HOLD+TRIM reply excluded).
+- `extract_chat_recommendations` drops every bullet for a ticker that one reply both holds/buys and trims/sells, so self-contradictory calls are neither logged nor armed as triggers; the server logs a warning naming the ticker and actions.
+
+### Governance: Owner-applied rule amendments no longer fail the stage gate (`scripts/stage_gate.py`)
+- `check_protected_assets` exempts `gem_trading_rules/rules.md` only when the working file equals HEAD plus a replay (via `build_rules_with_amendment`) of every Owner-applied amendment recorded in `context/improvement_proposals.json`, byte-for-byte apart from line endings. Any other edit, amendment text differing from what was approved, or a missing approval record still blocks; other Protocol 06 assets are never exempted. Exemptions print as `[EXEMPT]` in the gate summary.
+
 ### Fix: AI Council quick-prompt chips hidden off-screen (`static/modern_ui.js`)
 - The chip bar was a single no-wrap row with a hidden scrollbar: in the 560px docked panel only News Scan, Market Analysis and Audit Portfolio were visible (473px bar, 971px of chips), so **Risk Regime**, **Deep Dive Watchlist** and **Review Log** could not be found. Chips now wrap onto a second row (gap 8px, chip padding 6px 12px). Bumped `modern_ui.js` to `v=18.72`.
 
