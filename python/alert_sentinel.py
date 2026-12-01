@@ -46,7 +46,13 @@ DEFAULT_GEMINI_FREE_MODEL_CHAIN: List[str] = [
     "gemini-3.6-flash",
     "gemini-2.5-flash",
 ]
-DEFAULT_ANTIGRAVITY_FALLBACK_MODEL = "gemini-3.8-flash-low"
+DEFAULT_ANTIGRAVITY_FALLBACK_MODEL = "gemini-4-hydrogen-low"
+_RETIRED_ANTIGRAVITY_MODEL_MAP: Dict[str, str] = {
+    "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-medium": "gemini-4-hydrogen-medium",
+    "gemini-3.8-flash-low": "gemini-4-hydrogen-low",
+    "gemini-3.8-flash": "gemini-4-hydrogen-low",
+}
 DEFAULT_SENTINEL_CONFIG_PATH = os.path.join("cache", "alert_sentinel_config.json")
 
 VALID_PROVIDERS = {"deterministic", "gemini_free", "auto", "antigravity"}
@@ -624,7 +630,8 @@ class AlertSentinel:
                 if cleaned:
                     self._config["model_chain"] = cleaned[:8]
             if "antigravity_model" in updates and str(updates["antigravity_model"]).strip():
-                self._config["antigravity_model"] = str(updates["antigravity_model"]).strip()
+                raw_ag = str(updates["antigravity_model"]).strip()
+                self._config["antigravity_model"] = _RETIRED_ANTIGRAVITY_MODEL_MAP.get(raw_ag.lower(), raw_ag)
             if persist:
                 self._persist_config()
             return dict(self._config)

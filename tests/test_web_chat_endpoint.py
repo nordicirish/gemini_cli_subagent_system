@@ -50,8 +50,49 @@ from persistence import (
 )
 
 
-class TestWebChatEndpointModelAndSessionIntegrity(unittest.TestCase):
+class _IsolatedChatTestMixin:
+    """Provides isolated JSON persistence and a valid baseline snapshot when context/gem.db is absent (e.g., git worktrees)."""
+
+    def _setup_isolated_chat_env(self):
+        self._isolated_tmp = tempfile.TemporaryDirectory()
+        ctx_dir = os.path.join(self._isolated_tmp.name, "context")
+        os.makedirs(ctx_dir, exist_ok=True)
+        seed_ssot = {
+            "portfolio_snapshot": [{"ticker": "SPY", "shares": "10.0000", "wac": "500.0000"}],
+            "unallocated_cash_eur": "1000.00",
+            "unallocated_cash_usd": "1080.00",
+            "watched_tickers": ["SPY", "NVDA"],
+        }
+        with open(os.path.join(ctx_dir, "ssot.json"), "w", encoding="utf-8") as f:
+            json.dump(seed_ssot, f)
+        with open(os.path.join(ctx_dir, "trade_lessons.json"), "w", encoding="utf-8") as f:
+            json.dump([], f)
+        with open(os.path.join(ctx_dir, "decision_log.json"), "w", encoding="utf-8") as f:
+            json.dump([], f)
+        configure_persistence(backend="json", base_dir=self._isolated_tmp.name)
+        self._orig_global_snapshot = fetch_stocks.get_global_state_snapshot()
+        if not self._orig_global_snapshot.get("financial_state_valid"):
+            ssot_data = get_persistence_service().get_ssot_data()
+            fetch_stocks.publish_global_state_snapshot(
+                {
+                    "_meta": {"reliability": "High", "cycle_id": "isolated-fixture"},
+                    "timestamp": "2026-11-16T12:00:00",
+                    "status": "OPEN",
+                    "financial_state_valid": True,
+                    "local_storage_state": ssot_data,
+                    "tickers": [],
+                }
+            )
+
+    def _teardown_isolated_chat_env(self):
+        fetch_stocks.publish_global_state_snapshot(self._orig_global_snapshot)
+        reset_persistence_service()
+        self._isolated_tmp.cleanup()
+
+
+class TestWebChatEndpointModelAndSessionIntegrity(_IsolatedChatTestMixin, unittest.TestCase):
     def setUp(self):
+        self._setup_isolated_chat_env()
         self._orig_model = web_server.ORCHESTRATOR_MODEL
         self._orig_session = web_server.global_chat_session
         web_server.cancel_event.clear()
@@ -60,6 +101,7 @@ class TestWebChatEndpointModelAndSessionIntegrity(unittest.TestCase):
         web_server.ORCHESTRATOR_MODEL = self._orig_model
         web_server.global_chat_session = self._orig_session
         web_server.cancel_event.clear()
+        self._teardown_isolated_chat_env()
 
     def test_create_new_session_initializes_with_orchestrator_model(self):
         """create_new_session initializes session using authoritative ORCHESTRATOR_MODEL without dynamic overrides."""
@@ -76,7 +118,7 @@ class TestWebChatEndpointModelAndSessionIntegrity(unittest.TestCase):
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
     def test_chat_endpoint_primary_success_reports_fallback_false(self, mock_dispatch, mock_charts):
         """When primary dispatch succeeds, response contains fallback_occurred: False and model is unchanged."""
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         mock_dispatch.return_value = {
             "status": "completed",
             "response": "Market regime is currently NEUTRAL with low dealer gamma.",
@@ -89,15 +131,15 @@ class TestWebChatEndpointModelAndSessionIntegrity(unittest.TestCase):
         self.assertEqual(res["status"], "success")
         self.assertEqual(res["response"], "Market regime is currently NEUTRAL with low dealer gamma.")
         self.assertFalse(res["fallback_occurred"])
-        self.assertEqual(res["model"], "gemini-3.8-flash-high")
-        self.assertEqual(res["active_model"], "gemini-3.8-flash-high")
+        self.assertEqual(res["model"], "gemini-4-hydrogen-high")
+        self.assertEqual(res["active_model"], "gemini-4-hydrogen-high")
         self.assertEqual(mock_dispatch.call_count, 1)
 
     @patch("web_server.get_chart_parts", return_value=([], []))
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
     def test_chat_endpoint_dispatch_failure_preserves_model_and_session(self, mock_dispatch, mock_charts):
         """When dispatch fails, error is returned, model is NOT dynamically mutated, and session is NOT replaced."""
-        initial_model = "gemini-3.8-flash-high"
+        initial_model = "gemini-4-hydrogen-high"
         web_server.ORCHESTRATOR_MODEL = initial_model
         initial_session = web_server.global_chat_session
 
@@ -123,7 +165,7 @@ class TestWebChatEndpointModelAndSessionIntegrity(unittest.TestCase):
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
     def test_chat_endpoint_halts_dispatch_when_financial_state_is_degraded(self, mock_dispatch, mock_charts):
         """When daemon financial state is degraded, chat endpoint aborts dispatch with controlled error."""
-        initial_model = "gemini-3.8-flash-high"
+        initial_model = "gemini-4-hydrogen-high"
         web_server.ORCHESTRATOR_MODEL = initial_model
         initial_session = web_server.global_chat_session
 
@@ -748,8 +790,9 @@ class TestDaemonExecutionPathPersistenceIntegrity(unittest.TestCase):
         self.assertIsNotNone(out["local_storage_state"])
 
 
-class TestStage332ContextAndTokenEfficiency(unittest.TestCase):
+class TestStage332ContextAndTokenEfficiency(_IsolatedChatTestMixin, unittest.TestCase):
     def setUp(self):
+        self._setup_isolated_chat_env()
         self._orig_model = web_server.ORCHESTRATOR_MODEL
         self._orig_session = web_server.global_chat_session
         self._orig_hydrated = web_server._session_hydrated
@@ -761,6 +804,7 @@ class TestStage332ContextAndTokenEfficiency(unittest.TestCase):
         web_server._session_hydrated = self._orig_hydrated
         web_server.framework.reset_turn_usage()
         web_server.cancel_event.clear()
+        self._teardown_isolated_chat_env()
 
     @patch("web_server.get_chart_parts", return_value=([], []))
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
@@ -902,8 +946,9 @@ class _ObservedRLock:
         return False
 
 
-class TestStage333ChatLatencyAndUxCleanup(unittest.TestCase):
+class TestStage333ChatLatencyAndUxCleanup(_IsolatedChatTestMixin, unittest.TestCase):
     def setUp(self):
+        self._setup_isolated_chat_env()
         self._orig_model = web_server.ORCHESTRATOR_MODEL
         self._orig_session = web_server.global_chat_session
         self._orig_hydrated = web_server._session_hydrated
@@ -922,6 +967,7 @@ class TestStage333ChatLatencyAndUxCleanup(unittest.TestCase):
         web_server.framework.gemini_subscription_linked = self._orig_sub_linked
         web_server.active_model_warning = self._orig_warning
         self._reset_turn_registry()
+        self._teardown_isolated_chat_env()
 
     def _reset_turn_registry(self):
         web_server.cancel_event.clear()
@@ -1383,7 +1429,7 @@ const sandbox = {
             });
         }
         if (url === '/api/list_models') {
-            return Promise.resolve({ json: async () => ({ status: 'success', models: [], current_model: 'gemini-3.8-flash-high' }) });
+            return Promise.resolve({ json: async () => ({ status: 'success', models: [], current_model: 'gemini-4-hydrogen-high' }) });
         }
         if (url === '/api/watchlist' || url === '/api/tickers') {
             return Promise.resolve({ json: async () => ([]) });
@@ -1412,11 +1458,11 @@ const mixedUsage = {
     is_estimated: true,
     token_accounting_mode: 'mixed_estimated_and_measured',
 };
-const mixedCost = chatUI.calculateCost(mixedUsage, 'gemini-3.8-flash-high');
+const mixedCost = chatUI.calculateCost(mixedUsage, 'gemini-4-hydrogen-high');
 const expectedMixedCost = (240 * 0.075 + 120 * 0.30) / 1000000;
 assert(Math.abs(mixedCost - expectedMixedCost) < 1e-12, `Expected mixed cost ${expectedMixedCost}, got ${mixedCost}`);
 
-chatUI.appendMessage('ai', 'Mixed reply', false, mixedCost, mixedUsage, 'gemini-3.8-flash-high');
+chatUI.appendMessage('ai', 'Mixed reply', false, mixedCost, mixedUsage, 'gemini-4-hydrogen-high');
 const lastMsg = elementsById['chat-messages'].children.slice(-1)[0];
 assert(!lastMsg.children.find(c => c.className === 'cost-estimator'), 'Cost estimator badge must be omitted');
 
@@ -1427,7 +1473,7 @@ const implicitMixed = {
     actual_candidates_tokens: 60,
     estimated_candidates_tokens: 10,
 };
-const implicitCost = chatUI.calculateCost(implicitMixed, 'gemini-3.8-flash-high');
+const implicitCost = chatUI.calculateCost(implicitMixed, 'gemini-4-hydrogen-high');
 const expectedImplicitCost = (150 * 0.075 + 70 * 0.30) / 1000000;
 assert(Math.abs(implicitCost - expectedImplicitCost) < 1e-12);
 
@@ -1444,7 +1490,7 @@ const estOnlyUsage = {
     is_estimated: true,
     token_accounting_mode: 'heuristic_estimate',
 };
-chatUI.appendMessage('ai', 'Est reply', false, 0.0001, estOnlyUsage, 'gemini-3.8-flash-high');
+chatUI.appendMessage('ai', 'Est reply', false, 0.0001, estOnlyUsage, 'gemini-4-hydrogen-high');
 const estMsg = elementsById['chat-messages'].children.slice(-1)[0];
 assert(!estMsg.children.find(c => c.className === 'cost-estimator'), 'Heuristic cost estimator badge must be omitted');
 
@@ -1504,7 +1550,7 @@ assert(!estMsg.children.find(c => c.className === 'cost-estimator'), 'Heuristic 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
 
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -1590,7 +1636,7 @@ assert(!estMsg.children.find(c => c.className === 'cost-estimator'), 'Heuristic 
             )
 
         self.assertEqual(turn1_out["res"]["status"], "success")
-        self.assertEqual(turn1_observations["model"], "gemini-3.8-flash-high")
+        self.assertEqual(turn1_observations["model"], "gemini-4-hydrogen-high")
         self.assertTrue(turn1_observations["free_tier_only"])
         self.assertFalse(turn1_observations["sub_linked"])
         self.assertIs(turn1_observations["session"], initial_session)
@@ -1612,7 +1658,7 @@ assert(!estMsg.children.find(c => c.className === 'cost-estimator'), 'Heuristic 
     def test_set_model_rolls_back_policy_and_session_when_session_creation_fails(self):
         """Session creation failure inside set_model rolls back model, flags, hydration, warning, and session."""
         initial_session = MagicMock(name="IntactSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -1636,7 +1682,7 @@ assert(!estMsg.children.find(c => c.className === 'cost-estimator'), 'Heuristic 
                     }
                 )
 
-        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-3.8-flash-high")
+        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-4-hydrogen-high")
         self.assertTrue(web_server.framework.free_tier_only)
         self.assertFalse(web_server.framework.gemini_subscription_linked)
         self.assertIs(web_server.global_chat_session, initial_session)
@@ -1835,7 +1881,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
         """set_model updates GEMINI_SUBSCRIPTION_LINKED via atomic_update_json without mutating input dict or unrelated keys."""
         initial_config = {
             "GEMINI_SUBSCRIPTION_LINKED": False,
-            "ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high",
+            "ANTIGRAVITY_MODEL_PRO": "gemini-4-hydrogen-high",
             "WATCHLIST": ["SPY", "NVDA"],
             "SCOUT_TICKER_MAP": {"AI": ["NVDA", "AMD"]},
             "NESTED_SETTINGS": {"retry": 3, "flags": ["alpha", "beta"]},
@@ -1844,7 +1890,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -1893,7 +1939,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
         persisted = json.loads(self._read_temp_config_bytes().decode("utf-8"))
         self.assertTrue(persisted["GEMINI_SUBSCRIPTION_LINKED"])
-        self.assertEqual(persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-3.8-flash-high")
+        self.assertEqual(persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-4-hydrogen-high")
         self.assertEqual(persisted["WATCHLIST"], ["SPY", "NVDA"])
         self.assertEqual(persisted["SCOUT_TICKER_MAP"], {"AI": ["NVDA", "AMD"]})
         self.assertEqual(persisted["NESTED_SETTINGS"], {"retry": 3, "flags": ["alpha", "beta"]})
@@ -1903,13 +1949,13 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
     def test_set_model_persistence_failure_rolls_back_all_in_memory_state_and_reraises(self):
         """Persistence failure after in-memory transition propagates exception and restores all 6 state fields."""
-        initial_config = {"GEMINI_SUBSCRIPTION_LINKED": False, "ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high"}
+        initial_config = {"GEMINI_SUBSCRIPTION_LINKED": False, "ANTIGRAVITY_MODEL_PRO": "gemini-4-hydrogen-high"}
         original_bytes = json.dumps(initial_config, indent=2).encode("utf-8")
         self._write_temp_config_bytes(original_bytes)
 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -1951,7 +1997,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
         self.assertFalse(transition_observed["hydrated"])
         self.assertEqual(transition_observed["warning"], "new-warning")
 
-        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-3.8-flash-high")
+        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-4-hydrogen-high")
         self.assertTrue(web_server.framework.free_tier_only)
         self.assertFalse(web_server.framework.gemini_subscription_linked)
         self.assertIs(web_server.global_chat_session, initial_session)
@@ -1966,7 +2012,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -1987,7 +2033,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
                 )
 
         self.assertIn("Failed to parse existing JSON file", str(ctx.exception))
-        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-3.8-flash-high")
+        self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-4-hydrogen-high")
         self.assertTrue(web_server.framework.free_tier_only)
         self.assertFalse(web_server.framework.gemini_subscription_linked)
         self.assertIs(web_server.global_chat_session, initial_session)
@@ -2003,7 +2049,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
                 initial_session = MagicMock(name="InitialSession")
                 recalibrated_session = MagicMock(name="RecalibratedSession")
-                web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+                web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
                 web_server.framework.free_tier_only = True
                 web_server.framework.gemini_subscription_linked = False
                 web_server.global_chat_session = initial_session
@@ -2024,7 +2070,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
                         )
 
                 self.assertIn("Configuration must be a JSON object", str(ctx.exception))
-                self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-3.8-flash-high")
+                self.assertEqual(web_server.ORCHESTRATOR_MODEL, "gemini-4-hydrogen-high")
                 self.assertTrue(web_server.framework.free_tier_only)
                 self.assertFalse(web_server.framework.gemini_subscription_linked)
                 self.assertIs(web_server.global_chat_session, initial_session)
@@ -2042,7 +2088,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session
@@ -2078,12 +2124,12 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
         """Concurrent atomic_update_json and set_model updates serialize under FileLock without losing unrelated fields."""
         initial_config = {
             "GEMINI_SUBSCRIPTION_LINKED": False,
-            "ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high",
+            "ANTIGRAVITY_MODEL_PRO": "gemini-4-hydrogen-high",
             "CONCURRENT_KEY": "initial",
         }
         self._write_temp_config_bytes(json.dumps(initial_config, indent=2).encode("utf-8"))
 
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = MagicMock(name="InitialSession")
@@ -2147,7 +2193,7 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
         persisted = json.loads(self._read_temp_config_bytes().decode("utf-8"))
         self.assertTrue(persisted["GEMINI_SUBSCRIPTION_LINKED"])
         self.assertEqual(persisted["CONCURRENT_KEY"], "updated_by_worker")
-        self.assertEqual(persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-3.8-flash-high")
+        self.assertEqual(persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-4-hydrogen-high")
 
         # Multi-threaded concurrent stress: distinct unrelated keys + set_model updates
         stress_errors = []
@@ -2200,20 +2246,20 @@ class TestStage35ConfigPersistenceAndMutationBoundary(unittest.TestCase):
         self.assertEqual(final_persisted["WORKER_0"], 4)
         self.assertEqual(final_persisted["WORKER_1"], 4)
         self.assertEqual(final_persisted["CONCURRENT_KEY"], "updated_by_worker")
-        self.assertEqual(final_persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-3.8-flash-high")
+        self.assertEqual(final_persisted["ANTIGRAVITY_MODEL_PRO"], "gemini-4-hydrogen-high")
         self.assertIsInstance(final_persisted["GEMINI_SUBSCRIPTION_LINKED"], bool)
 
     def test_set_model_does_not_recreate_config_deleted_before_lock_acquisition(self):
         """If config.json is deleted while set_model waits for FileLock, recheck skips update without recreating it."""
         initial_config = {
             "GEMINI_SUBSCRIPTION_LINKED": False,
-            "ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high",
+            "ANTIGRAVITY_MODEL_PRO": "gemini-4-hydrogen-high",
         }
         self._write_temp_config_bytes(json.dumps(initial_config, indent=2).encode("utf-8"))
 
         initial_session = MagicMock(name="InitialSession")
         recalibrated_session = MagicMock(name="RecalibratedSession")
-        web_server.ORCHESTRATOR_MODEL = "gemini-3.8-flash-high"
+        web_server.ORCHESTRATOR_MODEL = "gemini-4-hydrogen-high"
         web_server.framework.free_tier_only = True
         web_server.framework.gemini_subscription_linked = False
         web_server.global_chat_session = initial_session

@@ -515,7 +515,7 @@ const ModernChat = {
             if (data.status === 'success') {
                 this.showModelWarning(data.warning);
                 const currentModel = this.modelSelector.value;
-                const activeModel = data.current_model || currentModel || 'gemini-2.5-flash';
+                const activeModel = data.current_model || currentModel || 'gemini-4-hydrogen-high';
                 this.modelSelector.innerHTML = '';
                 
                 const includePaidToggle = this.paidTiersToggle ? this.paidTiersToggle.checked : false;
@@ -1591,7 +1591,7 @@ const ModernChat = {
             inputPrice = 1.25 / 1000000;
             cachePrice = 0.31 / 1000000;
             outputPrice = 5.00 / 1000000;
-        } else if (model.includes('flash') || model.includes('gemma')) {
+        } else if (model.includes('hydrogen') || model.includes('flash') || model.includes('gemma')) {
             inputPrice = 0.075 / 1000000;
             cachePrice = 0.01875 / 1000000;
             outputPrice = 0.30 / 1000000;

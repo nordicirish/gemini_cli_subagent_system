@@ -286,13 +286,36 @@ types = SimpleNamespace(Part=Part)
 # ---------------------------------------------------------------------------
 # Antigravity App Agent Runtime (Local agy CLI integration)
 # ---------------------------------------------------------------------------
+DEFAULT_MODEL_PRO = "gemini-4-hydrogen-high"
+DEFAULT_MODEL_FLASH = "gemini-4-hydrogen-low"
+DEFAULT_MODEL_GEMMA = "gemini-4-hydrogen-low"
+DEFAULT_MODEL_THINKING = "gemini-4-hydrogen-high"
+
+RETIRED_ANTIGRAVITY_MODEL_MAP: Dict[str, str] = {
+    "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-medium": "gemini-4-hydrogen-medium",
+    "gemini-3.8-flash-low": "gemini-4-hydrogen-low",
+    "gemini-3.8-flash": "gemini-4-hydrogen-low",
+}
+
+
+def normalize_antigravity_model(model_name: Optional[str]) -> Optional[str]:
+    """Maps retired Antigravity Flash model IDs to their Gemini 4 Hydrogen equivalents."""
+    if not isinstance(model_name, str):
+        return None
+    cleaned = model_name.strip()
+    if not cleaned:
+        return None
+    return RETIRED_ANTIGRAVITY_MODEL_MAP.get(cleaned.lower(), cleaned)
+
+
 class AntigravityResponse:
     def __init__(
         self,
         text: str,
         prompt_tokens: int = 0,
         candidate_tokens: int = 0,
-        model_name: str = "gemini-3.8-flash",
+        model_name: str = DEFAULT_MODEL_FLASH,
         is_estimated: bool = True,
         token_accounting_mode: Optional[str] = None,
     ):
@@ -674,9 +697,6 @@ DEFAULT_ANTIGRAVITY_MODELS: List[Dict[str, str]] = [
     {"name": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)", "provider": "antigravity"},
     {"name": "gemini-pro-orchestrator", "label": "Orchestrator (Carbon)", "provider": "antigravity"},
     {"name": "gemini-pro-orchestrator-argon", "label": "Orchestrator (Argon)", "provider": "antigravity"},
-    {"name": "gemini-3.8-flash-high", "label": "Gemini 3.8 Flash (High)", "provider": "antigravity"},
-    {"name": "gemini-3.8-flash-medium", "label": "Gemini 3.8 Flash (Medium)", "provider": "antigravity"},
-    {"name": "gemini-3.8-flash-low", "label": "Gemini 3.8 Flash (Low)", "provider": "antigravity"},
     {"name": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)", "provider": "antigravity"},
     {"name": "claude-opus-5-5-medium", "label": "Claude Opus 5.5 (Medium)", "provider": "antigravity"},
     {"name": "claude-opus-5-5-low", "label": "Claude Opus 5.5 (Low)", "provider": "antigravity"},
@@ -1078,12 +1098,13 @@ class AntigravityAgentRunner:
             raise RuntimeError("Operation cancelled by user.")
 
         # Map execution mode to Antigravity model tiers unless explicitly overridden
-        if isinstance(model_name, str) and model_name.strip():
-            model = model_name.strip()
+        resolved_model = normalize_antigravity_model(model_name)
+        if resolved_model:
+            model = resolved_model
         elif mode in ("PRO", "THINKING"):
-            model = "gemini-3.8-flash-high"
+            model = DEFAULT_MODEL_PRO
         else:
-            model = "gemini-3.8-flash-low"
+            model = DEFAULT_MODEL_FLASH
 
         # Output-formatting instruction (NOT a security control).
         # Actual execution restrictions are enforced by CLI flags (--sandbox,
@@ -1505,23 +1526,17 @@ llm_logger.propagate = False
 # ---------------------------------------------------------------------------
 # Model definitions — Antigravity Native Engine
 # ---------------------------------------------------------------------------
-DEFAULT_MODEL_PRO = "gemini-3.8-flash-high"
-DEFAULT_MODEL_FLASH = "gemini-3.8-flash-low"
-DEFAULT_MODEL_GEMMA = "gemini-3.8-flash-low"
-DEFAULT_MODEL_THINKING = "gemini-3.8-flash-high"
-
 MODEL_MAPPING = {
     "PRO":      [
         "gemini-4-neon-high",
         "gemini-4-hydrogen-high",
         "gemini-4-argon-high",
         "gemini-4-carbon-high",
-        "gemini-3.8-flash-high",
     ],
-    "FLASH":    ["gemini-3.8-flash-low"],
-    "GEMMA":    ["gemini-3.8-flash-low"],
-    "THINKING": ["gemini-3.8-flash-high"],
-    "FAST":     ["gemini-3.8-flash-low"],
+    "FLASH":    [DEFAULT_MODEL_FLASH],
+    "GEMMA":    [DEFAULT_MODEL_GEMMA],
+    "THINKING": [DEFAULT_MODEL_THINKING],
+    "FAST":     [DEFAULT_MODEL_FLASH],
 }
 
 CACHE_VERSION = "GEM_CACHE_v11.56-Pure-Antigravity-Sync"
@@ -1593,8 +1608,9 @@ class AgentFramework:
         return chart_parts
 
     def _resolve_orchestrator(self) -> str:
-        """Returns the primary Antigravity Orchestrator model."""
-        return self._local_config.get("ANTIGRAVITY_MODEL_PRO", "gemini-3.8-flash-high")
+        """Returns the primary Antigravity Orchestrator model, upgrading retired Flash IDs."""
+        configured = normalize_antigravity_model(self._local_config.get("ANTIGRAVITY_MODEL_PRO"))
+        return configured or DEFAULT_MODEL_PRO
 
     def _minify_payload(self, text: str) -> str:
         # Strip HTML/Markdown comments
@@ -1804,7 +1820,10 @@ class AgentFramework:
             self.log("[Framework] Cancel signal active before starting call.")
             raise RuntimeError("Operation cancelled by user.")
 
-        target_model = model_name or ("gemini-3.8-flash-high" if mode in ("PRO", "THINKING") else "gemini-3.8-flash-low")
+        resolved_override = normalize_antigravity_model(model_name)
+        target_model = resolved_override or (
+            DEFAULT_MODEL_PRO if mode in ("PRO", "THINKING") else DEFAULT_MODEL_FLASH
+        )
         self.log(f"[Antigravity App Agent] Delegating turn with model: {target_model} (mode: {mode})...")
         start_time = time.time()
         handshake_cfg = SimpleNamespace(system_instruction=instruction) if instruction else None
@@ -1818,8 +1837,8 @@ class AgentFramework:
             }
             if timeout is not None:
                 run_kwargs["timeout"] = timeout
-            if model_name is not None:
-                run_kwargs["model_name"] = model_name
+            if resolved_override is not None:
+                run_kwargs["model_name"] = resolved_override
             resp = eff_runner.run_prompt(prompt, **run_kwargs)
             elapsed = time.time() - start_time
             self._log_handshake("RESPONSE", target_model, "Antigravity Local", prompt, handshake_cfg, response=resp, latency=elapsed)

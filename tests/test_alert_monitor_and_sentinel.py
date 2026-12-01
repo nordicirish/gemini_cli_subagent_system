@@ -485,7 +485,7 @@ class TestAlertSentinelFallbackAndPrivacy(unittest.TestCase):
 
         self.assertEqual(res["status"], "OK")
         self.assertEqual(res["provider_used"], "antigravity")
-        self.assertEqual(ag_calls, ["gemini-3.8-flash-low"])
+        self.assertEqual(ag_calls, ["gemini-4-hydrogen-low"])
         self.assertTrue(status["api_key_configured"])
         self.assertNotIn("super-secret-value-123", json.dumps(status))
 
@@ -495,9 +495,14 @@ class TestAlertSentinelFallbackAndPrivacy(unittest.TestCase):
         with patch("agent_framework.AntigravityAgentRunner") as mock_runner_cls:
             mock_runner = mock_runner_cls.return_value
             mock_runner.run_prompt.return_value = SimpleNamespace(text='{"triggers": []}')
-            out = alert_sentinel._default_invoke_antigravity("gemini-3.8-flash-low", "Check NVDA")
+            out = alert_sentinel._default_invoke_antigravity("gemini-4-hydrogen-low", "Check NVDA")
         self.assertEqual(out, '{"triggers": []}')
-        mock_runner.run_prompt.assert_called_once_with("Check NVDA", mode="FAST", model_name="gemini-3.8-flash-low")
+        mock_runner.run_prompt.assert_called_once_with("Check NVDA", mode="FAST", model_name="gemini-4-hydrogen-low")
+        sentinel = AlertSentinel(alert_monitor=self.monitor, config_path=self.cfg_path)
+        self.assertEqual(
+            sentinel.update_config({"antigravity_model": "gemini-3.8-flash-low"}, persist=False)["antigravity_model"],
+            "gemini-4-hydrogen-low",
+        )
 
     def test_deterministic_provider_arms_key_level_and_peak_triggers_without_llm(self):
         llm_calls = []

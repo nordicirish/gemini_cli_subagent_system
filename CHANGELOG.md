@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Antigravity Model Tier Migration: Retired Flash → Gemini 4 Hydrogen (`python/agent_framework.py`, `python/alert_sentinel.py`, `static/modern_ui.js`)
+- Migrated local `agy.exe` model tier defaults from retired `gemini-3.8-flash*` IDs to Gemini 4 Hydrogen (`gemini-4-hydrogen-high` for `PRO`/`THINKING`/Orchestrator default; `gemini-4-hydrogen-low` for `FAST`/`FLASH`/`GEMMA` and `AlertSentinel` Antigravity fallback).
+- Added automatic in-memory normalization of legacy `gemini-3.8-flash*` model overrides to their `gemini-4-hydrogen-*` equivalents across `AgentFramework`, `AntigravityAgentRunner`, and `AlertSentinel`.
+- Removed retired `gemini-3.8-flash-*` entries from `DEFAULT_ANTIGRAVITY_MODELS` and `MODEL_MAPPING`, and updated UI fallback/cost classification (`static/modern_ui.js`, bumped to `v=18.71` in `static/index.html`) and demo screenshot mocks (`scripts/capture_demo_screenshot.js`).
+
 ### Tooling: demo-data dashboard screenshots (`scripts/capture_demo_screenshot.js`)
 - New zero-dependency Node script that captures the real dashboard UI with the AI Council docked, using only made-up demo data. A private `127.0.0.1` server serves `static/` and answers `/api/*` from an in-script demo map, and headless Edge/Chrome is driven over the DevTools protocol. It never touches the running app, the database or real holdings.
 - `node scripts/capture_demo_screenshot.js [--out file.png] [--scale 1|2] [--width 1440 --height 900]`. The default output is the gitignored `.agents/state/screenshots/demo-ai-council.png` at 2880×1800. Used for the rogergraham.fi portfolio cover; the 1.5:1 cover recipe is in the script header.

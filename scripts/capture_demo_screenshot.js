@@ -107,8 +107,8 @@ function buildDemoApi() {
         '/api/scout_sectors': [],
         '/api/scout_config': { limit: 5, max_rsi: 70 },
         '/api/list_models': {
-            status: 'success', current_model: 'gemini-3.8-flash-high',
-            models: [{ name: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)', provider: 'antigravity' }],
+            status: 'success', current_model: 'gemini-4-hydrogen-high',
+            models: [{ name: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', provider: 'antigravity' }],
         },
         '/api/data': {
             status: 'OPEN', timestamp: now,
@@ -230,7 +230,7 @@ async function main() {
                 if (!ui) return 'chatUI not found';
                 ui.show();
                 ui.appendMessage('user', 'Review my portfolio before the FOMC decision.', false);
-                ui.appendMessage('ai', ${JSON.stringify(DEMO_COUNCIL_REPLY)}, false, 0, null, 'gemini-3.8-flash-high');
+                ui.appendMessage('ai', ${JSON.stringify(DEMO_COUNCIL_REPLY)}, false, 0, null, 'gemini-4-hydrogen-high');
                 await new Promise((r) => setTimeout(r, 800));
                 const replies = document.querySelectorAll('.modern-message.ai');
                 if (replies.length) replies[replies.length - 1].scrollIntoView({ block: 'start' });

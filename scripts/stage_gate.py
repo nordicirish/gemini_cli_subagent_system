@@ -415,8 +415,19 @@ def run_stage_gate(
             tests_ok = False
 
     node_bin = shutil.which("node")
-    has_jsdom = (root / "node_modules" / "jsdom").is_dir()
+    node_modules_dir = root / "node_modules"
+    if not (node_modules_dir / "jsdom").is_dir():
+        common_proc = _run(["git", "rev-parse", "--git-common-dir"], root, timeout=10)
+        if common_proc.returncode == 0 and common_proc.stdout.strip():
+            cand_nm = (root / common_proc.stdout.strip()).resolve().parent / "node_modules"
+            if (cand_nm / "jsdom").is_dir():
+                node_modules_dir = cand_nm
+    has_jsdom = (node_modules_dir / "jsdom").is_dir()
     if js_scripts and node_bin and has_jsdom:
+        js_env = dict(os.environ)
+        if node_modules_dir != (root / "node_modules"):
+            existing_np = js_env.get("NODE_PATH", "")
+            js_env["NODE_PATH"] = f"{node_modules_dir}{os.pathsep}{existing_np}" if existing_np else str(node_modules_dir)
         for script_rel in js_scripts:
             script_path = root / script_rel
             if not script_path.is_file():
@@ -424,7 +435,7 @@ def run_stage_gate(
             cmd = [node_bin, str(script_path)]
             if script_rel.endswith("sanitize_chat_html.test.js"):
                 cmd.append(str(root / "static" / "modern_ui.js"))
-            proc = _run(cmd, root, timeout=120)
+            proc = _run(cmd, root, env=js_env, timeout=120)
             command_results.append(
                 {
                     "name": Path(script_rel).name,

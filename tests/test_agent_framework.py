@@ -890,6 +890,58 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
             self.assertNotIn("GEMMA (Gemma4 via Cloud)", txt, f"Stale GEMMA ref in {rel_path}")
             self.assertNotIn("Gemini 3.8 Flash Extended", txt, f"Stale Gemini 3.8 ref in {rel_path}")
 
+    def test_hydrogen_tier_defaults_and_retired_flash_normalization(self):
+        """Antigravity runtime defaults to Gemini 4 Hydrogen and upgrades retired 3.8 Flash IDs."""
+        self.assertEqual(agent_framework.DEFAULT_MODEL_PRO, "gemini-4-hydrogen-high")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_THINKING, "gemini-4-hydrogen-high")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_FLASH, "gemini-4-hydrogen-low")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_GEMMA, "gemini-4-hydrogen-low")
+
+        default_names = [m["name"] for m in agent_framework.DEFAULT_ANTIGRAVITY_MODELS]
+        self.assertFalse(any("gemini-3.8-flash" in n for n in default_names))
+        for tier_models in agent_framework.MODEL_MAPPING.values():
+            self.assertFalse(any("gemini-3.8-flash" in m for m in tier_models))
+
+        runner = AntigravityAgentRunner(agy_path="mock_agy.exe")
+        captured_cmds = []
+
+        def fake_popen(cmd, **kwargs):
+            captured_cmds.append(list(cmd))
+            proc = MagicMock()
+            proc.pid = 77777
+            proc.returncode = 0
+            proc.poll.return_value = 0
+            proc.communicate.return_value = ("Hydrogen response", "")
+            return proc
+
+        with patch("agent_framework.subprocess.Popen", side_effect=fake_popen), \
+             patch("agent_framework._cleanup_subprocess"):
+            for mode in ("PRO", "THINKING", "FAST", "FLASH", "GEMMA"):
+                runner.run_prompt("Check SPY", mode=mode)
+            runner.run_prompt("Check SPY", model_name="gemini-3.8-flash-low")
+            runner.run_prompt("Check SPY", model_name="gemini-3.8-flash-medium")
+            runner.run_prompt("Check SPY", model_name="gemini-3.8-flash-high")
+
+        chosen = [cmd[cmd.index("--model") + 1] for cmd in captured_cmds]
+        self.assertEqual(
+            chosen,
+            [
+                "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-medium",
+                "gemini-4-hydrogen-high",
+            ],
+        )
+
+        self.framework._local_config = {}
+        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-high")
+        self.framework._local_config = {"ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high"}
+        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-high")
+
     def test_stage_a_bounded_prompt_hard_cap_and_orchestrator_telemetry(self):
         """Stage A: _build_bounded_prompt enforces <= max_bytes on huge prompts and create_chat_session records usage + Instruct Len."""
         huge_body = "X" * 120_000

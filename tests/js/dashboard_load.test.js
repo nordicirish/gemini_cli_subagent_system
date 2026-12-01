@@ -10,7 +10,9 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 
 const staticDir = process.argv[2] || path.join(__dirname, '..', '..', 'static');
 const read = (rel) => fs.readFileSync(rel, 'utf8');
-const nodeModules = path.join(__dirname, '..', '..', 'node_modules');
+const localNodeModules = path.join(__dirname, '..', '..', 'node_modules');
+const envNodePath = (process.env.NODE_PATH || '').split(path.delimiter).find((p) => p && fs.existsSync(p));
+const nodeModules = fs.existsSync(localNodeModules) ? localNodeModules : (envNodePath || localNodeModules);
 
 const API = {
     '/api/tickers': { tickers: ['NVDA'], macro: ['SPY', '^VIX'], macro_labels: { SPY: 'S&P 500', '^VIX': 'CBOE VIX' } },
@@ -810,7 +812,7 @@ async function main() {
         '### 🎯 Actionable Recommendations',
         '- **[LESSON] UMAC** — Tighten pre-PCE stop by 50%.',
         '- **[TRIGGER] NVDA** — Arm defensive support stop at $118.50.',
-    ].join('\n'), false, 0.05, { prompt_tokens: 100, candidates_tokens: 50 }, 'gemini-3.8-flash-high');
+    ].join('\n'), false, 0.05, { prompt_tokens: 100, candidates_tokens: 50 }, 'gemini-4-hydrogen-high');
     const latestChatMsg = [...window.document.querySelectorAll('.modern-message.ai')].slice(-1)[0];
     const saveLessonBtn = latestChatMsg.querySelector('.reco-action-btn.save-lesson');
     const armRecoBtn = latestChatMsg.querySelector('.reco-action-btn.arm-trigger');

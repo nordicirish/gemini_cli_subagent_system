@@ -109,6 +109,35 @@ def _clear_block_marker(marker: Path) -> None:
         pass
 
 
+def _resolve_gate_python(root: Path) -> str:
+    """Prefer the repo or parent git-worktree .venv interpreter over bare global Python."""
+    candidates = [
+        root / ".venv" / "Scripts" / "python.exe",
+        root / ".venv" / "bin" / "python",
+    ]
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            common_root = (root / proc.stdout.strip()).resolve().parent
+            candidates.extend([
+                common_root / ".venv" / "Scripts" / "python.exe",
+                common_root / ".venv" / "bin" / "python",
+            ])
+    except Exception:
+        pass
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return sys.executable
+
+
 def evaluate_stop_hook(raw_stdin: str = "", repo_root: Optional[Path] = None, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Evaluate Stop hook gate and return decision dict."""
     root = (repo_root or find_repo_root()).resolve()
@@ -160,7 +189,7 @@ def evaluate_stop_hook(raw_stdin: str = "", repo_root: Optional[Path] = None, en
 
     try:
         proc = subprocess.run(
-            [sys.executable, str(gate_script), "--fast", "--no-receipt", "--skip-pip-check"],
+            [_resolve_gate_python(root), str(gate_script), "--fast", "--no-receipt", "--skip-pip-check"],
             cwd=str(root),
             env=child_env,
             capture_output=True,
