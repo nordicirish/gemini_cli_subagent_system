@@ -2275,3 +2275,8 @@ Rules approved by the owner from Review Engine proposals. Where an amendment con
 - **Rule:** Deduplicate per-ticker decision_log entries by (date, ticker, action) before backtest aggregation and block conflicting simultaneous HOLD/TRIM emissions on the same ticker-session
 - **Justification:** 8 of 14 scored rows are UMAC duplicates, including simultaneous HOLD and TRIM at $9.57 on 2026-11-27.
 - **Source:** Review Engine proposal `imp-1a7c67c8d9fb`
+
+### [AMENDMENT A-2] NEW_RULE (ADD) — owner-approved 2026-12-01
+- **Rule:** Require non-null agreement_score_sa and single-action-per-ticker-per-session uniqueness in decision_log before emitting any HOLD or TRIM directive
+- **Justification:** 6 of 13 scored entries have agreement_score_sa: null and 2026-11-27 UMAC (turn-1795795640656-1-bmczgk) emitted conflicting HOLD and TRIM actions.
+- **Source:** Review Engine proposal `imp-578c2cc9a863`
