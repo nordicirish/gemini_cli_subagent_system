@@ -103,6 +103,57 @@ def _is_ticker_valid_and_fresh(row: Dict[str, Any]) -> bool:
     return price is not None and price > 0
 
 
+_VALUATION_FIELDS = (
+    "price",
+    "market_value_usd",
+    "market_value_eur",
+    "cost_basis_usd",
+    "unrealized_pnl_usd",
+    "unrealized_pnl_pct",
+)
+
+
+def _position_valuation(
+    sym: str,
+    pos: Dict[str, Any],
+    row: Dict[str, Any],
+    live_sizing: Dict[str, Any],
+    live_valid: bool,
+    eurusd_rate: Any,
+) -> Optional[Dict[str, Any]]:
+    """Display-only holding valuation that survives the closing bell.
+
+    Outside a live session the last quote is tagged HISTORICAL (or STALE when an after-hours
+    print is old), so `price`, `tranches` and everything the execution plan derives from them
+    stay None (fail closed). Holdings should still show what they are worth, so this values
+    them at the last known VALID/STALE quote and labels the basis. Nothing that sizes orders,
+    sets stops or fires alerts reads this block.
+    """
+    if live_valid:
+        basis = "LIVE"
+        sizing = live_sizing
+    else:
+        if not isinstance(row, dict) or row.get("price_validity") not in ("VALID", "STALE"):
+            return None
+        last_px = _safe_float(row.get("price"))
+        if last_px is None or last_px <= 0:
+            return None
+        basis = "LAST_CLOSE" if row.get("freshness") == "HISTORICAL" else "LAST_KNOWN"
+        sizing = compute_position_tranches(
+            ticker=sym,
+            shares_raw=pos.get("shares"),
+            wac_raw=pos.get("wac"),
+            price_raw=row.get("price"),
+            eurusd_rate_raw=eurusd_rate,
+        )
+    if sizing.get("price") is None:
+        return None
+    out = {k: sizing.get(k) for k in _VALUATION_FIELDS}
+    out["basis"] = basis
+    out["observation_time"] = row.get("observation_time") if isinstance(row, dict) else None
+    return out
+
+
 def _thaw(obj: Any) -> Any:
     """Deep-converts read-only snapshot containers to plain dict/list.
 
@@ -791,6 +842,7 @@ class AnalyticsEngine:
             tracker = self._get_tracker_snapshot(sym)
             mandates = self._evaluate_position_mandates(row, tracker, regime, market_status, now_ny)
             sizing["valid_telemetry"] = valid
+            sizing["valuation"] = _position_valuation(sym, pos, row, sizing, valid, eurusd_rate)
             sizing["triggered_mandates"] = mandates
             sizing["tracker"] = tracker
             sizing["dealer_posture"] = str(row.get("dealer_posture") or "NEUTRAL").strip().upper()

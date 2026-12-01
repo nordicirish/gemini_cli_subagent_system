@@ -4318,6 +4318,51 @@ header.glass-panel {
     color: var(--yellow);
 }
 
+/* Trade journal form + side badges */
+.trade-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px 10px;
+    align-items: end;
+    margin-bottom: 8px;
+}
+.trade-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: var(--text-xs);
+    color: var(--text-muted, #8b949e);
+    min-width: 0;
+}
+.trade-form input,
+.trade-form select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+.trade-form .trade-note-label { grid-column: span 2; }
+.trade-fee-pair { display: flex; gap: 4px; }
+.trade-fee-pair select { width: auto; flex: 0 0 auto; }
+.trade-side {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+.trade-side-buy { color: var(--green); background: rgba(63, 185, 80, 0.12); }
+.trade-side-sell { color: var(--red); background: rgba(248, 81, 73, 0.12); }
+@media (max-width: 520px) {
+    .trade-form .trade-note-label { grid-column: auto; }
+}
+
+/* Price shown at the last close / last known quote (outside a live session) */
+.positions-basis-tag {
+    margin-left: 4px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-muted, #8b949e);
+}
+
 /* Active alerts list (Alerts view) — full, readable, stationary */
 .alerts-view-list {
     display: flex;

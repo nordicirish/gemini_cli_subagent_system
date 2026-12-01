@@ -208,6 +208,17 @@ class PersistenceService:
     def clear_decision_log(self, caller_role: Optional[str] = None) -> None:
         return self._adapter.clear_decision_log(caller_role=caller_role)
 
+    def record_trade(
+        self,
+        trade: Dict[str, Any],
+        market: Optional[Dict[str, Any]] = None,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._adapter.record_trade(trade=trade, market=market, caller_role=caller_role)
+
+    def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        return self._adapter.list_trades(ticker=ticker, limit=limit)
+
     def close(self) -> None:
         self._adapter.close()
 

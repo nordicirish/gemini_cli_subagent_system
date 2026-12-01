@@ -2665,6 +2665,8 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
     def _create_v1_database(self, conn: sqlite3.Connection):
         """Helper to create a fully valid v1 database where trade_lessons has NOT NULL last_reviewed_at_utc."""
         for stmt in CORE_SCHEMA_STATEMENTS:
+            if "trade_journal" in stmt:
+                continue  # v1 predates trade_journal (added in core schema v3)
             if "CREATE TABLE IF NOT EXISTS trade_lessons" in stmt:
                 stmt = stmt.replace("last_reviewed_at_utc TEXT\n    );", "last_reviewed_at_utc TEXT NOT NULL\n    );")
             conn.execute(stmt)
@@ -2677,9 +2679,10 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
         """Fresh database initialisation creates schema version 2 with nullable last_reviewed_at_utc."""
         with self.manager.connection() as conn:
             version = SchemaMigrator.initialize_core_schema(conn)
-            self.assertEqual(version, 2)
-            self.assertEqual(CURRENT_SCHEMA_VERSION, 2)
+            self.assertEqual(version, 3)
+            self.assertEqual(CURRENT_SCHEMA_VERSION, 3)
             self.assertIn(1, PREVIOUS_SUPPORTED_CORE_SCHEMA_VERSIONS)
+            self.assertIn(2, PREVIOUS_SUPPORTED_CORE_SCHEMA_VERSIONS)
 
             # Verify last_reviewed_at_utc can be NULL
             conn.execute("""
@@ -2725,12 +2728,14 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
 
             # Run schema migration via initialize_core_schema
             new_version = SchemaMigrator.initialize_core_schema(conn)
-            self.assertEqual(new_version, 2)
+            self.assertEqual(new_version, CURRENT_SCHEMA_VERSION)
 
-            # Verify database_metadata row
+            # Verify database_metadata row (v1 -> v2 -> v3 chain in one transaction)
             cursor = conn.cursor()
             cursor.execute("SELECT schema_version FROM database_metadata WHERE id = 1;")
-            self.assertEqual(cursor.fetchone()[0], 2)
+            self.assertEqual(cursor.fetchone()[0], CURRENT_SCHEMA_VERSION)
+            cursor.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='trade_journal';")
+            self.assertEqual(cursor.fetchone()[0], 1)
 
             # Verify existing records and timestamps are preserved intact
             cursor.execute("SELECT rule_code, directive_text, category, status, created_at_utc, last_reviewed_at_utc FROM trade_lessons ORDER BY rule_code;")
@@ -2799,6 +2804,10 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
             cursor.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='trade_lessons_migration_v2';")
             self.assertEqual(cursor.fetchone()[0], 0)
 
+            # The v3 step rolled back with it
+            cursor.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='trade_journal';")
+            self.assertEqual(cursor.fetchone()[0], 0)
+
     def test_idempotent_reinitialization_of_v2_db(self):
         """Re-initialization of v2 database succeeds idempotently and verifies integrity."""
         with self.manager.connection() as conn:
@@ -2811,8 +2820,8 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
             """)
 
             v2 = SchemaMigrator.initialize_core_schema(conn)
-            self.assertEqual(v1, 2)
-            self.assertEqual(v2, 2)
+            self.assertEqual(v1, CURRENT_SCHEMA_VERSION)
+            self.assertEqual(v2, CURRENT_SCHEMA_VERSION)
 
             # Verify no data changed
             cursor.execute("SELECT count(*) FROM trade_lessons WHERE rule_code = 'RULE_IDEMP';")
@@ -2840,8 +2849,8 @@ class TestStage15D112SchemaVersionUpgradeAndCompatibility(unittest.TestCase):
             with self.assertRaises(SchemaVersionMismatchError):
                 SchemaMigrator.initialize_core_schema(conn)
 
-            # Test unsupported future version (e.g. 3)
-            conn.execute("UPDATE database_metadata SET schema_version = 3 WHERE id = 1;")
+            # Test unsupported future version (CURRENT_SCHEMA_VERSION + 1)
+            conn.execute("UPDATE database_metadata SET schema_version = ? WHERE id = 1;", (CURRENT_SCHEMA_VERSION + 1,))
             with self.assertRaises(SchemaVersionMismatchError):
                 SchemaMigrator.initialize_core_schema(conn)
 

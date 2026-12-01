@@ -8,6 +8,20 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Trade journal (`python/trade_accounting.py`, `python/database/repositories/trade_journal.py`, `python/persistence/*`, `python/database/schema.py`, `python/web_server.py`, `static/portfolio.js`, `static/index.html`, `static/styles.css`)
+- New `POST /api/trades` / `GET /api/trades` and a **Trade journal** card in the Portfolio view. Recording a buy or sell updates the position (WAC in EUR, buy fee included in cost basis) and EUR cash in one `UnitOfWork` with the journal row. The position/cash changelog entries share the trade id as `correlation_id`.
+- Each row stores the fill price, the optional contract-note fee (EUR/USD) and EUR/USD rate (otherwise the live rate; fails closed with none), and the market quote the app had at entry (price, source, validity, freshness, session) for slippage analysis. It also stores before/after shares, WAC and cash, and realized P&L (EUR) for sells.
+- Buys are never refused for lack of recorded cash: cash floors at 0, and `cash_shortfall_eur` plus a warning ask the Owner to check and adjust it. Overselling is rejected. All math is exact `Decimal` (`ROUND_HALF_UP`), and floats are rejected at the boundary.
+- **Core schema v3:** adds `trade_journal` (+2 indexes). v1/v2 databases migrate in a single transaction with full integrity verification before commit, and roll back to the original version on any failure. The cache schema now has its own `CURRENT_CACHE_SCHEMA_VERSION` (still 2). After this migration, older code refuses the v3 database. The JSON backend refuses trade recording rather than writing into protected `context/ssot.json`.
+- `portfolio.js` bumped to `v=18.71`, `styles.css` to `v=19.01`.
+
+### Feature: Automatic vanna / vol-surface refresh (`python/vanna_scheduler.py`, `python/colab_jobs.py`, `python/web_server.py`)
+- The Options Flow worker (`colab_workers/vol_surface_worker.py`, CPU-only) now runs in-process every 30 min while the market is `OPEN`, and once at startup when the cached artifact is stale. Results use the same fail-closed `import_colab_artifact("vol_surface", ...)` path, tagged `source: local_scheduler`; failures keep the previous cache.
+- New `ColabJobManager.try_reserve_job_slot` / `release_job_slot` share the existing single-flight slot, so a local run and a Colab run never overlap. Status is exposed as `vanna_auto_refresh` in `GET /api/colab/status`. Opt out with `VANNA_AUTO_REFRESH=0`.
+
+### Fix: Holdings lost their price and value after hours (`python/analytics_engine.py`, `static/app.js`, `static/styles.css`)
+- After 16:00 ET the last quote is tagged `HISTORICAL` (or `STALE`), and `/api/analytics` positions dropped price, value and P&L, blanking the Positions table and Equity/P&L strip. Each position now carries a display-only `valuation` block (`basis`: `LIVE` / `LAST_CLOSE` / `LAST_KNOWN`) that the Portfolio view shows with a `close` / `last` tag. `price`, `tranches` and the execution plan stay fail-closed. Bumped `app.js` to `v=19.25` and `styles.css` to `v=19.00`.
+
 ### Fix: Peak sell limit never recommended below current price (`python/peak_predictor.py`, `python/alert_sentinel.py`, `static/app.js`)
 - `predict_daily_peak` now guarantees `front_run_sell_limit_usd` sits strictly above current spot (`>= spot + 0.1%` / `$0.01`): when spot enters the Peak Zone (`peak_low < spot <= peak_high`), the early sell limit steps up to front-run `peak_high`; once spot breaks above `peak_high`, `front_run_sell_limit_usd` becomes `None` with `peak_zone_exceeded: True` and `ABOVE_PEAK_ZONE`.
 - `AlertSentinel` only attaches `peak_zone` when an actionable limit above spot exists, and the Execution & Risk Ticket (`static/app.js`, bumped to `v=19.24` in `static/index.html`) uses `crosses_above`, enforces a client-side `> spot` guard, and shows `Above Peak Zone` without triggering false auto-retries.

@@ -44,6 +44,7 @@ from python.database.repositories.audit import (
     AuditEventRepository,
     FinancialChangelogRepository,
 )
+from python.database.repositories.trade_journal import TradeJournalRepository
 
 
 class UnitOfWork:
@@ -82,6 +83,7 @@ class UnitOfWork:
         self._financial_changelog: Optional[FinancialChangelogRepository] = None
         self._owner_approvals: Optional[OwnerApprovalRepository] = None
         self._audit_events: Optional[AuditEventRepository] = None
+        self._trade_journal: Optional[TradeJournalRepository] = None
 
     @property
     def is_active(self) -> bool:
@@ -154,6 +156,7 @@ class UnitOfWork:
         self._financial_changelog = None
         self._owner_approvals = None
         self._audit_events = None
+        self._trade_journal = None
 
     def __enter__(self) -> "UnitOfWork":
         if self._completed:
@@ -206,6 +209,7 @@ class UnitOfWork:
         self._financial_changelog = FinancialChangelogRepository(self._conn, uow=self)
         self._owner_approvals = OwnerApprovalRepository(self._conn, uow=self)
         self._audit_events = AuditEventRepository(self._conn, uow=self)
+        self._trade_journal = TradeJournalRepository(self._conn, uow=self)
 
         return self
 
@@ -475,6 +479,17 @@ class UnitOfWork:
         if not self._is_active or self._audit_events is None:
             raise RepositoryError("UnitOfWork is not active.")
         return self._audit_events
+
+    @property
+    def trade_journal(self) -> TradeJournalRepository:
+        """Trade journal repository bound to this unit of work."""
+        if self._is_poisoned:
+            raise TransactionIntegrityError(
+                f"Cannot access repository: UnitOfWork transaction is poisoned: {self._poison_reason}"
+            ) from self._poison_cause
+        if not self._is_active or self._trade_journal is None:
+            raise RepositoryError("UnitOfWork is not active.")
+        return self._trade_journal
 
     @property
     def daily_bars(self):

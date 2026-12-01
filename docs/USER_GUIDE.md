@@ -65,7 +65,19 @@ Click any row (or Tab to it and press **Enter**) to open the 1-minute chart. The
 
 ## 5. Portfolio & Exit Plans
 
-The **Portfolio** view shows a **Positions** table — shares, average cost (€), live price, value and unrealized P&L ($), and each holding's weight — with a **Trade plan** button per row. If a holding has no live price yet it shows `—` rather than an estimate.
+The **Portfolio** view shows a **Positions** table — shares, average cost (€), live price, value and unrealized P&L ($), and each holding's weight — with a **Trade plan** button per row. If a holding has no live price yet it shows `—` rather than an estimate. Outside market hours (after 16:00 ET, overnight and weekends) holdings are valued at the last close, marked with a small **close** tag (or **last** for an older quote); hover it for the quote time. Trade plans still wait for a live price.
+
+**Trade journal** (Portfolio view): record buys and sells you have already made at your broker, so you can review them later. Enter the side, ticker, shares and your fill price in USD (a decimal comma such as `1,5` is fine). Optionally add:
+- **Fee:** the exact fee from your contract note, in € or $. The app never estimates fees, because broker fees (e.g. Nordea's) depend on your trading volume.
+- **EUR/USD:** the rate from your contract note. Leave it empty to use the live rate.
+- **When:** the date and time of the trade. Leave it empty for now.
+- **Note:** any comment.
+
+Recording a trade updates your holdings and cash in one step:
+- **Sell:** shares go down and the net proceeds are added to your € cash. Realized P&L (€) is shown in the history.
+- **Buy:** shares go up, and your average cost (€) is recalculated including the fee. The cost is taken from your € cash.
+
+If a buy costs more than the cash the app has recorded, the trade is still saved, cash is set to €0 and you are asked to check your real cash balance and fix it under **Edit holdings & cash**. You cannot sell more shares than are recorded; record the missing buy first. Each trade also stores the price the app had at that moment, so the history shows your fill against the market (for example `$120.00 (+1.25%)`).
 
 - **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
@@ -110,6 +122,7 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 ## 8. Cloud Research (**Research**)
 
 - Click **▶ Refresh All Cloud Insights** to run four Google Colab steps with live progress: **⚡ Options Flow**, **📑 Filing Risk**, **🔭 Stock Finder**, and **📊 Strategy Check**. (It no longer starts automatically — set `COLAB_AUTO_RUN_ON_STARTUP=1` if you want that.)
+- **Options Flow (V+ / V− vanna tags) now refreshes by itself** every 30 minutes while the market is open, on your own PC — no Colab session needed. It also runs once at startup if the last result is over a day old. Only ticker symbols are used. Set `VANNA_AUTO_REFRESH=0` to turn this off.
 - The status pill shows **Cloud: Ready** or **Cloud: Setup needed**; one-time setup steps are under a collapsed *show steps* section.
 - **Deeper AI review of filings** (checkbox) adds an *advisory* plain-English read of each stock's SEC filings from an open-weight model (Qwen2.5-7B) running on a Colab L4 GPU. It appears in the **Filing risk** badge tooltip and the Stock Inspector as *"AI filing read (advisory)"*. It never changes the filing risk score; when the AI and the rule-based score differ by more than 30 points you'll see **⚠ Models disagree — read the filing**. If no suitable GPU is available, the scan runs without it and says so.
 - **Dismissing a filing risk that is out of context.** The filing scan reads keywords, so it can flag something that no longer matters (for example, shares issued for an acquisition that has already closed). Open the stock's chart: under the key numbers, a high filing risk shows **✕ Dismiss**. Type a short reason (required). The badge turns grey and reads *"Filing risk 91 · dismissed"*, and it drops out of Today's filing-risk notice. The AI Council still sees the original score, plus your reason. The dismissal is tied to the SEC filings you saw: it stays in place when later scans re-read the same filings, and the badge comes back as soon as the company files something new, so you can re-check it. (Dismissals made against an older scan that didn't record filing IDs still last only for that scan.) Use **↺ Restore** to undo. Filing risk is not part of the Favorable / High Risk signal score, which uses only price and volume indicators.

@@ -68,6 +68,13 @@ try:
 except ImportError:
     from python.fx_rates import derive_usd_cash, get_eurusd
 
+try:
+    from trade_accounting import FEE_CURRENCIES, SIDES, TradeRejectedError, compute_trade_effect
+except ImportError:
+    from python.trade_accounting import FEE_CURRENCIES, SIDES, TradeRejectedError, compute_trade_effect
+
+_MARKET_TEXT_FIELDS = ("source", "validity", "freshness", "observed_at", "session")
+
 
 _UNSET = object()
 
@@ -579,6 +586,199 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
             raise PersistenceValidationError(str(ve)) from ve
         except Exception as e:
             raise PersistenceError(f"Failed to save portfolio basket in SQLite: {e}") from e
+
+    def record_trade(
+        self,
+        trade: Dict[str, Any],
+        market: Optional[Dict[str, Any]] = None,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Records one executed buy/sell in trade_journal and applies it to the position and EUR cash
+        in a single UnitOfWork (all-or-nothing). See python/trade_accounting.py for the rules.
+
+        `trade`: ticker, side (BUY/SELL), shares, price_usd, optional fee + fee_currency,
+        optional eurusd_rate (from the contract note; else the live rate is required),
+        optional executed_at_utc (default now) and note.
+        `market`: the quote the app had when the trade was recorded (price_usd, source, validity,
+        freshness, observed_at, session); stored as-is for analysis, never used for the math.
+        """
+        if not isinstance(trade, dict):
+            raise PersistenceValidationError("Trade must be an object")
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource="trade_journal",
+            payload=trade,
+            caller_role=caller_role,
+        )
+
+        ticker_raw = trade.get("ticker")
+        if not isinstance(ticker_raw, str) or not ticker_raw.strip():
+            raise PersistenceValidationError("Trade ticker is required")
+        ticker = ticker_raw.strip().upper()
+        side = str(trade.get("side") or "").strip().upper()
+        if side not in SIDES:
+            raise PersistenceValidationError(f"Trade side must be one of {SIDES}")
+        shares = validate_financial_decimal(trade.get("shares"), "shares", max_scale=4, allow_zero=False)
+        price_usd = validate_financial_decimal(trade.get("price_usd"), "price_usd", max_scale=6, allow_zero=False)
+
+        fee = None
+        fee_currency = None
+        if trade.get("fee") is not None:
+            fee = validate_financial_decimal(trade.get("fee"), "fee", max_scale=4, allow_zero=True)
+            fee_currency = str(trade.get("fee_currency") or "").strip().upper()
+            if fee_currency not in FEE_CURRENCIES:
+                raise PersistenceValidationError(f"fee_currency must be one of {FEE_CURRENCIES} when a fee is given")
+
+        if trade.get("eurusd_rate") is not None:
+            rate = validate_financial_decimal(trade.get("eurusd_rate"), "eurusd_rate", max_scale=6, allow_zero=False)
+            if not (Decimal("0.5") <= rate <= Decimal("2.0")):
+                raise PersistenceValidationError("eurusd_rate must be between 0.5 and 2.0 USD per EUR")
+        else:
+            quote = get_eurusd()
+            if quote is None:
+                raise PersistenceValidationError(
+                    "No live EUR/USD rate available: enter the rate from your contract note"
+                )
+            rate = quote.rate
+
+        try:
+            executed_at = validate_timestamp_utc(trade.get("executed_at_utc"))
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        note = trade.get("note")
+        if note is not None:
+            note = str(note).strip()[:500] or None
+
+        mkt = market if isinstance(market, dict) else {}
+        mkt_price = mkt.get("price_usd")
+        if mkt_price is not None:
+            try:
+                mkt_price = validate_financial_decimal(mkt_price, "market_price_usd", max_scale=6, allow_zero=False)
+            except PersistenceValidationError:
+                mkt_price = None  # a bad snapshot quote is dropped, never coerced
+        mkt_text = {k: (str(mkt[k])[:64] if mkt.get(k) is not None else None) for k in _MARKET_TEXT_FIELDS}
+
+        trade_id = uuid.uuid4().hex
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=True) as uow:
+                pos = uow.positions.get_position("PRIMARY", ticker)
+                cash_rec = uow.cash.get_cash("PRIMARY", "EUR")
+                held_shares = Decimal(pos.shares) if pos else Decimal("0")
+                held_wac = Decimal(pos.wac_eur) if pos else None
+                cash_eur = Decimal(cash_rec.amount) if cash_rec else Decimal("0.00")
+
+                effect = compute_trade_effect(
+                    side=side,
+                    shares=shares,
+                    price_usd=price_usd,
+                    eurusd_rate=rate,
+                    held_shares=held_shares,
+                    held_wac_eur=held_wac,
+                    cash_eur=cash_eur,
+                    fee=fee,
+                    fee_currency=fee_currency,
+                )
+
+                if effect.shares_after > Decimal("0"):
+                    uow.positions.upsert_position(
+                        account_id="PRIMARY",
+                        ticker=ticker,
+                        shares=effect.shares_after,
+                        wac_eur=effect.wac_eur_after,
+                        correlation_id=trade_id,
+                        caller_role=caller_role,
+                    )
+                else:
+                    uow.positions.delete_position("PRIMARY", ticker, correlation_id=trade_id, caller_role=caller_role)
+
+                uow.cash.set_cash_balance(
+                    account_id="PRIMARY", currency="EUR", amount=effect.cash_eur_after,
+                    correlation_id=trade_id, caller_role=caller_role,
+                )
+                # USD cash mirrors EUR at the live rate; left unchanged when no fresh rate exists.
+                usd_after = self._resolve_usd_cash(effect.cash_eur_after, None)
+                if usd_after is not None:
+                    uow.cash.set_cash_balance(
+                        account_id="PRIMARY", currency="USD", amount=usd_after,
+                        correlation_id=trade_id, caller_role=caller_role,
+                    )
+
+                row = uow.trade_journal.insert_trade({
+                    "trade_id": trade_id,
+                    "account_id": "PRIMARY",
+                    "ticker": ticker,
+                    "side": side,
+                    "shares": shares,
+                    "price_usd": price_usd,
+                    "fee": fee,
+                    "fee_currency": fee_currency,
+                    "eurusd_rate": rate,
+                    "executed_at_utc": executed_at,
+                    "market_price_usd": mkt_price,
+                    "market_price_source": mkt_text["source"],
+                    "market_price_validity": mkt_text["validity"],
+                    "market_price_freshness": mkt_text["freshness"],
+                    "market_price_observed_at": mkt_text["observed_at"],
+                    "market_session": mkt_text["session"],
+                    "shares_before": effect.shares_before,
+                    "shares_after": effect.shares_after,
+                    "wac_eur_before": effect.wac_eur_before,
+                    "wac_eur_after": effect.wac_eur_after,
+                    "realized_pnl_eur": effect.realized_pnl_eur,
+                    "cash_eur_before": effect.cash_eur_before,
+                    "cash_eur_after": effect.cash_eur_after,
+                    "cash_shortfall_eur": effect.cash_shortfall_eur,
+                    "note": note,
+                }, caller_role=caller_role)
+        except TradeRejectedError as tre:
+            raise PersistenceValidationError(str(tre)) from tre
+        except TransactionIntegrityError as tie:
+            raise PersistenceIntegrityError(f"Transaction integrity failure: {tie}") from tie
+        except (PermissionError, PersistenceValidationError):
+            raise
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        except Exception as e:
+            raise PersistenceError(f"Failed to record trade in SQLite: {e}") from e
+
+        warnings: List[str] = []
+        if effect.cash_shortfall_eur is not None:
+            warnings.append(
+                f"This buy cost EUR {effect.cash_shortfall_eur} more than your recorded cash, so cash was set "
+                "to EUR 0.00. Please check your actual cash balance and adjust it under Edit holdings & cash."
+            )
+        return {
+            "status": "success",
+            "trade": self._trade_public(row),
+            "fee_eur": effect.fee_eur,
+            "gross_usd": effect.gross_usd,
+            "gross_eur": effect.gross_eur,
+            "warnings": warnings,
+        }
+
+    @staticmethod
+    def _trade_public(row: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(row)
+        for k, v in list(out.items()):
+            if isinstance(v, str) and k in (
+                "shares", "price_usd", "fee", "eurusd_rate", "market_price_usd", "shares_before", "shares_after",
+                "wac_eur_before", "wac_eur_after", "realized_pnl_eur", "cash_eur_before", "cash_eur_after",
+                "cash_shortfall_eur",
+            ):
+                out[k] = Decimal(v)
+        return out
+
+    def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=False) as uow:
+                return uow.trade_journal.list_trades("PRIMARY", ticker=ticker, limit=limit)
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        except TransactionIntegrityError as tie:
+            raise PersistenceIntegrityError(f"Transaction integrity failure: {tie}") from tie
+        except Exception as e:
+            raise PersistenceError(f"Failed to list trades from SQLite: {e}") from e
 
     def update_ssot_payload(
         self,

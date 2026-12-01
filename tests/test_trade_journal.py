@@ -1,0 +1,367 @@
+"""Trade journal: accounting rules, atomic SQLite recording, schema v3 migration."""
+
+from decimal import Decimal
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+from python.database.manager import DatabaseManager, PRIMARY_FINANCIAL_PROFILE  # noqa: E402
+from python.database.schema import (  # noqa: E402
+    CORE_SCHEMA_STATEMENTS,
+    CURRENT_SCHEMA_VERSION,
+    SchemaError,
+    SchemaIntegrityError,
+    SchemaMigrator,
+)
+from persistence import PersistenceError, PersistenceValidationError, SqlitePersistenceAdapter  # noqa: E402
+from persistence.contracts import PersistenceAdapter  # noqa: E402
+from python.tool_registry import execution_role_context  # noqa: E402
+from fx_rates import FxQuote  # noqa: E402
+from trade_accounting import TradeRejectedError, compute_trade_effect  # noqa: E402
+
+D = Decimal
+OWNER = "Terminal Orchestrator"
+
+
+def _effect(**kw):
+    base = dict(side="BUY", shares=D("10"), price_usd=D("110"), eurusd_rate=D("1.10"),
+                held_shares=D("0"), held_wac_eur=None, cash_eur=D("5000.00"))
+    base.update(kw)
+    return compute_trade_effect(**base)
+
+
+class TestTradeAccounting(unittest.TestCase):
+    def test_buy_new_position_with_eur_fee(self):
+        e = _effect(fee=D("9.00"), fee_currency="EUR")
+        # 10 x $110 = $1100 = EUR 1000; + EUR 9 fee -> WAC 100.9
+        self.assertEqual(e.gross_eur, D("1000.00"))
+        self.assertEqual(e.shares_after, D("10"))
+        self.assertEqual(e.wac_eur_after, D("100.9000"))
+        self.assertEqual(e.cash_eur_after, D("3991.00"))
+        self.assertIsNone(e.realized_pnl_eur)
+        self.assertIsNone(e.cash_shortfall_eur)
+
+    def test_buy_adds_to_position_with_weighted_wac_and_usd_fee(self):
+        e = _effect(held_shares=D("10"), held_wac_eur=D("80"), fee=D("11"), fee_currency="USD")
+        # prior cost 800 + (1000 + 10) = 1810 over 20 shares
+        self.assertEqual(e.fee_eur, D("10.00"))
+        self.assertEqual(e.wac_eur_after, D("90.5000"))
+        self.assertEqual(e.wac_eur_before, D("80"))
+
+    def test_buy_beyond_recorded_cash_floors_at_zero_and_reports_shortfall(self):
+        e = _effect(cash_eur=D("250.00"))
+        self.assertEqual(e.cash_eur_after, D("0.00"))
+        self.assertEqual(e.cash_shortfall_eur, D("750.00"))
+        self.assertEqual(e.shares_after, D("10"))
+
+    def test_partial_sell_realizes_pnl_and_keeps_wac(self):
+        e = _effect(side="SELL", shares=D("4"), price_usd=D("132"), held_shares=D("10"),
+                    held_wac_eur=D("100"), fee=D("6"), fee_currency="EUR")
+        # 4 x 132 = $528 = EUR 480; net 474; cost 400 -> +74
+        self.assertEqual(e.shares_after, D("6"))
+        self.assertEqual(e.wac_eur_after, D("100"))
+        self.assertEqual(e.cash_eur_after, D("5474.00"))
+        self.assertEqual(e.realized_pnl_eur, D("74.00"))
+
+    def test_full_sell_closes_position(self):
+        e = _effect(side="SELL", shares=D("10"), price_usd=D("88"), held_shares=D("10"), held_wac_eur=D("100"))
+        self.assertEqual(e.shares_after, D("0"))
+        self.assertIsNone(e.wac_eur_after)
+        self.assertEqual(e.realized_pnl_eur, D("-200.00"))  # 800 - 1000
+
+    def test_oversell_and_unheld_sell_are_rejected(self):
+        with self.assertRaises(TradeRejectedError):
+            _effect(side="SELL", shares=D("11"), held_shares=D("10"), held_wac_eur=D("100"))
+        with self.assertRaises(TradeRejectedError):
+            _effect(side="SELL", shares=D("1"))
+
+    def test_rejects_floats_bad_side_and_fee_without_currency(self):
+        with self.assertRaises(TypeError):
+            _effect(price_usd=110.0)
+        with self.assertRaises(ValueError):
+            _effect(side="SHORT")
+        with self.assertRaises(ValueError):
+            _effect(fee=D("1"))
+
+
+class _AdapterCase(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.mgr = DatabaseManager(os.path.join(self.temp_dir.name, "core.db"), profile=PRIMARY_FINANCIAL_PROFILE)
+        with self.mgr.connection() as conn:
+            SchemaMigrator.initialize_core_schema(conn)
+        self.adapter = SqlitePersistenceAdapter(self.mgr)
+        mod = sys.modules[SqlitePersistenceAdapter.__module__]
+        quote = FxQuote(rate=D("1.10"), as_of_utc="2026-12-01T20:00:00Z", source="test")
+        self._fx = patch.object(mod, "get_eurusd", return_value=quote)
+        self._fx.start()
+        with execution_role_context(OWNER):
+            self.adapter.save_portfolio_basket(
+                portfolio=[{"ticker": "AAA", "shares": D("10"), "wac": D("100")}],
+                unallocated_cash_eur=D("1000.00"),
+            )
+
+    def tearDown(self):
+        self._fx.stop()
+        self.adapter.close()
+        self.temp_dir.cleanup()
+
+    def _record(self, **kw):
+        trade = {"ticker": "AAA", "side": "SELL", "shares": D("4"), "price_usd": D("132"),
+                 "executed_at_utc": "2026-12-01T19:30:00Z"}
+        trade.update(kw)
+        market = kw.pop("_market", None) if "_market" in kw else None
+        trade.pop("_market", None)
+        with execution_role_context(OWNER):
+            return self.adapter.record_trade(trade, market=market)
+
+
+class TestRecordTrade(_AdapterCase):
+    def test_sell_updates_holding_cash_and_journal_atomically(self):
+        market = {"price_usd": D("131.80"), "source": "BATCH_QUOTE", "validity": "VALID",
+                  "freshness": "CURRENT", "observed_at": "2026-12-01T19:29:58Z", "session": "OPEN"}
+        res = self._record(fee=D("6"), fee_currency="EUR", note="trim into strength", _market=market)
+        self.assertEqual(res["warnings"], [])
+        t = res["trade"]
+        self.assertEqual(len(t["trade_id"]), 32)
+        self.assertEqual(t["realized_pnl_eur"], D("74.00"))
+        self.assertEqual(t["market_price_usd"], D("131.80"))
+        self.assertEqual(t["market_session"], "OPEN")
+
+        basket = self.adapter.get_portfolio_basket()
+        self.assertEqual(basket["portfolio"], [{"ticker": "AAA", "shares": D("6"), "wac": D("100")}])
+        self.assertEqual(basket["unallocated_cash_eur"], D("1474.00"))
+        self.assertEqual(basket["unallocated_cash_usd"], D("1621.40"))  # mirrored at the live rate
+
+        trades = self.adapter.list_trades()
+        self.assertEqual(len(trades), 1)
+        self.assertEqual(trades[0]["shares_before"], D("10"))
+        self.assertEqual(trades[0]["note"], "trim into strength")
+
+        # The position and cash changelog rows share the trade id as correlation id.
+        with self.mgr.connection() as conn:
+            ops = [r[0] for r in conn.execute(
+                "SELECT operation_name FROM financial_changelog WHERE correlation_id = ?", (t["trade_id"],))]
+        self.assertIn("upsert_position", ops)
+        self.assertIn("set_cash_balance", ops)
+
+    def test_buy_over_cash_records_and_warns(self):
+        res = self._record(side="BUY", ticker="BBB", shares=D("10"), price_usd=D("220"))
+        self.assertEqual(res["trade"]["cash_shortfall_eur"], D("1000.00"))  # EUR 2000 cost vs 1000 cash
+        self.assertEqual(len(res["warnings"]), 1)
+        self.assertIn("check your actual cash balance", res["warnings"][0])
+        basket = self.adapter.get_portfolio_basket()
+        self.assertEqual(basket["unallocated_cash_eur"], D("0.00"))
+        self.assertIn({"ticker": "BBB", "shares": D("10"), "wac": D("200.0000")}, basket["portfolio"])
+
+    def test_contract_note_rate_overrides_live_rate(self):
+        res = self._record(side="BUY", shares=D("1"), price_usd=D("125"), eurusd_rate=D("1.25"))
+        self.assertEqual(res["trade"]["eurusd_rate"], D("1.25"))
+        self.assertEqual(res["gross_eur"], D("100.00"))
+
+    def test_full_sell_removes_position(self):
+        self._record(shares=D("10"))
+        self.assertEqual(self.adapter.get_portfolio_basket()["portfolio"], [])
+
+    def test_rejections_leave_everything_unchanged(self):
+        before = self.adapter.get_portfolio_basket()
+        bad = (
+            dict(shares=D("11")),                              # oversell
+            dict(side="SELL", ticker="ZZZ"),                   # not held
+            dict(price_usd=132.0),                             # float at financial boundary
+            dict(fee=D("5")),                                  # fee without currency
+            dict(executed_at_utc="2026-12-01T19:30:00"),       # naive timestamp
+            dict(eurusd_rate=D("3")),                          # implausible rate
+        )
+        for kw in bad:
+            with self.subTest(kw=kw):
+                with self.assertRaises(PersistenceValidationError):
+                    self._record(**kw)
+        self.assertEqual(self.adapter.get_portfolio_basket(), before)
+        self.assertEqual(self.adapter.list_trades(), [])
+
+    def test_no_live_rate_and_no_contract_rate_fails_closed(self):
+        mod = sys.modules[SqlitePersistenceAdapter.__module__]
+        with patch.object(mod, "get_eurusd", return_value=None):
+            with self.assertRaises(PersistenceValidationError):
+                self._record()
+        self.assertEqual(self.adapter.list_trades(), [])
+
+    def test_failure_inside_unit_of_work_rolls_back_position_and_cash(self):
+        before = self.adapter.get_portfolio_basket()
+        repo_mod = sys.modules["python.database.repositories.trade_journal"]
+        with patch.object(repo_mod.TradeJournalRepository, "insert_trade", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(PersistenceError):
+                self._record()
+        self.assertEqual(self.adapter.get_portfolio_basket(), before)
+        self.assertEqual(self.adapter.list_trades(), [])
+
+    def test_engineering_role_cannot_record(self):
+        with execution_role_context("python-engineer-subagent"):
+            with self.assertRaises(PermissionError):
+                self.adapter.record_trade({"ticker": "AAA", "side": "SELL", "shares": D("1"), "price_usd": D("1")})
+
+    def test_json_backend_fails_closed(self):
+        class _Stub(PersistenceAdapter):
+            backend_name = "json"
+        for name in list(_Stub.__abstractmethods__):
+            setattr(_Stub, name, lambda *a, **k: None)
+        _Stub.__abstractmethods__ = frozenset()
+        with self.assertRaises(PersistenceError):
+            _Stub().record_trade({"ticker": "AAA"})
+        with self.assertRaises(PersistenceError):
+            _Stub().list_trades()
+
+
+class TestSchemaV3Migration(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.mgr = DatabaseManager(os.path.join(self.temp_dir.name, "v2.db"), profile=PRIMARY_FINANCIAL_PROFILE)
+
+    def tearDown(self):
+        try:
+            self.mgr.close()
+        except Exception:
+            pass
+        self.temp_dir.cleanup()
+
+    def _create_v2_database(self, conn):
+        for stmt in CORE_SCHEMA_STATEMENTS:
+            if "trade_journal" not in stmt:
+                conn.execute(stmt)
+        conn.execute(
+            "INSERT INTO database_metadata (id, schema_version, db_revision, created_at_utc, last_updated_at_utc) "
+            "VALUES (1, 2, 7, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');"
+        )
+        conn.execute(
+            "INSERT INTO portfolio_positions (account_id, ticker, shares, wac_eur, wac_usd, last_updated_at_utc) "
+            "VALUES ('PRIMARY', 'AAA', '10', '100', NULL, '2026-01-01T00:00:00Z');"
+        )
+
+    def _tables(self, conn):
+        return set(SchemaMigrator.get_table_names(conn))
+
+    def test_v2_upgrades_to_v3_preserving_data(self):
+        self.assertEqual(CURRENT_SCHEMA_VERSION, 3)
+        with self.mgr.connection() as conn:
+            self._create_v2_database(conn)
+            with self.assertRaises(SchemaIntegrityError):
+                SchemaMigrator.verify_core_schema_integrity(conn)  # v2 shape is not v3
+            self.assertEqual(SchemaMigrator.initialize_core_schema(conn), 3)
+            self.assertEqual(conn.execute("SELECT schema_version, db_revision FROM database_metadata").fetchone(), (3, 7))
+            self.assertEqual(conn.execute("SELECT ticker, shares, wac_eur FROM portfolio_positions").fetchall(),
+                             [("AAA", "10", "100")])
+            self.assertIn("trade_journal", self._tables(conn))
+            self.assertTrue(SchemaMigrator.verify_core_schema_integrity(conn))
+            self.assertEqual(SchemaMigrator.initialize_core_schema(conn), 3)  # idempotent
+
+    def test_failed_v3_upgrade_rolls_back_to_v2(self):
+        with self.mgr.connection() as conn:
+            self._create_v2_database(conn)
+            with patch.object(SchemaMigrator, "verify_core_schema_integrity",
+                              side_effect=SchemaIntegrityError("injected")):
+                with self.assertRaises(SchemaError):
+                    SchemaMigrator.initialize_core_schema(conn)
+            self.assertEqual(conn.execute("SELECT schema_version FROM database_metadata").fetchone()[0], 2)
+            self.assertNotIn("trade_journal", self._tables(conn))
+
+    def test_trade_journal_check_constraints(self):
+        with self.mgr.connection() as conn:
+            SchemaMigrator.initialize_core_schema(conn)
+            cols = ("trade_id, ticker, side, shares, price_usd, eurusd_rate, executed_at_utc, recorded_at_utc, "
+                    "shares_before, shares_after, cash_eur_before, cash_eur_after, fee_currency")
+            ok = ("a" * 32, "AAA", "BUY", "1", "1", "1.1", "t", "t", "0", "1", "0", "0", None)
+            conn.execute(f"INSERT INTO trade_journal ({cols}) VALUES ({', '.join('?' * 13)})", ok)
+            for idx, bad in ((0, "XYZ"), (1, "aaa"), (2, "SHORT"), (12, "GBP")):
+                row = list(ok)
+                row[0] = "b" * 32 if idx != 0 else bad
+                row[idx] = bad
+                with self.subTest(column=idx):
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        conn.execute(f"INSERT INTO trade_journal ({cols}) VALUES ({', '.join('?' * 13)})", row)
+
+
+class TestTradeRoutes(unittest.TestCase):
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        import web_server
+        from persistence.service import configure_persistence, reset_persistence_service
+
+        self.web_server = web_server
+        self._reset = reset_persistence_service
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.mgr = DatabaseManager(os.path.join(self.temp_dir.name, "api.db"), profile=PRIMARY_FINANCIAL_PROFILE)
+        with self.mgr.connection() as conn:
+            SchemaMigrator.initialize_core_schema(conn)
+        configure_persistence(backend="sqlite", db_manager=self.mgr)
+
+        mod = sys.modules[SqlitePersistenceAdapter.__module__]
+        quote = FxQuote(rate=D("1.10"), as_of_utc="2026-12-01T20:00:00Z", source="test")
+        snapshot = {"status": "AFTER-HOURS", "tickers": [
+            {"ticker": "AAA", "price": 131.8, "price_source": "BATCH_QUOTE", "price_validity": "VALID",
+             "freshness": "HISTORICAL", "observation_time": "2026-12-01T21:00:00Z"},
+        ]}
+        import fetch_stocks
+        self._patches = [
+            patch.object(mod, "get_eurusd", return_value=quote),
+            patch.object(web_server, "check_invalid_tickers", return_value=[]),
+            patch.object(web_server, "_refresh_live_state_after_portfolio_change"),
+            patch.object(fetch_stocks, "get_global_state_snapshot", return_value=snapshot),
+        ]
+        for p in self._patches:
+            p.start()
+        with execution_role_context(OWNER):
+            from persistence.service import get_persistence_service
+            get_persistence_service().save_portfolio_basket(
+                portfolio=[{"ticker": "AAA", "shares": D("10"), "wac": D("100")}],
+                unallocated_cash_eur=D("1000.00"),
+                unallocated_cash_usd=None,
+            )
+        self.client = TestClient(web_server.app)
+
+    def tearDown(self):
+        for p in reversed(self._patches):
+            p.stop()
+        self._reset()
+        self.temp_dir.cleanup()
+
+    def test_post_then_get_trade_records_market_quote(self):
+        r = self.client.post("/api/trades", json={
+            "ticker": "aaa", "side": "SELL", "shares": 4, "price_usd": "132",
+            "fee": "6", "fee_currency": "EUR", "executed_at_utc": "2026-12-01T19:30:00Z",
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(D(str(body["trade"]["realized_pnl_eur"])), D("74.00"))
+        self.assertEqual(D(str(body["trade"]["market_price_usd"])), D("131.8"))
+        self.assertEqual(body["trade"]["market_session"], "AFTER-HOURS")
+        self.web_server._refresh_live_state_after_portfolio_change.assert_called_once()
+
+        g = self.client.get("/api/trades?ticker=AAA")
+        self.assertEqual(g.status_code, 200)
+        self.assertEqual(len(g.json()["trades"]), 1)
+
+    def test_post_rejects_float_unknown_keys_and_oversell(self):
+        # JSON numbers parse as exact Decimals (parse_float=Decimal), so 1.5 is valid input;
+        # booleans and over-precise shares are not.
+        cases = (
+            {"ticker": "AAA", "side": "SELL", "shares": True, "price_usd": "1"},
+            {"ticker": "AAA", "side": "SELL", "shares": "1.00001", "price_usd": "1"},
+            {"ticker": "AAA", "side": "SELL", "shares": 1, "price_usd": "1", "bogus": 1},
+            {"ticker": "AAA", "side": "SELL", "shares": 50, "price_usd": "1"},
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                r = self.client.post("/api/trades", json=payload)
+                self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(self.client.get("/api/trades").json()["trades"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

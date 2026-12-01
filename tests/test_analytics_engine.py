@@ -207,6 +207,52 @@ class TestRegimeAndSizing(unittest.TestCase):
         self.assertAlmostEqual(no_fx["market_value_usd"], 15345.00, places=2)
 
 
+class TestAfterHoursValuation(unittest.TestCase):
+    """Holdings keep a display valuation after the bell; execution fields stay fail-closed."""
+
+    FX = {"pair": "EURUSD", "available": True, "rate": "1.10", "as_of_utc": "2026-12-01T21:00:00Z", "source": "t"}
+    SSOT = {"mutable_state": {"portfolio_snapshot": [{"ticker": "AAA", "shares": 100, "wac": 9.0}]}}
+
+    def _evaluate(self, status, tick):
+        state = {"status": status, "tickers": [tick]}
+        ny = datetime(2026, 12, 1, 17, 30, tzinfo=NY_TZ)
+        return AnalyticsEngine().evaluate(state, ssot=self.SSOT, fx_info=self.FX, ny_dt=ny)["positions"][0]
+
+    def test_live_quote_valuation_matches_position_fields(self):
+        pos = self._evaluate("OPEN", _tick("AAA", 12.0))
+        self.assertTrue(pos["valid_telemetry"])
+        self.assertEqual(pos["valuation"]["basis"], "LIVE")
+        self.assertEqual(pos["valuation"]["market_value_usd"], pos["market_value_usd"])
+
+    def test_historical_close_values_holding_without_arming_execution(self):
+        for status, freshness, basis in (
+            ("AFTER-HOURS", "HISTORICAL", "LAST_CLOSE"),
+            ("CLOSED", "HISTORICAL", "LAST_CLOSE"),
+            ("AFTER-HOURS", "STALE", "LAST_KNOWN"),
+        ):
+            with self.subTest(status=status, freshness=freshness):
+                validity = "STALE" if freshness == "STALE" else "VALID"
+                pos = self._evaluate(status, _tick("AAA", 12.0, validity=validity, freshness=freshness))
+                # Execution-facing fields stay unpriced (fail closed).
+                self.assertFalse(pos["valid_telemetry"])
+                self.assertIsNone(pos["price"])
+                self.assertIsNone(pos["market_value_usd"])
+                self.assertEqual(pos["tranches"], {})
+                # Display valuation carries the last known quote.
+                val = pos["valuation"]
+                self.assertEqual(val["basis"], basis)
+                self.assertAlmostEqual(val["price"], 12.0)
+                self.assertAlmostEqual(val["market_value_usd"], 1200.0)
+                self.assertAlmostEqual(val["cost_basis_usd"], 990.0)  # 100 × €9 × 1.10
+                self.assertAlmostEqual(val["unrealized_pnl_usd"], 210.0)
+
+    def test_unusable_quote_has_no_valuation(self):
+        for validity in ("INVALID", "UNAVAILABLE"):
+            with self.subTest(validity=validity):
+                pos = self._evaluate("CLOSED", _tick("AAA", 12.0, validity=validity, freshness="UNAVAILABLE"))
+                self.assertIsNone(pos["valuation"])
+
+
 class TestDeterministicMandatesAndTrackers(unittest.TestCase):
     def setUp(self):
         self.engine = AnalyticsEngine()

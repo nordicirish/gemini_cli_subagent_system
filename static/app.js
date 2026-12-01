@@ -2858,12 +2858,32 @@ function _renderCommandStripPlanButtons(positions) {
 // Updates the strip's EQUITY, P&L and CASH values and the Portfolio positions table. Cheap
 // enough to call on every keystroke in the Edit Holdings panel (from updatePortfolioTotals);
 // positions default to the last /api/analytics snapshot, adjusted for unsaved share/WAC edits.
+// Outside a live session the server leaves `price` / value / P&L null so trade plans stay
+// fail-closed, and adds a display-only `valuation` at the last close (or last known quote).
+// The Portfolio view shows that, labelled, instead of blanking every holding after the bell.
+// Returns a copy; the analytics snapshot used by trade plans is never modified.
+function _withDisplayValuation(p) {
+    const v = p && p.valuation;
+    if (!v || v.basis === 'LIVE' || (p.price !== null && p.price !== undefined)) return p;
+    return {
+        ...p,
+        price: v.price,
+        market_value_usd: v.market_value_usd,
+        market_value_eur: v.market_value_eur,
+        cost_basis_usd: v.cost_basis_usd,
+        unrealized_pnl_usd: v.unrealized_pnl_usd,
+        unrealized_pnl_pct: v.unrealized_pnl_pct,
+        _priceBasis: v.basis,
+        _priceAsOf: v.observation_time || null,
+    };
+}
+
 function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
     const eqEl = document.getElementById('cmd-equity-val');
     const pnlEl = document.getElementById('cmd-pnl-val');
     const cashEl = document.getElementById('cmd-cash-val');
     const snapshotPositions = Array.isArray((_lastQuantAnalytics || {}).positions) ? _lastQuantAnalytics.positions : null;
-    const basePositions = Array.isArray(positionsArg) ? positionsArg : (snapshotPositions || []);
+    const basePositions = (Array.isArray(positionsArg) ? positionsArg : (snapshotPositions || [])).map(_withDisplayValuation);
     // Only synthesize rows for unsynced holdings once the server has listed what it knows;
     // before the first analytics load every editor holding would look "new".
     const serverLoaded = typeof serverLoadedArg === 'boolean'
@@ -2989,6 +3009,16 @@ function renderPortfolioCommandStrip(analytics) {
 // /api/analytics (server-side Decimal math). Rows marked _unsaved carry the client-side
 // estimate for unsaved Edit Holdings changes (see _positionsWithEditorEdits) and are tagged
 // until Sync. Unpriced holdings show "—" and are left out of the weight denominator.
+function _priceBasisTag(p) {
+    if (!p || !p._priceBasis || p.price === null || p.price === undefined) return '';
+    const label = p._priceBasis === 'LAST_CLOSE' ? 'close' : 'last';
+    const when = p._priceAsOf ? ` (${_escAlertHtml(String(p._priceAsOf))})` : '';
+    const title = p._priceBasis === 'LAST_CLOSE'
+        ? `Valued at the last regular-session close${when}; no live quote outside market hours`
+        : `Valued at the last known quote${when}; no current live quote`;
+    return `<span class="positions-basis-tag" title="${title}">${label}</span>`;
+}
+
 function renderPositionsTable(positions) {
     const body = document.getElementById('portfolio-positions-body');
     const list = Array.isArray(positions) ? positions : [];
@@ -3023,7 +3053,7 @@ function renderPositionsTable(positions) {
                 <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
                 <td class="num">${shares === null ? '—' : shares.toLocaleString('en-US')}</td>
                 <td class="num">${money(num(p.wac), '€')}</td>
-                <td class="num">${money(num(p.price), '$')}</td>
+                <td class="num">${money(num(p.price), '$')}${_priceBasisTag(p)}</td>
                 <td class="num">${money(mv, '$')}</td>
                 <td class="num ${pnlCls}">${pnlTxt}</td>
                 <td class="num">${weight === null ? '—' : `${weight.toFixed(1)}%`}</td>

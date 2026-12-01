@@ -6,11 +6,12 @@ import sys
 import uvicorn
 import asyncio
 import json
+import math
 import collections.abc
 import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, JSONResponse
 import threading
@@ -46,6 +47,7 @@ try:
         load_colab_artifact,
     )
     from colab_jobs import ColabJobConflictError, get_colab_job_manager
+    from vanna_scheduler import auto_refresh_enabled, get_vanna_scheduler
 except ImportError:
     from python.chat_payload_parser import (
         PAYLOAD_MARKERS as _PAYLOAD_MARKERS,
@@ -64,6 +66,7 @@ except ImportError:
         load_colab_artifact,
     )
     from python.colab_jobs import ColabJobConflictError, get_colab_job_manager
+    from python.vanna_scheduler import auto_refresh_enabled, get_vanna_scheduler
 # cloud_sync removed — GDrive Decoupling Guardrail (ANTIGRAVITY v11.03)
 
 try:
@@ -197,6 +200,27 @@ class BasketSaveRequest(BaseModel):
         return validate_financial_decimal(
             v, "unallocated_cash_usd", max_scale=2, allow_zero=True, non_negative=True
         )
+
+class TradeRecordRequest(BaseModel):
+    """An executed buy/sell entered by the Owner (exact Decimals; see python/trade_accounting.py)."""
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str
+    side: str
+    shares: Decimal
+    price_usd: Decimal
+    fee: Optional[Decimal] = None
+    fee_currency: Optional[str] = None
+    eurusd_rate: Optional[Decimal] = None
+    executed_at_utc: Optional[str] = None
+    note: Optional[str] = None
+
+    @field_validator("shares", "price_usd", "fee", "eurusd_rate", mode="before")
+    @classmethod
+    def _reject_float(cls, v: Any) -> Any:
+        if isinstance(v, (float, bool)):
+            raise ValueError("Binary float/bool not allowed at the financial boundary")
+        return v
 
 # --- LOGGING SYSTEM ---
 _system_logs_queue = None
@@ -1639,42 +1663,9 @@ async def save_basket(request: Request):
             f"Cash: {req.unallocated_cash_eur} EUR | {updated_basket.get('unallocated_cash_usd')} USD"
         )
 
-        # Hot-reload TICKERS in fetch_stocks so the scanning daemon immediately registers changes
-        try:
-            import fetch_stocks
-            fetch_stocks.TICKERS = fetch_stocks._load_ssot_tickers()
-            fetch_stocks.MACRO_TICKERS = fetch_stocks._load_macro_tickers()
-            fetch_stocks.ALL_TICKERS = list(dict.fromkeys(fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS))
-            _trigger_force_refresh(fetch_stocks)
-
-            # Immediately update in-memory GLOBAL_STATE so the next GET /api/data instantly reflects changes
-            if hasattr(fetch_stocks, "update_global_state_snapshot"):
-                def _update_basket_state(current):
-                    new_state = dict(current)
-                    new_state["local_storage_state"] = service.get_ssot_data()
-                    held_set = {item["ticker"].upper() for item in new_snapshot}
-                    watched_set = set(service.get_watchlist())
-                    if "tickers" in new_state and isinstance(new_state["tickers"], list):
-                        valid_active = held_set.union(watched_set)
-                        new_state["tickers"] = [
-                            t for t in new_state["tickers"]
-                            if isinstance(t, dict) and (
-                                t.get("_isScout")
-                                or t.get("ticker", "").upper() in valid_active
-                                or t.get("ticker", "").upper() in fetch_stocks.MACRO_TICKERS
-                            )
-                        ]
-                    return new_state
-                fetch_stocks.update_global_state_snapshot(_update_basket_state)
-            elif isinstance(getattr(fetch_stocks, "GLOBAL_STATE", None), dict):
-                fetch_stocks.GLOBAL_STATE["local_storage_state"] = service.get_ssot_data()
-        except Exception as se:
-            framework.log(f"[Warning] Failed to hot-reload TICKERS: {redact_secrets(str(se))}")
-
-        try:
-            ALERT_SENTINEL.sync_if_deterministic()
-        except Exception:
-            pass
+        _refresh_live_state_after_portfolio_change(
+            service, {item["ticker"].upper() for item in new_snapshot}
+        )
 
         return DecimalJSONResponse({
             "status": "success",
@@ -1694,6 +1685,131 @@ async def save_basket(request: Request):
             {"status": "error", "detail": "Failed to persist portfolio basket"},
             status_code=503,
         )
+
+def _refresh_live_state_after_portfolio_change(service: Any, held_set: set) -> None:
+    """After holdings change: hot-reload daemon tickers, refresh GLOBAL_STATE, resync sentinel."""
+    # Hot-reload TICKERS in fetch_stocks so the scanning daemon immediately registers changes
+    try:
+        import fetch_stocks
+        fetch_stocks.TICKERS = fetch_stocks._load_ssot_tickers()
+        fetch_stocks.MACRO_TICKERS = fetch_stocks._load_macro_tickers()
+        fetch_stocks.ALL_TICKERS = list(dict.fromkeys(fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS))
+        _trigger_force_refresh(fetch_stocks)
+
+        # Immediately update in-memory GLOBAL_STATE so the next GET /api/data instantly reflects changes
+        if hasattr(fetch_stocks, "update_global_state_snapshot"):
+            def _update_basket_state(current):
+                new_state = dict(current)
+                new_state["local_storage_state"] = service.get_ssot_data()
+                watched_set = set(service.get_watchlist())
+                if "tickers" in new_state and isinstance(new_state["tickers"], list):
+                    valid_active = set(held_set).union(watched_set)
+                    new_state["tickers"] = [
+                        t for t in new_state["tickers"]
+                        if isinstance(t, dict) and (
+                            t.get("_isScout")
+                            or t.get("ticker", "").upper() in valid_active
+                            or t.get("ticker", "").upper() in fetch_stocks.MACRO_TICKERS
+                        )
+                    ]
+                return new_state
+            fetch_stocks.update_global_state_snapshot(_update_basket_state)
+        elif isinstance(getattr(fetch_stocks, "GLOBAL_STATE", None), dict):
+            fetch_stocks.GLOBAL_STATE["local_storage_state"] = service.get_ssot_data()
+    except Exception as se:
+        framework.log(f"[Warning] Failed to hot-reload TICKERS: {redact_secrets(str(se))}")
+
+    try:
+        ALERT_SENTINEL.sync_if_deterministic()
+    except Exception:
+        pass
+
+
+def _market_quote_snapshot(ticker: str) -> Dict[str, Any]:
+    """The quote the dashboard currently holds for `ticker`, stored with a recorded trade.
+
+    Analysis metadata only (never used for trade math). The feed's float price is stored via its
+    shortest repr as an exact Decimal; missing or non-positive prices are stored as None.
+    """
+    try:
+        import fetch_stocks
+        snap = fetch_stocks.get_global_state_snapshot() or {}
+    except Exception:
+        return {}
+    out: Dict[str, Any] = {"session": snap.get("status")}
+    for row in snap.get("tickers") or []:
+        if not isinstance(row, dict) or str(row.get("ticker") or "").strip().upper() != ticker:
+            continue
+        price = row.get("price")
+        if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(price) and price > 0:
+            out["price_usd"] = Decimal(repr(float(price)))
+        obs = row.get("observation_time")
+        out.update({
+            "source": row.get("price_source"),
+            "validity": row.get("price_validity"),
+            "freshness": row.get("freshness"),
+            "observed_at": obs.isoformat() if hasattr(obs, "isoformat") else obs,
+        })
+        break
+    return out
+
+
+@app.post("/api/trades")
+async def record_trade_endpoint(request: Request):
+    """Record an executed buy/sell; holdings, cash and the journal update in one transaction."""
+    from tool_registry import authorize_financial_mutation
+    authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
+    try:
+        raw_bytes = await request.body()
+        try:
+            raw_payload = json.loads(
+                raw_bytes.decode("utf-8"),
+                parse_float=Decimal,
+                parse_constant=_reject_non_finite_json_constant,
+            )
+            req = TradeRecordRequest.model_validate(raw_payload)
+        except (ValidationError, PersistenceValidationError, ValueError) as ve:
+            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+        ticker = req.ticker.strip().upper()
+        if req.side.strip().upper() == "BUY":
+            invalid = check_invalid_tickers([ticker])
+            if invalid:
+                return JSONResponse({"status": "error", "detail": f"Invalid ticker symbol: {ticker}"}, status_code=400)
+
+        trade = req.model_dump()
+        trade["ticker"] = ticker
+        service = get_persistence_service()
+        result = service.record_trade(trade, market=_market_quote_snapshot(ticker))
+        t = result.get("trade") or {}
+        framework.log(
+            f"[System] Trade recorded: {t.get('side')} {t.get('shares')} {ticker} @ ${t.get('price_usd')} "
+            f"(market {t.get('market_price_usd') or 'n/a'})"
+        )
+        held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+        _refresh_live_state_after_portfolio_change(service, held)
+        return DecimalJSONResponse(result)
+    except PermissionError:
+        raise
+    except PersistenceValidationError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+    except Exception as e:
+        framework.log(f"[Error] Trade record failed: {redact_secrets(str(e))}")
+        return JSONResponse({"status": "error", "detail": "Failed to record trade"}, status_code=503)
+
+
+@app.get("/api/trades")
+def list_trades_endpoint(ticker: Optional[str] = None, limit: int = 200):
+    """Recorded trades, newest first (read-only)."""
+    try:
+        trades = get_persistence_service().list_trades(ticker=(ticker or "").strip().upper() or None, limit=limit)
+        return DecimalJSONResponse({"status": "success", "trades": trades})
+    except PersistenceValidationError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+    except Exception as e:
+        framework.log(f"[Error] Trade journal read failed: {redact_secrets(str(e))}")
+        return JSONResponse({"status": "error", "detail": "Trade journal unavailable"}, status_code=503)
+
 
 @app.get("/api/watchlist")
 def get_watch_list():
@@ -2506,7 +2622,9 @@ def get_colab_calibration_status_endpoint():
 @app.get("/api/colab/status")
 def get_colab_mcp_status_endpoint():
     """Returns Google Colab MCP transport readiness, active/recent jobs, and v2 artifact status."""
-    return get_colab_job_manager().get_status()
+    status = get_colab_job_manager().get_status()
+    status["vanna_auto_refresh"] = get_vanna_scheduler().status()
+    return status
 
 
 @app.post("/api/colab/jobs/run_all")
@@ -2766,6 +2884,14 @@ def main() -> int:
         framework.log(f"[Colab MCP] Startup pipeline: {pipe.get('state')} — {pipe.get('step_label')}")
     except Exception as e:
         framework.log(f"[Colab MCP] Startup pipeline skipped: {redact_secrets(str(e))}")
+
+    # Local vanna / vol-surface refresh every 30 min while the market is open (VANNA_AUTO_REFRESH=0 disables).
+    try:
+        if auto_refresh_enabled():
+            get_vanna_scheduler(log=framework.log).start()
+            framework.log("[Vanna] Auto-refresh scheduler started (every 30 min during market hours).")
+    except Exception as e:
+        framework.log(f"[Vanna] Auto-refresh scheduler not started: {redact_secrets(str(e))}")
 
     try:
         uvicorn.run(app, host="127.0.0.1", port=port)

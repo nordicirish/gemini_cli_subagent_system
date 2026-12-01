@@ -11,8 +11,11 @@ import sqlite3
 from typing import Optional, Tuple, List, Dict, Any, Set
 
 
-CURRENT_SCHEMA_VERSION = 2
-PREVIOUS_SUPPORTED_CORE_SCHEMA_VERSIONS = frozenset({1})
+CURRENT_SCHEMA_VERSION = 3
+PREVIOUS_SUPPORTED_CORE_SCHEMA_VERSIONS = frozenset({1, 2})
+# The market-data cache schema is versioned independently of the core financial schema
+# (core v3 only added trade_journal; the cache schema is unchanged since v2).
+CURRENT_CACHE_SCHEMA_VERSION = 2
 
 
 # ---------------------------------------------------------------------------
@@ -226,12 +229,57 @@ CORE_SCHEMA_STATEMENTS = [
     );
     """,
 
+    # 11. Trade Journal (v3): owner-recorded buys/sells with the market quote fetched at entry.
+    # Decimal values are exact TEXT validated by the repository (validate_financial_decimal).
+    """
+    CREATE TABLE IF NOT EXISTS trade_journal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        trade_id TEXT UNIQUE NOT NULL CHECK (
+            length(trade_id) = 32
+            AND trade_id NOT GLOB '*[^0-9a-f]*'
+        ),
+        account_id TEXT NOT NULL DEFAULT 'PRIMARY',
+        ticker TEXT NOT NULL CHECK (ticker = UPPER(TRIM(ticker)) AND length(ticker) > 0),
+        side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+        shares TEXT NOT NULL,
+        price_usd TEXT NOT NULL,
+        fee TEXT,
+        fee_currency TEXT CHECK (fee_currency IS NULL OR fee_currency IN ('EUR', 'USD')),
+        eurusd_rate TEXT NOT NULL,
+        executed_at_utc TEXT NOT NULL,
+        recorded_at_utc TEXT NOT NULL,
+        market_price_usd TEXT,
+        market_price_source TEXT,
+        market_price_validity TEXT,
+        market_price_freshness TEXT,
+        market_price_observed_at TEXT,
+        market_session TEXT,
+        shares_before TEXT NOT NULL,
+        shares_after TEXT NOT NULL,
+        wac_eur_before TEXT,
+        wac_eur_after TEXT,
+        realized_pnl_eur TEXT,
+        cash_eur_before TEXT NOT NULL,
+        cash_eur_after TEXT NOT NULL,
+        cash_shortfall_eur TEXT,
+        note TEXT
+    );
+    """,
+
     # Core Indexes
     "CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_events(timestamp_utc);",
     "CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_events(action_category);",
     "CREATE INDEX IF NOT EXISTS idx_changelog_corr ON financial_changelog(correlation_id);",
     "CREATE INDEX IF NOT EXISTS idx_decision_session ON decision_log(session_id);",
     "CREATE INDEX IF NOT EXISTS idx_decision_ticker ON decision_log(ticker);",
+    "CREATE INDEX IF NOT EXISTS idx_trade_journal_ticker ON trade_journal(ticker);",
+    "CREATE INDEX IF NOT EXISTS idx_trade_journal_executed ON trade_journal(executed_at_utc);",
+]
+
+# Objects introduced by core schema v3 (applied by the v2 -> v3 migration).
+CORE_V3_TRADE_JOURNAL_STATEMENTS = [
+    stmt for stmt in CORE_SCHEMA_STATEMENTS
+    if "trade_journal" in stmt
 ]
 
 
@@ -406,6 +454,35 @@ EXPECTED_CORE_TABLE_DEFS: Dict[str, Dict[str, Tuple[str, bool, int, Optional[str
         "payload_hash": ("TEXT", False, 0, None),
         "raw_event_json": ("TEXT", True, 0, None),
     },
+    "trade_journal": {
+        "id": ("INTEGER", False, 1, None),
+        "trade_id": ("TEXT", True, 0, None),
+        "account_id": ("TEXT", True, 0, "'PRIMARY'"),
+        "ticker": ("TEXT", True, 0, None),
+        "side": ("TEXT", True, 0, None),
+        "shares": ("TEXT", True, 0, None),
+        "price_usd": ("TEXT", True, 0, None),
+        "fee": ("TEXT", False, 0, None),
+        "fee_currency": ("TEXT", False, 0, None),
+        "eurusd_rate": ("TEXT", True, 0, None),
+        "executed_at_utc": ("TEXT", True, 0, None),
+        "recorded_at_utc": ("TEXT", True, 0, None),
+        "market_price_usd": ("TEXT", False, 0, None),
+        "market_price_source": ("TEXT", False, 0, None),
+        "market_price_validity": ("TEXT", False, 0, None),
+        "market_price_freshness": ("TEXT", False, 0, None),
+        "market_price_observed_at": ("TEXT", False, 0, None),
+        "market_session": ("TEXT", False, 0, None),
+        "shares_before": ("TEXT", True, 0, None),
+        "shares_after": ("TEXT", True, 0, None),
+        "wac_eur_before": ("TEXT", False, 0, None),
+        "wac_eur_after": ("TEXT", False, 0, None),
+        "realized_pnl_eur": ("TEXT", False, 0, None),
+        "cash_eur_before": ("TEXT", True, 0, None),
+        "cash_eur_after": ("TEXT", True, 0, None),
+        "cash_shortfall_eur": ("TEXT", False, 0, None),
+        "note": ("TEXT", False, 0, None),
+    },
 }
 
 # Expected foreign keys: {table_name: List[Dict[str, Any]]}
@@ -421,6 +498,8 @@ EXPECTED_CORE_INDEX_DEFS: Dict[str, Tuple[str, List[str], bool, bool]] = {
     "idx_changelog_corr": ("financial_changelog", ["correlation_id"], False, False),
     "idx_decision_session": ("decision_log", ["session_id"], False, False),
     "idx_decision_ticker": ("decision_log", ["ticker"], False, False),
+    "idx_trade_journal_ticker": ("trade_journal", ["ticker"], False, False),
+    "idx_trade_journal_executed": ("trade_journal", ["executed_at_utc"], False, False),
 }
 
 EXPECTED_CACHE_TABLE_DEFS: Dict[str, Dict[str, Tuple[str, bool, int, Optional[str]]]] = {
@@ -607,6 +686,12 @@ EXPECTED_CORE_CHECK_CONSTRAINTS: Dict[str, List[str]] = {
     ],
     "audit_events": [
         "LENGTH ( event_id ) = 32 AND event_id NOT GLOB '*[^0-9a-f]*'",
+    ],
+    "trade_journal": [
+        "LENGTH ( trade_id ) = 32 AND trade_id NOT GLOB '*[^0-9a-f]*'",
+        "ticker = UPPER ( TRIM ( ticker ) ) AND LENGTH ( ticker ) > 0",
+        "side IN ( 'BUY' , 'SELL' )",
+        "fee_currency IS NULL OR fee_currency IN ( 'EUR' , 'USD' )",
     ],
 }
 
@@ -1027,69 +1112,77 @@ class SchemaMigrator:
         Migrates an existing core database from a supported previous schema version
         to the target schema version transactionally and fail-closed (Stage 1.5-D.1.1.2 R1).
         """
-        if from_version == 1 and to_version == 2:
-            cls._migrate_core_v1_to_v2(conn)
-        else:
+        if from_version not in PREVIOUS_SUPPORTED_CORE_SCHEMA_VERSIONS or to_version != CURRENT_SCHEMA_VERSION:
             raise SchemaVersionMismatchError(
                 f"No migration path available from core schema version {from_version} to {to_version}."
             )
-
-    @classmethod
-    def _migrate_core_v1_to_v2(cls, conn: sqlite3.Connection) -> None:
-        """
-        Migrates core database from version 1 to version 2:
-        Rebuilds trade_lessons table to relax last_reviewed_at_utc NOT NULL constraint to nullable,
-        preserving all existing records, column types, ordering, primary keys, and CHECK constraints.
-        Advances schema_version in database_metadata to 2.
-        Verifies resulting structural integrity before committing (Stage 1.5-D.1.1.2.1 R1.1).
-        """
+        # All steps run inside ONE transaction and the final schema is verified once before
+        # commit, so a failure at any step leaves the database exactly at from_version.
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE;")
-            # 1. Create replacement table matching canonical v2 definition with nullable last_reviewed_at_utc
-            conn.execute("""
-                CREATE TABLE trade_lessons_migration_v2 (
-                    rule_code TEXT PRIMARY KEY NOT NULL CHECK (rule_code = UPPER(TRIM(rule_code)) AND length(rule_code) > 0),
-                    directive_text TEXT NOT NULL CHECK (length(trim(directive_text)) > 0),
-                    category TEXT NOT NULL CHECK (category IN ('MANDATE', 'EXECUTION', 'STRUCTURAL', 'RISK', 'HEURISTIC')),
-                    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DEPRECATED', 'SUSPENDED')),
-                    created_at_utc TEXT NOT NULL,
-                    last_reviewed_at_utc TEXT
-                );
-            """)
-
-            # 2. Copy all existing records enumerating every column explicitly
-            conn.execute("""
-                INSERT INTO trade_lessons_migration_v2 (
-                    rule_code, directive_text, category, status, created_at_utc, last_reviewed_at_utc
-                )
-                SELECT
-                    rule_code, directive_text, category, status, created_at_utc, last_reviewed_at_utc
-                FROM trade_lessons;
-            """)
-
-            # 3. Drop old table and rename replacement table
-            conn.execute("DROP TABLE trade_lessons;")
-            conn.execute("ALTER TABLE trade_lessons_migration_v2 RENAME TO trade_lessons;")
-
-            # 4. Advance schema_version to 2 in database_metadata
-            conn.execute("""
+            if from_version <= 1:
+                cls._apply_core_v1_to_v2(conn)
+            if from_version <= 2:
+                cls._apply_core_v2_to_v3(conn)
+            conn.execute(
+                """
                 UPDATE database_metadata
-                SET schema_version = 2,
+                SET schema_version = ?,
                     last_updated_at_utc = ?
                 WHERE id = 1;
-            """, (now_iso,))
-
-            # 5. Verify complete resulting schema integrity inside the transaction before committing (R1.1)
+                """,
+                (to_version, now_iso),
+            )
             cls.verify_core_schema_integrity(conn)
-
             conn.execute("COMMIT;")
         except Exception as e:
             try:
                 conn.execute("ROLLBACK;")
             except Exception:
                 pass
-            raise SchemaError(f"Failed to migrate core schema from version 1 to version 2: {e}") from e
+            raise SchemaError(
+                f"Failed to migrate core schema from version {from_version} to version {to_version}: {e}"
+            ) from e
+
+    @classmethod
+    def _apply_core_v1_to_v2(cls, conn: sqlite3.Connection) -> None:
+        """
+        v1 -> v2 step (runs inside the caller's transaction):
+        Rebuilds trade_lessons to relax last_reviewed_at_utc NOT NULL to nullable, preserving all
+        records, column types, ordering, primary keys, and CHECK constraints.
+        """
+        # 1. Create replacement table matching canonical v2 definition with nullable last_reviewed_at_utc
+        conn.execute("""
+            CREATE TABLE trade_lessons_migration_v2 (
+                rule_code TEXT PRIMARY KEY NOT NULL CHECK (rule_code = UPPER(TRIM(rule_code)) AND length(rule_code) > 0),
+                directive_text TEXT NOT NULL CHECK (length(trim(directive_text)) > 0),
+                category TEXT NOT NULL CHECK (category IN ('MANDATE', 'EXECUTION', 'STRUCTURAL', 'RISK', 'HEURISTIC')),
+                status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DEPRECATED', 'SUSPENDED')),
+                created_at_utc TEXT NOT NULL,
+                last_reviewed_at_utc TEXT
+            );
+        """)
+
+        # 2. Copy all existing records enumerating every column explicitly
+        conn.execute("""
+            INSERT INTO trade_lessons_migration_v2 (
+                rule_code, directive_text, category, status, created_at_utc, last_reviewed_at_utc
+            )
+            SELECT
+                rule_code, directive_text, category, status, created_at_utc, last_reviewed_at_utc
+            FROM trade_lessons;
+        """)
+
+        # 3. Drop old table and rename replacement table
+        conn.execute("DROP TABLE trade_lessons;")
+        conn.execute("ALTER TABLE trade_lessons_migration_v2 RENAME TO trade_lessons;")
+
+    @classmethod
+    def _apply_core_v2_to_v3(cls, conn: sqlite3.Connection) -> None:
+        """v2 -> v3 step (runs inside the caller's transaction): adds trade_journal and its indexes."""
+        for statement in CORE_V3_TRADE_JOURNAL_STATEMENTS:
+            conn.execute(statement)
 
     @classmethod
     def initialize_cache_schema(cls, conn: sqlite3.Connection) -> int:
@@ -1106,11 +1199,11 @@ class SchemaMigrator:
             row = cursor.fetchone()
             if row:
                 existing_version = row[0]
-                if existing_version > CURRENT_SCHEMA_VERSION:
+                if existing_version > CURRENT_CACHE_SCHEMA_VERSION:
                     raise SchemaVersionMismatchError(
-                        f"Cache database schema version {existing_version} is newer than supported code version {CURRENT_SCHEMA_VERSION}."
+                        f"Cache database schema version {existing_version} is newer than supported code version {CURRENT_CACHE_SCHEMA_VERSION}."
                     )
-                if existing_version == CURRENT_SCHEMA_VERSION:
+                if existing_version == CURRENT_CACHE_SCHEMA_VERSION:
                     cls.verify_cache_schema_integrity(conn)
                     return existing_version
                 if existing_version == 1:
@@ -1120,7 +1213,7 @@ class SchemaMigrator:
                         conn.execute("BEGIN IMMEDIATE;")
                         conn.execute(
                             "UPDATE cache_metadata SET schema_version = ?, last_updated_at_utc = ? WHERE id = 1;",
-                            (CURRENT_SCHEMA_VERSION, now_iso),
+                            (CURRENT_CACHE_SCHEMA_VERSION, now_iso),
                         )
                         cls.verify_cache_schema_integrity(conn)
                         conn.execute("COMMIT;")
@@ -1130,7 +1223,7 @@ class SchemaMigrator:
                         except Exception:
                             pass
                         raise SchemaError(f"Failed to advance cache schema metadata: {e}") from e
-                    return CURRENT_SCHEMA_VERSION
+                    return CURRENT_CACHE_SCHEMA_VERSION
                 raise SchemaVersionMismatchError(
                     f"Cache database schema version {existing_version} is unsupported."
                 )
@@ -1149,7 +1242,7 @@ class SchemaMigrator:
                     schema_version = excluded.schema_version,
                     last_updated_at_utc = excluded.last_updated_at_utc;
                 """,
-                (CURRENT_SCHEMA_VERSION, now_iso, now_iso),
+                (CURRENT_CACHE_SCHEMA_VERSION, now_iso, now_iso),
             )
             # Verify integrity of newly initialized schema before commit
             cls.verify_cache_schema_integrity(conn)
@@ -1161,7 +1254,7 @@ class SchemaMigrator:
                 pass
             raise SchemaError(f"Failed to initialize cache database schema: {e}") from e
 
-        return CURRENT_SCHEMA_VERSION
+        return CURRENT_CACHE_SCHEMA_VERSION
 
     @staticmethod
     def get_table_names(conn: sqlite3.Connection) -> List[str]:

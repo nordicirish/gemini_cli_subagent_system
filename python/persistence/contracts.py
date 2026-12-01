@@ -411,6 +411,25 @@ class PersistenceAdapter(ABC):
         """Wipes the decision log history."""
         pass
 
+    # --- Trade Journal (non-abstract: backends without a journal fail closed) ---
+
+    def record_trade(
+        self,
+        trade: Dict[str, Any],
+        market: Optional[Dict[str, Any]] = None,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Records an executed buy/sell and applies it to holdings and cash atomically."""
+        raise PersistenceError(
+            f"The trade journal requires the SQLite backend (active backend: {self.backend_name})."
+        )
+
+    def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        """Recorded trades, newest first."""
+        raise PersistenceError(
+            f"The trade journal requires the SQLite backend (active backend: {self.backend_name})."
+        )
+
     # --- Lifecycle Operations ---
 
     @abstractmethod

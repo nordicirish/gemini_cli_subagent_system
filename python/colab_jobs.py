@@ -823,6 +823,29 @@ class ColabJobManager:
                 return copy.deepcopy(self._pipeline)
         return self.run_pipeline(only_stale=True, trigger="startup", daemon=True)
 
+    def try_reserve_job_slot(self, job_type: str, holder_id: str) -> bool:
+        """Claim the single-flight slot for `job_type` without dispatching to Colab.
+
+        Lets an in-process runner (e.g. the local vanna scheduler) share the same mutual exclusion
+        as `submit_job`, so a local run and a Colab run never write one artifact concurrently.
+        Returns False when a job of that type is already active.
+        """
+        norm_type = str(job_type or "").strip().lower()
+        if norm_type not in JOB_SPEC:
+            raise ValueError(f"Unknown Colab job_type {job_type!r}")
+        with self._lock:
+            if self._active_by_type.get(norm_type):
+                return False
+            self._active_by_type[norm_type] = str(holder_id)
+            return True
+
+    def release_job_slot(self, job_type: str, holder_id: str) -> None:
+        """Release a slot taken by `try_reserve_job_slot` (no-op if another holder owns it)."""
+        norm_type = str(job_type or "").strip().lower()
+        with self._lock:
+            if self._active_by_type.get(norm_type) == str(holder_id):
+                self._active_by_type.pop(norm_type, None)
+
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             rec = self._jobs.get(str(job_id or "").strip())

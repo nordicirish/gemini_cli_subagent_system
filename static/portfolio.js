@@ -572,3 +572,177 @@ window.renderPortfolio = renderPortfolio;
 window.savePortfolio = savePortfolio;
 window.deleteFromPortfolio = deleteFromPortfolio;
 window.updatePortfolioTotals = updatePortfolioTotals;
+
+// ── Trade journal ─────────────────────────────────────────────────────────────
+// Records buys/sells the owner already made at their broker. The server applies each one to
+// holdings and EUR cash in the same transaction and stores the market quote it had at that
+// moment. Amounts are sent as strings (decimal comma accepted) and never parsed to floats here.
+const dTradeForm = document.getElementById('trade-form');
+const dTradesBody = document.getElementById('trades-body');
+const dTradeFeedback = document.getElementById('trade-feedback');
+
+function _tradeEsc(v) {
+    return String(v === null || v === undefined ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function _tradeAmount(id) {
+    const el = document.getElementById(id);
+    const raw = el ? String(el.value || '').trim().replace(/\s/g, '').replace(',', '.') : '';
+    return raw === '' ? null : raw;
+}
+
+function _tradeNum(v) {
+    const n = v === null || v === undefined || v === '' ? NaN : Number(v);
+    return Number.isFinite(n) ? n : null;
+}
+
+function _setTradeFeedback(message, cls) {
+    if (!dTradeFeedback) return;
+    dTradeFeedback.className = `status-message inline-feedback ${cls || ''}`.trim();
+    dTradeFeedback.textContent = message || '';
+}
+
+// Builds the POST /api/trades body from the form; returns { payload } or { error }.
+function buildTradePayload() {
+    const side = (document.getElementById('trade-side') || {}).value || 'SELL';
+    const ticker = String((document.getElementById('trade-ticker') || {}).value || '').trim().toUpperCase();
+    const shares = _tradeAmount('trade-shares');
+    const price = _tradeAmount('trade-price');
+    if (!ticker) return { error: 'Enter a ticker.' };
+    if (!shares || !(_tradeNum(shares) > 0)) return { error: 'Enter the number of shares (> 0).' };
+    if (!price || !(_tradeNum(price) > 0)) return { error: 'Enter your fill price in USD (> 0).' };
+    const payload = { ticker, side, shares, price_usd: price };
+    const fee = _tradeAmount('trade-fee');
+    if (fee !== null) {
+        if (!(_tradeNum(fee) >= 0)) return { error: 'Fee must be a number (0 or more).' };
+        payload.fee = fee;
+        payload.fee_currency = (document.getElementById('trade-fee-ccy') || {}).value || 'EUR';
+    }
+    const fx = _tradeAmount('trade-fx');
+    if (fx !== null) {
+        if (!(_tradeNum(fx) > 0)) return { error: 'EUR/USD rate must be a number (e.g. 1.0850).' };
+        payload.eurusd_rate = fx;
+    }
+    const when = String((document.getElementById('trade-when') || {}).value || '').trim();
+    if (when) {
+        const d = new Date(when);  // datetime-local is the browser's local time
+        if (Number.isNaN(d.getTime())) return { error: 'Trade date/time is not valid.' };
+        if (d.getTime() > Date.now() + 5 * 60 * 1000) return { error: 'Trade date/time is in the future.' };
+        payload.executed_at_utc = d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+    const note = String((document.getElementById('trade-note') || {}).value || '').trim();
+    if (note) payload.note = note;
+    return { payload };
+}
+
+function renderTrades(trades) {
+    if (!dTradesBody) return;
+    const list = Array.isArray(trades) ? trades : [];
+    if (!list.length) {
+        dTradesBody.innerHTML = '<tr><td colspan="8" class="empty-msg">No trades recorded yet.</td></tr>';
+        return;
+    }
+    const money = (v, sym) => {
+        const n = _tradeNum(v);
+        return n === null ? '—' : `${sym}${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    };
+    dTradesBody.innerHTML = list.map((t) => {
+        const when = t.executed_at_utc ? new Date(t.executed_at_utc) : null;
+        const whenTxt = when && !Number.isNaN(when.getTime()) ? when.toLocaleString() : _tradeEsc(t.executed_at_utc);
+        const isSell = t.side === 'SELL';
+        const price = _tradeNum(t.price_usd);
+        const mkt = _tradeNum(t.market_price_usd);
+        let mktTxt = '—';
+        let mktTitle = 'No market quote was available when this trade was recorded';
+        if (mkt !== null) {
+            const diff = price !== null && mkt > 0 ? ((price - mkt) / mkt) * 100 : null;
+            const diffTxt = diff === null ? '' : ` (${diff >= 0 ? '+' : ''}${diff.toFixed(2)}%)`;
+            mktTxt = `${money(mkt, '$')}${diffTxt}`;
+            mktTitle = `Quote ${_tradeEsc(t.market_price_source || '')} · ${_tradeEsc(t.market_price_freshness || '')}`
+                + ` · ${_tradeEsc(t.market_session || '')}${diff === null ? '' : ' · your fill vs this quote'}`;
+        }
+        const feeN = _tradeNum(t.fee);
+        const feeTxt = feeN === null ? '—' : money(feeN, t.fee_currency === 'USD' ? '$' : '€');
+        const pnl = _tradeNum(t.realized_pnl_eur);
+        const pnlCls = pnl === null ? 'text-muted' : (pnl >= 0 ? 'text-green' : 'text-red');
+        const pnlTxt = pnl === null ? '—' : `${pnl >= 0 ? '▲ +' : '▼ −'}€${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const noteAttr = t.note ? ` title="${_tradeEsc(t.note)}"` : '';
+        return `
+            <tr${noteAttr}>
+                <td>${whenTxt}</td>
+                <td><span class="trade-side ${isSell ? 'trade-side-sell' : 'trade-side-buy'}">${isSell ? 'Sell' : 'Buy'}</span></td>
+                <td>${_tradeEsc(t.ticker)}</td>
+                <td class="num">${_tradeEsc(t.shares)}</td>
+                <td class="num">${money(price, '$')}</td>
+                <td class="num" title="${mktTitle}">${mktTxt}</td>
+                <td class="num">${feeTxt}</td>
+                <td class="num ${pnlCls}">${pnlTxt}</td>
+            </tr>`;
+    }).join('');
+}
+
+async function loadTrades() {
+    if (!dTradesBody) return;
+    try {
+        const res = await fetch(`${API_BASE_PORTFOLIO}/trades?limit=100`);
+        const data = await res.json();
+        if (!res.ok || !data || data.status !== 'success') {
+            dTradesBody.innerHTML = `<tr><td colspan="8" class="empty-msg">${_tradeEsc((data && data.detail) || 'Trade journal unavailable')}</td></tr>`;
+            return;
+        }
+        renderTrades(data.trades);
+    } catch (_) {
+        dTradesBody.innerHTML = '<tr><td colspan="8" class="empty-msg">Trade journal unavailable</td></tr>';
+    }
+}
+
+async function submitTrade(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const built = buildTradePayload();
+    if (built.error) {
+        _setTradeFeedback(built.error, 'text-red');
+        return;
+    }
+    const btn = document.getElementById('trade-submit');
+    if (btn) btn.disabled = true;
+    _setTradeFeedback('Recording…', 'text-muted');
+    try {
+        const res = await fetch(`${API_BASE_PORTFOLIO}/trades`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(built.payload),
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        if (!res.ok || !data || data.status !== 'success') {
+            _setTradeFeedback((data && (data.detail || data.message)) || `Could not record trade (HTTP ${res.status})`, 'text-red');
+            return;
+        }
+        const t = data.trade || {};
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        const msg = `Recorded: ${t.side === 'SELL' ? 'sold' : 'bought'} ${t.shares} ${t.ticker} at $${t.price_usd}.`;
+        _setTradeFeedback(warnings.length ? `${msg} ⚠️ ${warnings.join(' ')}` : msg, warnings.length ? 'text-yellow' : 'text-green');
+        ['trade-ticker', 'trade-shares', 'trade-price', 'trade-fee', 'trade-fx', 'trade-when', 'trade-note'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        await loadTrades();
+        await fetchPortfolio(true);
+        if (typeof pollData === 'function') await pollData();
+        if (typeof refreshQuantAnalyticsLive === 'function') await refreshQuantAnalyticsLive({ force: true });
+    } catch (err) {
+        _setTradeFeedback((err && err.message) || 'Could not record trade', 'text-red');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+if (dTradeForm) dTradeForm.addEventListener('submit', submitTrade);
+loadTrades();
+
+window.loadTrades = loadTrades;
+window.renderTrades = renderTrades;
+window.buildTradePayload = buildTradePayload;
+window.submitTrade = submitTrade;

@@ -22,6 +22,15 @@ const API = {
         eurusd_rate: 1.0977, eurusd_rate_as_of: '2026-11-24T16:00:00Z',
     },
     '/api/watchlist': ['AMD'],
+    '/api/trades': {
+        status: 'success',
+        trades: [{
+            trade_id: 'a'.repeat(32), ticker: 'NVDA', side: 'SELL', shares: 4, price_usd: 132,
+            market_price_usd: 120, market_price_source: 'BATCH_QUOTE', market_price_freshness: 'CURRENT',
+            market_session: 'OPEN', fee: 6, fee_currency: 'EUR', realized_pnl_eur: 74,
+            executed_at_utc: '2026-11-24T15:30:00Z', note: '<b>trim</b>',
+        }],
+    },
     '/api/scout_categories': ['AI_INFRA'],
     '/api/scout_sectors': [],
     '/api/scout_config': { limit: 5, max_rsi: 70 },
@@ -1917,6 +1926,62 @@ async function main() {
         assert.deepStrictEqual(zzz.slice(3, 7), ['—', '—', '—', '—'], `unpriced row: ${zzz}`);
         assert.strictEqual(zzz[2], '€42.00', 'EUR cost stays labelled as EUR');
         assert(s3PortfolioBadge && !s3PortfolioBadge.hidden && s3PortfolioBadge.textContent === '2', 'Portfolio nav badge should count holdings');
+    });
+
+    // Trade journal: history renders from /api/trades; the form sends exact strings.
+    const tjRows = [...window.document.querySelectorAll('#trades-body tr')];
+    const tjCells = tjRows.length ? [...tjRows[0].cells].map((c) => c.textContent.trim()) : [];
+    const setVal = (id, v) => { window.document.getElementById(id).value = v; };
+    setVal('trade-side', 'BUY'); setVal('trade-ticker', ' amd '); setVal('trade-shares', '1,5');
+    setVal('trade-price', '120,25'); setVal('trade-fee', '9'); setVal('trade-fee-ccy', 'EUR');
+    setVal('trade-fx', ''); setVal('trade-when', ''); setVal('trade-note', '');
+    const tjBuilt = window.buildTradePayload();
+    setVal('trade-when', '2999-01-01T10:00');
+    const tjFuture = window.buildTradePayload();
+    setVal('trade-when', ''); setVal('trade-shares', '0');
+    const tjZero = window.buildTradePayload();
+    check('Trade journal: history row (fill vs market %, fee, realized P&L, escaped note) and string payload', () => {
+        assert.strictEqual(tjRows.length, 1, 'one recorded trade row');
+        assert.deepStrictEqual(tjCells.slice(1, 8), ['Sell', 'NVDA', '4', '$132.00', '$120.00 (+10.00%)', '€6.00', '▲ +€74.00']);
+        assert.strictEqual(tjRows[0].getAttribute('title'), '<b>trim</b>', 'note is shown as text, not HTML');
+        assert(!tjRows[0].querySelector('b'), 'note must not inject markup');
+        // jsdom objects come from another realm, so compare by value.
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(tjBuilt.payload)), {
+            ticker: 'AMD', side: 'BUY', shares: '1.5', price_usd: '120.25', fee: '9', fee_currency: 'EUR',
+        });
+        assert(/future/.test(tjFuture.error || ''), `future date rejected: ${JSON.stringify(tjFuture)}`);
+        assert(/shares/.test(tjZero.error || ''), 'zero shares rejected');
+    });
+
+    // After the bell the server leaves price/value null (trade plans fail closed) and sends a
+    // display-only `valuation` at the last close; the Positions view must show it, labelled.
+    const ahPositions = [
+        {
+            ticker: 'NVDA', shares: 10, wac: 100.0, price: null, market_value_usd: null, unrealized_pnl_usd: null,
+            unrealized_pnl_pct: null, tranches: {},
+            valuation: {
+                basis: 'LAST_CLOSE', price: 120.5, market_value_usd: 1205.0, market_value_eur: 1095.45,
+                cost_basis_usd: 1100.0, unrealized_pnl_usd: 105.0, unrealized_pnl_pct: 9.55,
+                observation_time: '2026-12-01T21:00:00Z',
+            },
+        },
+        { ticker: 'ZZZ', shares: 5, wac: 42.0, price: null, market_value_usd: null, valuation: null },
+    ];
+    const ahSnapshot = JSON.stringify(ahPositions);
+    window.refreshCommandStripTotals(ahPositions, true);
+    const ahRows = [...window.document.querySelectorAll('#portfolio-positions-body tr')];
+    const ahCells = (i) => [...ahRows[i].cells].map((c) => c.textContent.trim());
+    check('After hours: holdings are valued at the last close with a "close" tag; input is not mutated', () => {
+        assert.strictEqual(ahRows.length, 2);
+        const nvda = ahCells(0);
+        assert.strictEqual(nvda[3], '$120.50close', `price cell: ${nvda[3]}`);
+        assert.strictEqual(nvda[4], '$1,205.00');
+        assert(nvda[5].includes('▲ +$105.00'), `P&L cell: ${nvda[5]}`);
+        const tag = ahRows[0].querySelector('.positions-basis-tag');
+        assert(tag && /last regular-session close/.test(tag.getAttribute('title')), 'basis tag explains the price');
+        assert.deepStrictEqual(ahCells(1).slice(3, 5), ['—', '—'], 'no valuation stays unpriced');
+        assert.strictEqual(JSON.stringify(ahPositions), ahSnapshot, 'analytics positions must not be mutated');
+        assert.strictEqual(window.document.getElementById('nav-badge-portfolio').textContent, '2');
     });
 
     const s3SettingsBtn = window.document.getElementById('app-settings-btn');
