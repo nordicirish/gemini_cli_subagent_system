@@ -57,6 +57,7 @@ READ_ONLY_PERMISSIONS: Set[str] = {
     "read_decision_log",
     "read_market",
     "search_web",
+    "read_rules",
 }
 
 # Explicit Role -> Allowed Tool Classifications ("READ", "WRITE")

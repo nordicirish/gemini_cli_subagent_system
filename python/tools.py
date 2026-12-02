@@ -239,6 +239,23 @@ def search_trade_memory(query: str, ticker: str = "", top_k: int = 5) -> str:
         return json.dumps({"status": "error", "error": f"Error searching trade memory: {str(e)[:200]}", "results": []})
 
 
+def lookup_rule(rule_id: str) -> str:
+    """
+    Returns the verbatim text of one trading rule by its registry ID (e.g. MANDATE_48, ENH_117,
+    L-251, A-3). The prompt carries only the core rules; use this to read any rule listed in the
+    registries at the top of rules.md whose full text lives in rules_reference.md. Read-only, local,
+    bounded to ~4,000 characters. Owner-Approved Amendments in rules.md take precedence.
+    """
+    try:
+        try:
+            from rule_lookup import lookup_rule as _lookup
+        except ImportError:
+            from python.rule_lookup import lookup_rule as _lookup
+        return _lookup(str(rule_id or ""))
+    except Exception as e:
+        return f"[lookup_rule] Error reading rules: {str(e)[:200]}"
+
+
 def intercept_and_log_decision(data_input) -> None:
     """
     Parses and intercepts decisions and council debates from incoming data
@@ -616,6 +633,19 @@ GLOBAL_TOOL_REGISTRY.register(
     affects_financial_state=False,
     parameters={"query": str, "ticker": str, "top_k": int},
     target_resource="cache/lesson_memory_index.json",
+)
+
+GLOBAL_TOOL_REGISTRY.register(
+    name="lookup_rule",
+    func=lookup_rule,
+    description="Verbatim text of one trading rule by registry ID (MANDATE_48, ENH_117, L-251, A-3) from rules.md / rules_reference.md (read-only, ~4,000 chars).",
+    classification="READ",
+    required_permission="read_rules",
+    requires_human_approval=False,
+    allowed_roles=ALL_VALID_ROLES,
+    affects_financial_state=False,
+    parameters={"rule_id": str},
+    target_resource="gem_trading_rules/rules_reference.md",
 )
 
 GLOBAL_TOOL_REGISTRY.register(

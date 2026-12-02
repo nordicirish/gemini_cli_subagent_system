@@ -22,9 +22,15 @@ CORE_SECTIONS = (
     "## Mandate Registry",
     "## Amendment Registry",
     "## Engine Registry",
+    "## Tool Supremacy Hierarchy",
+    "## Anti Hallucination Core",
     "## Global Logic Gates",
+    "## Context Write Protocol",
+    "## Score Protocol (ENH_251 Unified Gradient)",
+    "## Signal Consistency Thresholds",
     "## System Thresholds",
     "## Risk & Liquidity Parameters",
+    "## Execution Protocols",
     "## Owner-Approved Amendments",
 )
 ANCHOR_RE = re.compile(r'<a name="([^"]+)"></a>')
@@ -51,7 +57,7 @@ class TestRulesSplit(unittest.TestCase):
 
     def test_core_stays_small_enough_to_always_load(self):
         # Core must fit the reserved prompt slot (S3); grow it deliberately, not by accident.
-        self.assertLess(len(CORE.read_bytes()), 48_000)
+        self.assertLess(len(CORE.read_bytes()), 52_000)
 
 
 def _heading_slugs(text: str) -> set:

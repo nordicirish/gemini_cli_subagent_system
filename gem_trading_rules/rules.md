@@ -129,11 +129,11 @@
 - [ENH_254](rules_reference.md#enh_254): TREND_BASED_FIBONACCI_PROFIT_TAKING_TRANCHES
 - [ENH_255](rules_reference.md#enh_255): DAILY_TRADING_PEAK_FIBONACCI_AND_TRIM_OPTIMIZATION
 - [ENH_256](rules_reference.md#enh_256): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS
-- [ENH_258](rules_reference.md#enh_258): DOUBLE_TOP_INTRADAY_CEILING_TRIM
+- [ENH_258](#enh_258): DOUBLE_TOP_INTRADAY_CEILING_TRIM
 - [ENH_259](rules_reference.md#enh_259): PRE_EVENT_GEX_DEGRADATION_SENTINEL
 - [ENH_261](rules_reference.md#enh_261): RTH_SESSION_GATE_FOR_GAMMA_CASCADES (MANDATE_52 Pre-Market Protection)
 - [ENH_262](rules_reference.md#enh_262): GAMMA_FLIP_INTERPOLATION_BOUND_GUARD (Outlier Quarantine Protocol)
-- [L-251](rules_reference.md#l-251): SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
+- [L-251](#l-251): SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
 
 
 ## Mandate Registry
@@ -225,6 +225,16 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 
 ---
 
+## Tool Supremacy Hierarchy
+- **Google Search:** Primary Numeric Arbiter (Prices, Rates, Statutory text).
+- **Google Finance Extension:** Spatial/Visual Verification (Charts, Trends) only.
+*   **Consumer AI Sandbox (ANTI-RECURSION MANDATE):** All agents are STRICTLY FORBIDDEN from utilizing Google Finance's consumer AI features (AI Overview, Spark Overlays, AI Earnings Summaries). The Council MUST ingest RAW data. 
+    *   **TOOL DISAMBIGUATION & ANTI-REFUSAL MANDATE:** The "Google Search" tool is MANDATORY for SEC and Macro verification (per ENH_77) and Baseline Sync (per ENH_31). Under no circumstances is any agent permitted to claim that search is disabled, that they are offline, or that they must pretend to verify prices. The system is fully equipped with live search capability. Agents are strictly prohibited from generating fake or simulated search results (such as "Pretend to verify since I can't search"). You must either successfully perform the search or, if a tool error occurs, report the specific technical error, but you must never pretend to search or claim search is unavailable.
+
+## Anti Hallucination Core
+- **Missing Data Protocol:** If required input data is absent, output 'INSUFFICIENT_DATA' for that specific field and flag 'data_gap: true' in metadata.
+  - **Proactive Search Mandate [CODIFIED: PROTOCOL_01]:** The terminal MUST proactively execute external web searches to locate and verify primary SEC filings (`sec_link`) and Government/DoW press releases (`dow_link`) when not explicitly provided in the payload. This protocol overrides the default 'INSUFFICIENT_DATA' fallback for these specific source links. Probabilistic or assumed URLs remain strictly prohibited; links must be verified via search prior to SSoT injection.
+
 ## Global Logic Gates
 <a name="enh_36"></a>
 - **Execution Gate:**
@@ -276,6 +286,38 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - **Fifo Impact:** NULLIFIED
     - **Wash Sale Risk:** ZERO
   - **Instruction:** Priority is Capital Velocity. Re-entry into Relative Strength (RS) leaders at pivot nodes is encouraged. The 'Cost of Churn' is fixed at system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE; the 'Tax of Churn' is 0%.
+
+## Context Write Protocol
+- **Target:** Gemini-Gem-Context-SSOT
+- **Method:** FORCE_WRITE
+- **Rule:** ENH_12_ATOMIC_PERSISTENCE
+
+## Score Protocol (ENH_251 Unified Gradient)
+- **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference this protocol.
+- **Status:** ENH_251 SUPERSEDED — The legacy 0-100 `health_score` is completely deprecated.
+- **Canonical Scale:** -6 to +6 integer score.
+- **Zero-Floor Policy (GATE_REG_01):** Any asset displaying `score < 0` is strictly disqualified from new capital deployment / long entries.
+- **Score Minimum:** 0 (Threshold for long-entry permissibility).
+
+## Signal Consistency Thresholds
+- **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference these thresholds.
+- **Rules:**
+  - 
+    - **Condition:** rsi < 30
+    - **Expected Label:** OVERSOLD
+  - 
+    - **Condition:** rsi > 70
+    - **Expected Label:** OVERBOUGHT
+  - 
+    - **Condition:** abs(distance_from_vwap) < VWAP_PIN_DISTANCE
+    - **Expected Label:** VWAP PIN
+  - 
+    - **Condition:** rsi >= 30 AND rsi <= 70
+    - **Expected Label:** NEUTRAL
+- **Dealer Posture Logic:**
+  - **Positive Gex:** LONG_GAMMA
+  - **Negative Gex:** SHORT_GAMMA
+  - **Zero Gex:** NEUTRAL
 
 ## System Thresholds
 - **Authority:** CANONICAL — All sub-engines MUST reference named constants here instead of hardcoding values.
@@ -659,6 +701,26 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Content:** [MANDATE_54] SSR_PROXIMITY_LIQUIDATION - The Council is strictly forbidden from using the absence of an SEC Rule 201 Short Sale Restriction (SSR) circuit breaker as a justification to hold a deteriorating asset. If an active position experiences an intraday drawdown exceeding -8.0% from its previous close without triggering the -10.0% SSR threshold, the position is structurally unprotected against predatory market-maker short attacks. The Orchestrator MUST emit an immediate 50% defensive risk trim directive in the EXECUTION_PAYLOAD, alerting the user to physically execute the order to front-run the liquidity cascade.
 - **Justification:** Realized proof across multiple sessions confirms institutional dealers actively hunt bids down to -9.5% before halts, creating unmitigated capital voids that bypass traditional stop algorithms.
 - **Cross-Reference:** `rule_enforcer_engine.md` (SSR Proximity 50% Trim Enforce), `terminal.md` (Execution Payload 50% Defensive Trim), `execution.md` (Mandatory 50% Defensive Risk Trim), `neutral_gem.md` (Structural Failure Reclassification).
+
+## Execution Protocols
+
+
+
+<a name="l-251"></a>
+### [L-251] SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
+- **Status:** ACTIVE
+- **Content:** SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER: If the broad market (SPY) is confirmed in a SHORT_GAMMA dealer posture (Net GEX < 0), and active portfolio components execute pre-market L-219 trims (Gap down > 3%), the system MUST NOT wait for late-session (PM) structural failure to liquidate the remaining 50%. The residual exposure must be liquidated immediately if the asset closes its first 15-minute RTH candle below its VWAP anchor. Capital preservation velocity is paramount in short-gamma regimes.
+- **Justification:** On 2026-06-23, the system correctly trimmed 50% of RCAT, UMAC, and RKLB pre-market, but wastefully held the remaining exposure until 15:41 EST despite persistent VWAP failures and a toxic SPY gamma environment, resulting in unnecessary alpha bleed.
+
+<a name="enh_258"></a>
+### [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM
+- **Status:** ACTIVE
+- **Rule ID:** ENH_258_DOUBLE_TOP_INTRADAY_CEILING_TRIM
+- **Classification:** EXECUTION_ALPHA_HARVEST_PROTOCOL
+- **Content:** [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM - When an active holding approaches within 0.5% of its morning peak (Chart Level B) during regular trading hours, while relative volume (rVol) decelerates below 1.0 or contracts across two consecutive turns, the Council is strictly prohibited from maintaining a 100% passive HOLD based on theoretical higher Fibonacci extensions. The Execution Engine must emit an immediate 10% to 15% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD at the double-top resistance to lock in morning alpha before distribution wicks form.
+- **Justification:** Forensic audit of session 2026-09-30 proved the Council forfeited $0.56/share ($1,739.92 total) on UMAC by holding passively as price tested $25.78, rolled over on contracting volume, and breached its session VWAP floor.
+- **Cross-Reference:** `execution.md` (10-15% Double-Top Resistance Alpha-Harvest Trim), `terminal.md` (Tactical Alpha-Harvest Trim Directive in EXECUTION_PAYLOAD), `rule_enforcer_engine.md` (Passive Hold Veto at Double Top), `bullish_gem.md` (Prohibition of Passive Fibonacci Extensions on Contracting rVol).
+
 
 ## Owner-Approved Amendments
 Rules approved by the owner from Review Engine proposals. Where an amendment conflicts with an earlier rule it names, the amendment takes precedence.

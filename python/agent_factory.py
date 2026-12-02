@@ -142,25 +142,25 @@ def build_agent_runtime(
         name="Macro Sentinel",
         file_path="engine_instructions/macro_sentinel.md",
         mode="FAST",
-        agent_tools=[tools.read_ssot, tools.perform_web_forensic_search],
+        agent_tools=[tools.lookup_rule, tools.read_ssot, tools.perform_web_forensic_search],
     )
     research_engine = framework.create_agent_tool(
         name="Research Engine",
         file_path="engine_instructions/research.md",
         mode="FAST",
-        agent_tools=[tools.perform_web_forensic_search, tools.fetch_sec_filings, tools.run_quant_investigation],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.fetch_sec_filings, tools.run_quant_investigation],
     )
     macro_narrative_engine = framework.create_agent_tool(
         name="Macro Narrative Engine",
         file_path="engine_instructions/macro_narrative_engine.md",
         mode="FAST",
-        agent_tools=[tools.perform_web_forensic_search, tools.read_ssot, tools.get_market_data],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.read_ssot, tools.get_market_data],
     )
     data_analyst = framework.create_agent_tool(
         name="Data Analyst",
         file_path="engine_instructions/data_analyst.md",
         mode="FAST",
-        agent_tools=[tools.perform_web_forensic_search, tools.get_market_data, tools.fetch_sec_filings, tools.run_quant_investigation],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.get_market_data, tools.fetch_sec_filings, tools.run_quant_investigation],
     )
 
     state_validation_router = framework.create_deterministic_agent_tool(
@@ -205,19 +205,20 @@ def build_agent_runtime(
         name="Sentiment Engine",
         file_path="engine_instructions/sentiment_engine.md",
         mode="GEMMA",
-        agent_tools=[tools.perform_web_forensic_search],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search],
     )
     structural_engine = framework.create_agent_tool(
         name="Structural Engine",
         file_path="engine_instructions/structural_engine.md",
         mode="GEMMA",
-        agent_tools=[tools.read_ssot, tools.get_market_data, tools.perform_web_forensic_search, tools.fetch_sec_filings],
+        agent_tools=[tools.lookup_rule, tools.read_ssot, tools.get_market_data, tools.perform_web_forensic_search, tools.fetch_sec_filings],
     )
     context_engine = framework.create_agent_tool(
         name="Context Engine",
         file_path="engine_instructions/context_engine.md",
         mode="GEMMA",
         agent_tools=[
+            tools.lookup_rule,
             tools.read_ssot,
             tools.update_ssot,
             tools.read_trade_lessons,
@@ -237,6 +238,7 @@ def build_agent_runtime(
         file_path="engine_instructions/post_trade_review.md",
         mode="FAST",
         agent_tools=[
+            tools.lookup_rule,
             tools.read_decision_log,
             tools.run_decision_backtest,
             tools.read_trade_lessons,
@@ -249,25 +251,25 @@ def build_agent_runtime(
         name="Review Engine",
         file_path="engine_instructions/post_trade_review.md",
         mode="FAST",
-        agent_tools=[tools.read_decision_log, tools.run_decision_backtest, tools.read_trade_lessons, tools.search_trade_memory],
+        agent_tools=[tools.lookup_rule, tools.read_decision_log, tools.run_decision_backtest, tools.read_trade_lessons, tools.search_trade_memory],
     )
     bullish_advocate = framework.create_agent_tool(
         name="Bullish Advocate",
         file_path="engine_instructions/bullish_gem.md",
         mode="THINKING",
-        agent_tools=[tools.perform_web_forensic_search],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search],
     )
     red_team_pessimist = framework.create_agent_tool(
         name="Red Team Pessimist",
         file_path="engine_instructions/red_team_gem.md",
         mode="THINKING",
-        agent_tools=[tools.perform_web_forensic_search, tools.search_trade_memory],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.search_trade_memory],
     )
     neutral_structuralist = framework.create_agent_tool(
         name="Neutral Structuralist",
         file_path="engine_instructions/neutral_gem.md",
         mode="GEMMA",
-        agent_tools=[tools.perform_web_forensic_search, tools.search_trade_memory],
+        agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.search_trade_memory],
     )
 
     # Strictly read-only deliberative council members (Stage 3.3.1 guardrail)
@@ -300,6 +302,7 @@ def build_agent_runtime(
         tools.get_market_data,
         tools.read_decision_log,
         tools.search_trade_memory,
+        tools.lookup_rule,
         tools.run_decision_backtest,
         tools.fetch_sec_filings,
         tools.read_colab_quant_signals,

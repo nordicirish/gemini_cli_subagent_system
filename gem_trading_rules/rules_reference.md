@@ -4,12 +4,6 @@
 **Loading:** Not inlined into Council prompts; looked up by rule ID.
 ---
 
-## Tool Supremacy Hierarchy
-- **Google Search:** Primary Numeric Arbiter (Prices, Rates, Statutory text).
-- **Google Finance Extension:** Spatial/Visual Verification (Charts, Trends) only.
-*   **Consumer AI Sandbox (ANTI-RECURSION MANDATE):** All agents are STRICTLY FORBIDDEN from utilizing Google Finance's consumer AI features (AI Overview, Spark Overlays, AI Earnings Summaries). The Council MUST ingest RAW data. 
-    *   **TOOL DISAMBIGUATION & ANTI-REFUSAL MANDATE:** The "Google Search" tool is MANDATORY for SEC and Macro verification (per ENH_77) and Baseline Sync (per ENH_31). Under no circumstances is any agent permitted to claim that search is disabled, that they are offline, or that they must pretend to verify prices. The system is fully equipped with live search capability. Agents are strictly prohibited from generating fake or simulated search results (such as "Pretend to verify since I can't search"). You must either successfully perform the search or, if a tool error occurs, report the specific technical error, but you must never pretend to search or claim search is unavailable.
-
 ## Behavioral Guardrails
 
 #### Anti Hallucination Core
@@ -435,10 +429,6 @@
     *   **Directive:** FRICTION_OVERRIDE_ON_STRUCTURAL_FAILURE - If an asset exhibits structural failure (defined as losing its daily VWAP floor accompanied by rising distribution volume or negative pre-market gap metrics), the Orchestrator MUST override standard FX/commission friction hurdles (such as the 0.6% EUR round-trip constraint) and emit a directive for an immediate defensive exit in the EXECUTION_PAYLOAD, alerting the user to physically execute the exit. Capital preservation supersedes transactional friction optimization.
     *   **Justification:** Verified via June 5 UMAC/RCAT liquidations; bypassing friction gates during active waterfalls stops drawdown leakage immediately.
 
-
-## Anti Hallucination Core
-- **Missing Data Protocol:** If required input data is absent, output 'INSUFFICIENT_DATA' for that specific field and flag 'data_gap: true' in metadata.
-  - **Proactive Search Mandate [CODIFIED: PROTOCOL_01]:** The terminal MUST proactively execute external web searches to locate and verify primary SEC filings (`sec_link`) and Government/DoW press releases (`dow_link`) when not explicitly provided in the payload. This protocol overrides the default 'INSUFFICIENT_DATA' fallback for these specific source links. Probabilistic or assumed URLs remain strictly prohibited; links must be verified via search prior to SSoT injection.
 
 ## Enh Protocols
 <a name="enh_01"></a>
@@ -1104,38 +1094,6 @@
     - macro_calendar_shield
     - DELETE_FIELD (optional)
 
-## Context Write Protocol
-- **Target:** Gemini-Gem-Context-SSOT
-- **Method:** FORCE_WRITE
-- **Rule:** ENH_12_ATOMIC_PERSISTENCE
-
-## Score Protocol (ENH_251 Unified Gradient)
-- **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference this protocol.
-- **Status:** ENH_251 SUPERSEDED — The legacy 0-100 `health_score` is completely deprecated.
-- **Canonical Scale:** -6 to +6 integer score.
-- **Zero-Floor Policy (GATE_REG_01):** Any asset displaying `score < 0` is strictly disqualified from new capital deployment / long entries.
-- **Score Minimum:** 0 (Threshold for long-entry permissibility).
-
-## Signal Consistency Thresholds
-- **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference these thresholds.
-- **Rules:**
-  - 
-    - **Condition:** rsi < 30
-    - **Expected Label:** OVERSOLD
-  - 
-    - **Condition:** rsi > 70
-    - **Expected Label:** OVERBOUGHT
-  - 
-    - **Condition:** abs(distance_from_vwap) < VWAP_PIN_DISTANCE
-    - **Expected Label:** VWAP PIN
-  - 
-    - **Condition:** rsi >= 30 AND rsi <= 70
-    - **Expected Label:** NEUTRAL
-- **Dealer Posture Logic:**
-  - **Positive Gex:** LONG_GAMMA
-  - **Negative Gex:** SHORT_GAMMA
-  - **Zero Gex:** NEUTRAL
-
 ## Sector Taxonomy
 - **Authority:** CANONICAL — SSoT sector_exposure fields MUST align with these categories.
 - **Categories:**
@@ -1468,26 +1426,6 @@
 - **Content:** [ENH_121] GEOPOLITICAL_ENERGY_TRANSMISSION_SENTRY - When evaluating systemic macro risk, the Macro Sentinel and Data Analyst are strictly forbidden from relying exclusively on domestic US economic calendar releases. Any geopolitical tension, OPEC supply shock, or diplomatic friction involving sanctioned oil producers must trigger an immediate secondary scan of the commodity futures curve (BZ=F, CL=F). If Brent Crude moves >+2.0% intraday while broad indices are in SHORT_GAMMA or entering quarterly institutional rebalancing windows, trailing stops on non-energy high-beta holdings must automatically tighten by 25% to insulate capital against duration and inflation repricing shocks.
 - **Justification:** Highlighted during session 2026-09-30 as Brent Crude surged +2.62% to $98.68, driving Treasury yield pressure (IEF -0.08% to $89.38) and threatening late-session high-beta multiples.
 - **Cross-Reference:** `macro_sentinel.md` (Commodity Futures Curve Scan & Energy Shock Sentry), `data_analyst.md` (BZ=F/CL=F Futures Data Packet Retrieval), `execution.md` (25% Trailing Stop Tightening on Non-Energy Holdings), `rule_enforcer_engine.md` (Macro Yield & Energy Repricing Enforcement).
-
-
-## Execution Protocols
-
-
-
-<a name="l-251"></a>
-### [L-251] SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
-- **Status:** ACTIVE
-- **Content:** SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER: If the broad market (SPY) is confirmed in a SHORT_GAMMA dealer posture (Net GEX < 0), and active portfolio components execute pre-market L-219 trims (Gap down > 3%), the system MUST NOT wait for late-session (PM) structural failure to liquidate the remaining 50%. The residual exposure must be liquidated immediately if the asset closes its first 15-minute RTH candle below its VWAP anchor. Capital preservation velocity is paramount in short-gamma regimes.
-- **Justification:** On 2026-06-23, the system correctly trimmed 50% of RCAT, UMAC, and RKLB pre-market, but wastefully held the remaining exposure until 15:41 EST despite persistent VWAP failures and a toxic SPY gamma environment, resulting in unnecessary alpha bleed.
-
-<a name="enh_258"></a>
-### [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM
-- **Status:** ACTIVE
-- **Rule ID:** ENH_258_DOUBLE_TOP_INTRADAY_CEILING_TRIM
-- **Classification:** EXECUTION_ALPHA_HARVEST_PROTOCOL
-- **Content:** [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM - When an active holding approaches within 0.5% of its morning peak (Chart Level B) during regular trading hours, while relative volume (rVol) decelerates below 1.0 or contracts across two consecutive turns, the Council is strictly prohibited from maintaining a 100% passive HOLD based on theoretical higher Fibonacci extensions. The Execution Engine must emit an immediate 10% to 15% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD at the double-top resistance to lock in morning alpha before distribution wicks form.
-- **Justification:** Forensic audit of session 2026-09-30 proved the Council forfeited $0.56/share ($1,739.92 total) on UMAC by holding passively as price tested $25.78, rolled over on contracting volume, and breached its session VWAP floor.
-- **Cross-Reference:** `execution.md` (10-15% Double-Top Resistance Alpha-Harvest Trim), `terminal.md` (Tactical Alpha-Harvest Trim Directive in EXECUTION_PAYLOAD), `rule_enforcer_engine.md` (Passive Hold Veto at Double Top), `bullish_gem.md` (Prohibition of Passive Fibonacci Extensions on Contracting rVol).
 
 
 ## Infrastructure

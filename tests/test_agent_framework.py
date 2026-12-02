@@ -886,9 +886,8 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         # The whole core fits 60 KB: nothing is cut, only re-ordered by priority.
         self.assertGreaterEqual(len(compacted), len(rules_text.rstrip()))
 
-        reference = (repo_root / "gem_trading_rules" / "rules_reference.md").read_text(encoding="utf-8")
-        for moved in ("## Anti Hallucination Core", "## Tool Supremacy Hierarchy", "## Score Protocol"):
-            self.assertIn(moved, reference, f"{moved} should live in rules_reference.md")
+        for core_guard in ("## Anti Hallucination Core", "## Tool Supremacy Hierarchy", "## Score Protocol", "## Execution Protocols"):
+            self.assertIn(core_guard, compacted, f"{core_guard} must stay in the always-loaded core")
 
         for rel_path in (
             "gem_trading_rules/rules.md",

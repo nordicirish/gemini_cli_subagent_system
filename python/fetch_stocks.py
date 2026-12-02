@@ -529,9 +529,13 @@ def _epoch_to_utc_iso8601(raw_ts: Any) -> Optional[str]:
     return None
 
 def _read_scout_rules_text() -> str:
-    """Core rules.md followed by rules_reference.md (MANDATE_11 and the Anti Hallucination Core live in the reference)."""
+    """rules_reference.md followed by core rules.md.
+
+    Reference first keeps the scout extraction identical to the pre-split file: MANDATE_11 and the first
+    "Anti Hallucination Core" match (inside Behavioral Guardrails) both live in the reference.
+    """
     parts = []
-    for path in ("gem_trading_rules/rules.md", "gem_trading_rules/rules_reference.md"):
+    for path in ("gem_trading_rules/rules_reference.md", "gem_trading_rules/rules.md"):
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 parts.append(fh.read())

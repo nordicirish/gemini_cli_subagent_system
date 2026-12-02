@@ -8,6 +8,14 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: S2 — `lookup_rule` Council tool (`python/rule_lookup.py`, `python/tools.py`, `python/tool_registry.py`, `python/agent_factory.py`)
+- New read-only tool `lookup_rule(rule_id)` returns one rule's verbatim text from `rules.md` or `rules_reference.md` by registry ID. It accepts `MANDATE_48`, `mandate 1`, `enh-16-b`, `L-251` or `A-3`, and the output is capped at about 4,000 characters with a truncation marker. It finds rules by the same `<a name>` anchors the registries link to, keeps the heading line for heading-anchored rules (ENH_78–82, 95–97), and re-indexes when either file changes.
+- Registry-only IDs (MANDATE_07) say so explicitly, and unknown IDs return the closest valid IDs. A new `read_rules` permission is part of `READ_ONLY_PERMISSIONS`, so every role can use the tool. It is wired into all 12 LLM Council roles and the orchestrator's tool list, so subagents can read the rules their `engine_instructions` reference for the first time.
+- Tests: `tests/test_rule_lookup.py`, including a check that every registry ID resolves to non-empty rule text.
+
+### Change: six small sections moved into the core `rules.md`
+- Tool Supremacy Hierarchy, Anti Hallucination Core, Context Write Protocol, Score Protocol, Signal Consistency Thresholds and Execution Protocols (about 5 KB) moved from `rules_reference.md` back into the always-loaded core (now 45.9 KB, 15 sections), in their original order. The move was verified by the same byte-for-byte round trip. The stock-scout loader now reads `rules_reference.md` first, so its extracted text stays identical to the pre-split file. The registry test's core list and size limit (52 KB) are updated.
+
 ### Refactor: S1 — `rules.md` split into an always-loaded core and `rules_reference.md` (`gem_trading_rules/`, `python/fetch_stocks.py`)
 - `rules.md` (42.5 KB) is now the core that goes into Council prompts: the Enh / Mandate / Amendment / Engine registries, Global Logic Gates, System Thresholds, Risk & Liquidity Parameters and Owner-Approved Amendments. The other 28 sections (156 KB of full rule text) moved word for word, in their original order, to the new `rules_reference.md`.
 - The split was verified mechanically: undoing the cross-file link prefixes reproduces every original section byte for byte. 173 registry and body links now point at `rules_reference.md#…`, and 5 reference links point back to `rules.md#…`. A duplicate `mandate_43` anchor (MANDATE_43 is written out twice) was renamed to `mandate_43_behavioral_guardrails` on the Behavioral Guardrails copy. The rule text is unchanged.
