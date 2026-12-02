@@ -156,6 +156,23 @@ const ModernChat = {
             if (Number.isFinite(savedFontSize)) _applyChatFontSize(savedFontSize);
         } catch (_) {}
 
+        this.quickMode = false;
+        try {
+            this.quickMode = localStorage.getItem('gem_chat_quick_mode') === '1';
+        } catch (_) {}
+
+        this.quickModeBtn = document.getElementById('toggle-quick-mode-btn');
+        if (this.quickModeBtn) {
+            this.quickModeBtn.onclick = () => {
+                this.quickMode = !this.quickMode;
+                try {
+                    localStorage.setItem('gem_chat_quick_mode', this.quickMode ? '1' : '0');
+                } catch (_) {}
+                this._syncQuickModeBtn();
+            };
+            this._syncQuickModeBtn();
+        }
+
         this.intradayCtxBtn = document.getElementById('toggle-intraday-ctx-btn');
         if (this.intradayCtxBtn) {
             this.intradayCtxBtn.onclick = () => {
@@ -1600,6 +1617,15 @@ const ModernChat = {
         return cost;
     },
 
+    _syncQuickModeBtn() {
+        const btn = this.quickModeBtn || document.getElementById('toggle-quick-mode-btn');
+        if (!btn) return;
+        const on = Boolean(this.quickMode);
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.textContent = on ? '⚡ Quick: ON' : '⚡ Quick: OFF';
+    },
+
     _syncIntradayCtxBtn() {
         const btn = this.intradayCtxBtn || document.getElementById('toggle-intraday-ctx-btn');
         if (!btn) return;
@@ -1702,6 +1728,7 @@ const ModernChat = {
                     message: text,
                     history: historyPayload,
                     include_charts: includeCharts,
+                    quick_mode: Boolean(this.quickMode),
                     turn_id: turnId
                 })
             });

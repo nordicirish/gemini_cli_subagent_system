@@ -471,7 +471,24 @@ class ChatRequest(BaseModel):
     history: list = []
     skip_debate: bool = False # New: Support for browser session memory
     include_charts: bool = False
+    quick_mode: bool = False
     turn_id: Optional[str] = None
+
+
+QUICK_MODE_ALLOWED_TOOLS = frozenset({
+    "read_ssot",
+    "update_ssot",
+    "read_trade_lessons",
+    "update_trade_lessons",
+    "get_market_data",
+    "read_decision_log",
+    "search_trade_memory",
+    "run_decision_backtest",
+    "fetch_sec_filings",
+    "read_colab_quant_signals",
+    "refresh_analytics",
+    "ask_state_validation_router",
+})
 
 
 class CancelChatRequest(BaseModel):
@@ -748,6 +765,7 @@ def reset_chat():
     with _chat_execution_lock:
         global_chat_session = create_new_session()
         _session_hydrated = False
+        framework.clear_subagent_cache()
     framework.log("[System] Chat session reset.")
     return {"status": "success"}
 
@@ -1071,8 +1089,19 @@ def chat_endpoint(req: ChatRequest):
                         framework.log(f"[Intraday] Optional 1m summary skipped: {intraday_err}")
                 data_packet_json = json.dumps(_normalize_for_json(data_packet), separators=(",", ":"), default=str)
                 auto_data_block = load_data_packet_injection_prompt(data_packet_json)
+                snapshot_fp = agent_framework.build_snapshot_fingerprint(
+                    slim_tickers, slim_ssot, live_state.get("status", "UNKNOWN")
+                )
+                prehydration_json = agent_framework.build_subagent_prehydration_json(
+                    slim_tickers,
+                    slim_ssot,
+                    live_state.get("status", "UNKNOWN"),
+                    fx_snapshot=fx_snapshot,
+                )
                 framework.log(f"[System] DATA_PACKET injected: {len(slim_tickers)} tickers, {len(portfolio)} positions.")
             except Exception as enrichment_err:
+                snapshot_fp = ""
+                prehydration_json = ""
                 auto_data_block = f"\n[SYSTEM NOTE: Live market telemetry partially unavailable — {enrichment_err}]\n"
                 framework.log(f"[System] Non-authoritative DATA_PACKET enrichment failed: {enrichment_err}")
             # --- END AUTO DATA INJECTION ---
@@ -1124,8 +1153,18 @@ def chat_endpoint(req: ChatRequest):
                 prompt_prefix = auto_data_block + history_context + load_history_recovery_footer_prompt()
                 _session_hydrated = True
 
+            is_quick_mode = bool(getattr(req, "quick_mode", False))
+            quick_mode_directive = ""
+            if is_quick_mode:
+                framework.log("[System] Quick Check mode active: deterministic engines + direct Orchestrator synthesis.")
+                quick_mode_directive = (
+                    "[EXECUTION_MODE: QUICK_CHECK — Answer directly in a single pass using the attached "
+                    "LIVE_DATA_PACKET and precomputed_analytics (or refresh_analytics if needed). "
+                    "Do NOT call ask_council or multi-agent debate tools.]\n"
+                )
+
             active_model_str = f"[ACTIVE_MODEL]: {ORCHESTRATOR_MODEL}\n"
-            current_message = f"{active_model_str}{prompt_prefix}[SYSTEM_TIME (NEW YORK / ET): {current_iso}] [USER_QUERY]: {req.message}"
+            current_message = f"{active_model_str}{quick_mode_directive}{prompt_prefix}[SYSTEM_TIME (NEW YORK / ET): {current_iso}] [USER_QUERY]: {req.message}"
             
             chart_parts, chart_symbols = get_chart_parts() if should_attach_charts(req) else ([], [])
             if chart_parts:
@@ -1135,14 +1174,26 @@ def chat_endpoint(req: ChatRequest):
             payload_to_send = [*chart_parts, current_message] if chart_parts else current_message
 
             fallback_occurred = False
-            dispatch_res = GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session(
-                session=session,
-                initial_message=payload_to_send,
-                part_factory=agent_framework.types.Part,
-                agent_role="Terminal Orchestrator",
-                cancel_check=turn_cancel_check,
-                log_callback=framework.log,
-            )
+            council_ctx_token = agent_framework.set_active_council_context({
+                "snapshot_fingerprint": snapshot_fp,
+                "market_snapshot_json": prehydration_json,
+                "council_mode": "quick" if is_quick_mode else "full",
+            })
+            try:
+                dispatch_kwargs = {
+                    "session": session,
+                    "initial_message": payload_to_send,
+                    "part_factory": agent_framework.types.Part,
+                    "agent_role": "Terminal Orchestrator",
+                    "cancel_check": turn_cancel_check,
+                    "log_callback": framework.log,
+                }
+                if is_quick_mode:
+                    dispatch_kwargs["allowed_tool_names"] = QUICK_MODE_ALLOWED_TOOLS
+                    dispatch_kwargs["max_turns_override"] = 2
+                dispatch_res = GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session(**dispatch_kwargs)
+            finally:
+                agent_framework.reset_active_council_context(council_ctx_token)
 
             if dispatch_res.get("status") == "cancelled":
                 return {

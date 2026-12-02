@@ -1,8 +1,10 @@
 import os
 import re
 import json
+import math
 import time
 import hashlib
+import contextvars
 import requests
 import subprocess
 import signal
@@ -35,6 +37,132 @@ except ImportError:
 
 
 MAX_PARALLEL_COUNCIL_WORKERS = 8
+SUBAGENT_CACHE_TTL_SECONDS = 240.0
+SUBAGENT_CACHE_MAX_ENTRIES = 64
+SUBAGENT_PREHYDRATE_MAX_BYTES = 16000
+
+_active_council_context: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
+    "active_council_context", default=None
+)
+
+
+def set_active_council_context(ctx: Optional[Dict[str, Any]]) -> contextvars.Token:
+    """Bind per-turn council pre-hydration, snapshot fingerprint, and execution mode."""
+    return _active_council_context.set(ctx)
+
+
+def reset_active_council_context(token: contextvars.Token) -> None:
+    """Restore previous council context token (call in finally)."""
+    _active_council_context.reset(token)
+
+
+def get_active_council_context() -> Optional[Dict[str, Any]]:
+    """Return active turn council context dict, or None outside a council turn."""
+    return _active_council_context.get()
+
+
+def _bucket_price_for_fingerprint(raw_price: Any) -> Optional[int]:
+    """Bucket positive prices into 0.5% log bins so normal tick noise doesn't bust cache."""
+    try:
+        val = float(raw_price)
+        if not math.isfinite(val) or val <= 0.0:
+            return None
+        return int(round(math.log(val) / 0.005))
+    except (TypeError, ValueError):
+        return None
+
+
+def build_snapshot_fingerprint(
+    slim_tickers: Any,
+    slim_ssot: Any,
+    market_status: Any = "UNKNOWN",
+) -> str:
+    """Build a deterministic fingerprint invalidating subagent cache on SSOT/status changes or >0.5% price moves."""
+    ticker_bins: List[Tuple[str, Optional[int]]] = []
+    if isinstance(slim_tickers, list):
+        for item in slim_tickers:
+            if not isinstance(item, dict):
+                continue
+            sym = str(item.get("ticker") or "").strip().upper()
+            if not sym:
+                continue
+            ticker_bins.append((sym, _bucket_price_for_fingerprint(item.get("price"))))
+        ticker_bins.sort()
+
+    ssot_core: Dict[str, Any] = {}
+    if isinstance(slim_ssot, dict):
+        ssot_core = {
+            "cash": str(slim_ssot.get("cash", "")),
+            "currency": str(slim_ssot.get("currency", "")),
+            "watchlist": sorted(str(w).strip().upper() for w in (slim_ssot.get("watchlist") or []) if str(w).strip()),
+            "positions": sorted(
+                (
+                    str(p.get("ticker") or "").strip().upper(),
+                    str(p.get("shares", "")),
+                    str(p.get("avg_cost", "")),
+                )
+                for p in (slim_ssot.get("positions") or [])
+                if isinstance(p, dict)
+            ),
+        }
+
+    payload = {
+        "status": str(market_status or "UNKNOWN").strip().upper(),
+        "tickers": ticker_bins,
+        "ssot": ssot_core,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def build_subagent_prehydration_json(
+    slim_tickers: Any,
+    slim_ssot: Any,
+    market_status: Any = "UNKNOWN",
+    fx_snapshot: Any = None,
+    sec_filings: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Build a compact JSON snapshot injected into council subagents to avoid Turn-1 data fetches."""
+    compact_tickers: List[Dict[str, Any]] = []
+    if isinstance(slim_tickers, list):
+        for t in slim_tickers:
+            if not isinstance(t, dict) or not t.get("ticker"):
+                continue
+            entry: Dict[str, Any] = {"ticker": t.get("ticker")}
+            for field in (
+                "price",
+                "change_pct",
+                "rsi",
+                "vwap",
+                "atr_percent",
+                "trend",
+                "signal",
+                "dealer_posture",
+                "net_gex_total",
+                "gamma_flip_price",
+                "note",
+            ):
+                val = t.get(field)
+                if val is not None and val != "":
+                    entry[field] = val
+            compact_tickers.append(entry)
+
+    snapshot: Dict[str, Any] = {
+        "market_status": str(market_status or "UNKNOWN"),
+        "tickers": compact_tickers,
+    }
+    if isinstance(slim_ssot, dict) and slim_ssot:
+        snapshot["ssot"] = slim_ssot
+    if isinstance(fx_snapshot, dict) and fx_snapshot:
+        snapshot["fx"] = fx_snapshot
+    if isinstance(sec_filings, dict) and sec_filings:
+        snapshot["cached_sec_filings"] = sec_filings
+
+    raw = json.dumps(snapshot, separators=(",", ":"), default=str)
+    if len(raw.encode("utf-8")) > SUBAGENT_PREHYDRATE_MAX_BYTES and "cached_sec_filings" in snapshot:
+        snapshot.pop("cached_sec_filings", None)
+        raw = json.dumps(snapshot, separators=(",", ":"), default=str)
+    return raw
 
 APPROVED_PARALLEL_COUNCIL_ROLES: Set[str] = frozenset({
     "Macro Sentinel",
@@ -1557,6 +1685,10 @@ class AgentFramework:
         self.session_cost = 0.0
         self.reset_turn_usage()
 
+        # Short-TTL cache for strictly read-only deliberative council subagents
+        self._subagent_cache_lock = threading.Lock()
+        self._subagent_cache: Dict[str, Tuple[float, str]] = {}
+
         # Pure Antigravity App Agent Runtime (Zero Cloud Dependency)
         self.backend = "antigravity"
         self.antigravity_runner = AntigravityAgentRunner(
@@ -1914,6 +2046,51 @@ class AgentFramework:
             )
         return "\n\n" + template.format(ny_iso=ny_iso, current_year=current_year)
 
+    def clear_subagent_cache(self) -> int:
+        """Clears cached read-only council subagent outputs and returns count evicted."""
+        lock = getattr(self, "_subagent_cache_lock", None)
+        cache = getattr(self, "_subagent_cache", None)
+        if lock is None or cache is None:
+            return 0
+        with lock:
+            count = len(cache)
+            cache.clear()
+            return count
+
+    def _get_cached_subagent_response(self, cache_key: str) -> Optional[Tuple[str, float]]:
+        lock = getattr(self, "_subagent_cache_lock", None)
+        cache = getattr(self, "_subagent_cache", None)
+        if lock is None or cache is None:
+            return None
+        now_mono = time.monotonic()
+        with lock:
+            entry = cache.get(cache_key)
+            if entry is None:
+                return None
+            ts_cached, text = entry
+            age = now_mono - ts_cached
+            if age < SUBAGENT_CACHE_TTL_SECONDS:
+                return text, age
+            cache.pop(cache_key, None)
+            return None
+
+    def _set_cached_subagent_response(self, cache_key: str, response_text: str) -> None:
+        if not response_text or not response_text.strip():
+            return
+        stripped = response_text.strip()
+        if stripped.startswith("[OFFLINE]") or stripped.startswith("Error:"):
+            return
+        lock = getattr(self, "_subagent_cache_lock", None)
+        cache = getattr(self, "_subagent_cache", None)
+        if lock is None or cache is None:
+            return
+        now_mono = time.monotonic()
+        with lock:
+            if len(cache) >= SUBAGENT_CACHE_MAX_ENTRIES and cache_key not in cache:
+                oldest_key = min(cache.items(), key=lambda kv: kv[1][0])[0]
+                cache.pop(oldest_key, None)
+            cache[cache_key] = (now_mono, response_text)
+
     def create_agent_tool(self, name, file_path, mode="PRO", agent_tools=None):
         instruction = self.load_system_instruction(file_path)
 
@@ -1922,6 +2099,22 @@ class AgentFramework:
             if cancel_fn and cancel_fn():
                 return "[OFFLINE] Session terminated by user interrupt."
 
+            council_ctx = get_active_council_context() or {}
+            effective_mode = "FAST" if council_ctx.get("council_mode") == "quick" else mode
+            is_cacheable = bool(getattr(call_subagent, "_is_read_only_deliberative", False))
+            snapshot_fp = str(council_ctx.get("snapshot_fingerprint") or "")
+            cache_key = ""
+            if is_cacheable and snapshot_fp:
+                norm_q = " ".join(str(query or "").strip().split())
+                cache_key = hashlib.sha256(
+                    f"{name}|{effective_mode}|{snapshot_fp}|{norm_q}".encode("utf-8")
+                ).hexdigest()
+                hit = self._get_cached_subagent_response(cache_key)
+                if hit is not None:
+                    cached_text, age = hit
+                    self.log(f"[Subagent Cache HIT] {name} (age: {age:.0f}s)")
+                    return cached_text
+
             # Stamp the current New York time per call (DST-aware), not once at server start.
             now = ny_now()
             ny_iso = format_ny_timestamp(now)
@@ -1929,12 +2122,28 @@ class AgentFramework:
             with execution_role_context(name):
                 self.log(f"\n[Orchestrator -> {name}] Delegating: {query[:100]}...")
 
-                # Programmatic payload slicing based on agent role
+                # Pre-hydrate compact live market snapshot & SSOT so subagents avoid Turn-1 data fetches
                 sliced_query = query
+                prehydrated_json = council_ctx.get("market_snapshot_json")
+                if (
+                    isinstance(prehydrated_json, str)
+                    and prehydrated_json.strip()
+                    and "LIVE_DATA_PACKET" not in sliced_query
+                    and '"tickers"' not in sliced_query
+                ):
+                    sliced_query = (
+                        "[PREHYDRATED_CONTEXT — live market snapshot & SSOT already attached below; "
+                        "do NOT call get_market_data or read_ssot unless you need fields absent here]\n"
+                        f"```json\n{prehydrated_json}\n```\n"
+                        "[END_PREHYDRATED_CONTEXT]\n\n"
+                        + sliced_query
+                    )
+
+                # Programmatic payload slicing based on agent role
                 try:
-                    json_blocks = re.findall(r"```json\s*(.*?)\s*```", query, re.DOTALL | re.IGNORECASE)
+                    json_blocks = re.findall(r"```json\s*(.*?)\s*```", sliced_query, re.DOTALL | re.IGNORECASE)
                     if not json_blocks:
-                        json_blocks = re.findall(r"({[\s\S]*?})", query)
+                        json_blocks = re.findall(r"({[\s\S]*?})", sliced_query)
 
                     for block in json_blocks:
                         try:
@@ -2024,7 +2233,7 @@ class AgentFramework:
                         runner=self.antigravity_runner,
                         sys_instruction=final_instruction,
                         tools=agent_tools,
-                        mode=mode,
+                        mode=effective_mode,
                         generate_fn=_subagent_gen,
                         is_subagent=True,
                     )
@@ -2048,14 +2257,15 @@ class AgentFramework:
                         if stripped:
                             non_fc_texts.append(stripped)
 
-                    if non_fc_texts:
-                        return "\n\n---\n\n".join(non_fc_texts)
-                    return dispatch_res.get("response", "")
+                    final_out = "\n\n---\n\n".join(non_fc_texts) if non_fc_texts else dispatch_res.get("response", "")
+                    if cache_key and final_out:
+                        self._set_cached_subagent_response(cache_key, final_out)
+                    return final_out
 
                 response = self.generate_response_with_fallback(
                     prompt=f"[SYSTEM_TIME (NEW YORK / ET): {ny_iso}] {sliced_query}",
                     instruction=final_instruction,
-                    mode=mode,
+                    mode=effective_mode,
                     tools=agent_tools,
                 )
                 res_text = ""
@@ -2067,7 +2277,10 @@ class AgentFramework:
                     if hasattr(response, "text"):
                         res_text = response.text
 
-                return res_text or str(response)
+                final_out = res_text or str(response)
+                if cache_key and final_out:
+                    self._set_cached_subagent_response(cache_key, final_out)
+                return final_out
 
         tool_name = f"ask_{name.lower().replace(' ', '_')}"
         call_subagent.__name__ = tool_name
@@ -2174,7 +2387,7 @@ class AgentFramework:
                 return fn()
 
             future_to_agent = {
-                executor.submit(_run_isolated, tool_name, fn): agent_key
+                executor.submit(contextvars.copy_context().run, _run_isolated, tool_name, fn): agent_key
                 for agent_key, tool_name, fn in validated_entries
             }
             pending = set(future_to_agent.keys())

@@ -141,25 +141,25 @@ def build_agent_runtime(
     macro_sentinel = framework.create_agent_tool(
         name="Macro Sentinel",
         file_path="engine_instructions/macro_sentinel.md",
-        mode="PRO",
+        mode="FAST",
         agent_tools=[tools.read_ssot, tools.perform_web_forensic_search],
     )
     research_engine = framework.create_agent_tool(
         name="Research Engine",
         file_path="engine_instructions/research.md",
-        mode="THINKING",
+        mode="FAST",
         agent_tools=[tools.perform_web_forensic_search, tools.fetch_sec_filings, tools.run_quant_investigation],
     )
     macro_narrative_engine = framework.create_agent_tool(
         name="Macro Narrative Engine",
         file_path="engine_instructions/macro_narrative_engine.md",
-        mode="THINKING",
+        mode="FAST",
         agent_tools=[tools.perform_web_forensic_search, tools.read_ssot, tools.get_market_data],
     )
     data_analyst = framework.create_agent_tool(
         name="Data Analyst",
         file_path="engine_instructions/data_analyst.md",
-        mode="PRO",
+        mode="FAST",
         agent_tools=[tools.perform_web_forensic_search, tools.get_market_data, tools.fetch_sec_filings, tools.run_quant_investigation],
     )
 
