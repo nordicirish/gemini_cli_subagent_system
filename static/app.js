@@ -2739,6 +2739,24 @@ function updateBondStressPill(status) {
     pill.title = lines.join('\n');
 }
 
+// Plain-English line for new_buy_limits (A-3 rates + credit stress cap vs ENH_47 macro shield); '' when unrestricted.
+function _newBuyLimitText(limits) {
+    if (!limits || typeof limits !== 'object') return '';
+    const cap = Number(limits.size_cap);
+    const parts = [];
+    if (Number.isFinite(cap) && cap < 1) {
+        const why = limits.binding_rule === 'A-3'
+            ? 'bonds and credit are selling off together'
+            : (limits.binding_rule === 'ENH_47' ? 'a major macro release is close' : 'a risk rule is active');
+        parts.push(`New buys capped at ${Math.round(cap * 100)}% of normal size (${why}).`);
+    }
+    const blocked = Array.isArray(limits.blocked_setups) ? limits.blocked_setups : [];
+    if (blocked.length) {
+        parts.push(`No new breakout or episodic-pivot buys while the Bonds warning is on.`);
+    }
+    return parts.join(' ');
+}
+
 async function refreshBondStressPill() {
     try {
         const res = await fetch(`${API_BASE}/analytics/bond_stress`);
@@ -3138,14 +3156,20 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const watchlistSignals = Array.isArray(data.watchlist_signals) ? data.watchlist_signals : [];
     const macroCal = data.macro_calendar && typeof data.macro_calendar === 'object' ? data.macro_calendar : null;
+    const buyLimits = data.new_buy_limits && typeof data.new_buy_limits === 'object' ? data.new_buy_limits : null;
+    const a3Blocked = new Set(buyLimits && Array.isArray(buyLimits.blocked_setups) ? buyLimits.blocked_setups : []);
 
     const volState = _escAlertHtml(_friendlyRegimeLabel(regime.volatility_state || 'UNKNOWN'));
     const permTags = [
-        ['Breakout', Boolean(perm.Momentum_Breakouts)],
-        ['EP', Boolean(perm.Episodic_Pivots)],
+        ['Breakout', Boolean(perm.Momentum_Breakouts) && !a3Blocked.has('MOMENTUM_BREAKOUT')],
+        ['EP', Boolean(perm.Episodic_Pivots) && !a3Blocked.has('EPISODIC_PIVOT')],
         ['Pullback', Boolean(perm.Pullback_Continuations)],
         ['Mean-Rev', Boolean(perm.Mean_Reversion)],
     ].map(([label, ok]) => `<span class="quant-perm-tag ${ok ? 'allowed' : 'blocked'}">${ok ? '✓' : '✕'} ${label}</span>`).join('');
+    const buyLimitText = _newBuyLimitText(buyLimits);
+    const buyLimitHtml = buyLimitText
+        ? `<div class="quant-veto-item" id="quant-new-buy-limit" style="margin-top: 4px;">🏦 ${_escAlertHtml(buyLimitText)}</div>`
+        : '';
 
     let macroRowHtml = '';
     if (macroCal && macroCal.next_event) {
@@ -3190,7 +3214,8 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             const shortSetup = _escAlertHtml(rawSetup.replace('PULLBACK_CONTINUATION', 'PULLBACK').replace('MOMENTUM_BREAKOUT', 'BREAKOUT').replace('EPISODIC_PIVOT', 'EP').replace('MEAN_REVERSION', 'MEAN_REV').replace('RANGE_WAIT', 'WAIT'));
             const ok = Boolean(w.strategy_permissible);
             const rvolTxt = w.rvol != null ? ` · ${Number(w.rvol).toFixed(1)}x` : '';
-            return `<div class="quant-setup-row"><strong>${sym}</strong><span class="quant-setup-pill ${ok ? 'ok' : 'blocked'}">${shortSetup}${rvolTxt}</span></div>`;
+            const blockTitle = w.blocked_by === 'A-3' ? ' title="Blocked: bonds and credit are selling off together (Bonds warning)"' : '';
+            return `<div class="quant-setup-row"><strong>${sym}</strong><span class="quant-setup-pill ${ok ? 'ok' : 'blocked'}"${blockTitle}>${shortSetup}${rvolTxt}</span></div>`;
         }).join('')
         : '<div class="empty-msg">No watchlist telemetry yet</div>';
 
@@ -3209,6 +3234,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
             <div class="quant-perm-grid">${permTags}</div>
             ${macroRowHtml}
+            ${buyLimitHtml}
         </div>
         <div class="quant-section">
             <div class="quant-section-title">Global Vetoes</div>
@@ -3444,6 +3470,8 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         if (stop.effective_stop_price != null) summaryParts.push(`Protective stop at <strong>${stopPriceStr}</strong>.`);
         if (firstTargets.length) summaryParts.push(`Scale-out sell limits at <strong>${firstTargets.join(' / ')}</strong>.`);
         if (macroCal.shield_active) summaryParts.push('Stop is tightened ahead of a major macro event.');
+        const planBuyLimit = _newBuyLimitText(plan.new_buy_limits);
+        if (planBuyLimit) summaryParts.push(_escAlertHtml(planBuyLimit));
         const summaryHtml = `
             <div class="exec-plan-summary">
                 ${summaryParts.length ? `<div>${summaryParts.join(' ')}</div>` : ''}

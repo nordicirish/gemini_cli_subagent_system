@@ -120,6 +120,15 @@ const API = {
             upcoming_events: [{ name: 'FOMC Rate Decision', date: '2026-12-09', time_et: '14:00', tier: 'TIER_1', hours_away: 18.5 }],
         },
         global_vetoes: [{ rule_id: 'ENH_72', reason: 'VIX >= 20 new-risk long veto' }],
+        new_buy_limits: {
+            size_cap: '0.50',
+            binding_rule: 'A-3',
+            rates_credit_stress_state: 'WARNING',
+            rates_credit_stress_cap: '0.50',
+            macro_shield_cap: '0.5',
+            blocked_setups: ['MOMENTUM_BREAKOUT', 'EPISODIC_PIVOT'],
+            unknown_inputs: [],
+        },
         positions: [
             {
                 ticker: 'NVDA',
@@ -543,6 +552,15 @@ async function main() {
         window.updateBondStressPill({ state: 'BOGUS' });
         assert.strictEqual(pill.getAttribute('data-state'), 'UNAVAILABLE', 'unknown states must fail closed');
         window.updateBondStressPill(API['/api/analytics/bond_stress']);
+    });
+    check('A-3 new-buy cap: plain-English line in the analytics panel, empty when unrestricted', () => {
+        const line = window.document.getElementById('quant-new-buy-limit');
+        assert(line, 'quant-new-buy-limit line missing');
+        assert(line.textContent.includes('New buys capped at 50% of normal size (bonds and credit are selling off together)'), line.textContent);
+        assert(line.textContent.includes('No new breakout or episodic-pivot buys'), line.textContent);
+        assert.strictEqual(window._newBuyLimitText({ size_cap: '1.00', blocked_setups: [] }), '');
+        assert.strictEqual(window._newBuyLimitText(null), '');
+        assert(window._newBuyLimitText({ size_cap: '0.75', binding_rule: 'ENH_47', blocked_setups: [] }).includes('75% of normal size (a major macro release is close)'));
     });
     check('Package A: regime pill, ticker-first macro HUD, and collapsible tools sidebar', () => {
         const pill = window.document.getElementById('volatility-regime-pill');

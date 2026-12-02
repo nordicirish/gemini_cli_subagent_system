@@ -21,10 +21,12 @@ try:
     from macro_calendar import get_macro_calendar_status
     from colab_calibration import get_artifact_status, load_colab_artifact
     from sec_risk_overrides import annotate_sec_nlp_tickers
+    import bond_stress
 except ImportError:
     from python.macro_calendar import get_macro_calendar_status
     from python.colab_calibration import get_artifact_status, load_colab_artifact
     from python.sec_risk_overrides import annotate_sec_nlp_tickers
+    from python import bond_stress
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -40,6 +42,11 @@ VIXY_VELOCITY_ALERT = 5.0
 IEF_YIELD_ALERT = -0.15
 RVOL_CONFIRMATION = 1.5
 VWAP_EXECUTION_BLOCK_PCT = 3.0
+
+# Owner-approved Amendment A-3 (RATES_CREDIT_STRESS_GATE, rules.md): new-BUY size caps by
+# rates_credit_stress state, and setups barred from new BUYs/add-ons on WARNING.
+A3_NEW_BUY_CAPS: Dict[str, Decimal] = {"WATCH": Decimal("0.75"), "WARNING": Decimal("0.50")}
+A3_BLOCKED_SETUPS_ON_WARNING: Tuple[str, ...] = ("MOMENTUM_BREAKOUT", "EPISODIC_PIVOT")
 
 TRIM_PCTS: Tuple[Tuple[str, Decimal], ...] = (
     ("10pct", Decimal("0.10")),
@@ -461,6 +468,53 @@ def compute_agreement_score(votes: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def compute_new_buy_limits(rates_credit_stress: Any, macro_calendar: Any) -> Dict[str, Any]:
+    """Effective cap on new-BUY size: the stricter of Amendment A-3 and the ENH_47 macro shield.
+
+    Caps never stack multiplicatively (A-3). An UNAVAILABLE / unknown A-3 state adds no cap but
+    grants no relief from the macro shield. The cap is a fraction of the normally computed size;
+    it restricts new exposure only and never triggers trims or stop changes.
+    """
+    rcs = rates_credit_stress if isinstance(rates_credit_stress, Mapping) else {}
+    state = str(rcs.get("state") or "UNAVAILABLE").upper()
+    a3_cap = A3_NEW_BUY_CAPS.get(state)
+
+    cal = macro_calendar if isinstance(macro_calendar, Mapping) else {}
+    macro_cap: Optional[Decimal] = None
+    if cal.get("shield_active"):
+        damp = _to_decimal(cal.get("sizing_dampener"))
+        if damp is not None and Decimal("0") < damp < Decimal("1"):
+            macro_cap = damp
+
+    candidates = [(cap, rule) for cap, rule in ((a3_cap, "A-3"), (macro_cap, "ENH_47")) if cap is not None]
+    if candidates:
+        size_cap, binding_rule = min(candidates, key=lambda pair: pair[0])
+    else:
+        size_cap, binding_rule = Decimal("1.00"), None
+    blocked = list(A3_BLOCKED_SETUPS_ON_WARNING) if state == "WARNING" else []
+
+    return {
+        "size_cap": str(size_cap.quantize(Decimal("0.01"))),
+        "binding_rule": binding_rule,
+        "rates_credit_stress_state": state,
+        "rates_credit_stress_cap": str(a3_cap) if a3_cap is not None else None,
+        "macro_shield_cap": str(macro_cap) if macro_cap is not None else None,
+        "blocked_setups": blocked,
+        "unknown_inputs": ["rates_credit_stress"] if state not in ("CALM", "WATCH", "WARNING") else [],
+    }
+
+
+def _apply_a3_setup_blocks(signals: List[Dict[str, Any]], limits: Dict[str, Any]) -> None:
+    """Amendment A-3 WARNING: marks barred setups as not permissible (in place)."""
+    blocked = set(limits.get("blocked_setups") or [])
+    if not blocked:
+        return
+    for item in signals:
+        if item.get("setup") in blocked:
+            item["strategy_permissible"] = False
+            item["blocked_by"] = "A-3"
+
+
 def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, bool]) -> Dict[str, Any]:
     sym = str(row.get("ticker") or "").strip().upper()
     valid = _is_ticker_valid_and_fresh(row)
@@ -861,6 +915,8 @@ class AnalyticsEngine:
                 watchlist_out.append(_classify_watchlist_setup(row, permissibility))
 
         macro_cal = get_macro_calendar_status(now_ny=now_ny)
+        new_buy_limits = compute_new_buy_limits(bond_stress.safe_council_summary(), macro_cal)
+        _apply_a3_setup_blocks(watchlist_out, new_buy_limits)
 
         colab_vol_surface = {
             "loaded": False,
@@ -954,6 +1010,7 @@ class AnalyticsEngine:
             "regime": regime,
             "macro_calendar": macro_cal,
             "global_vetoes": global_vetoes,
+            "new_buy_limits": new_buy_limits,
             "positions": positions_out,
             "watchlist_signals": watchlist_out,
             "colab_vol_surface": colab_vol_surface,
@@ -981,6 +1038,7 @@ class AnalyticsEngine:
             "SPY_Dealer_Posture": reg["spy_dealer_posture"],
             "SPY_Net_GEX": reg["spy_net_gex"],
             "Global_Vetoes": bundle["global_vetoes"],
+            "New_Buy_Limits": bundle["new_buy_limits"],
             "Rationale": reg["rationale"],
         }
         return json.dumps(payload, indent=2)
@@ -1041,6 +1099,7 @@ class AnalyticsEngine:
             "as_of_ny": bundle["as_of_ny"],
             "friction_hurdles": bundle["friction_hurdles"],
             "global_vetoes": bundle["global_vetoes"],
+            "new_buy_limits": bundle["new_buy_limits"],
             "positions": bundle["positions"],
             "watchlist_signals": bundle["watchlist_signals"],
         }
@@ -1110,6 +1169,7 @@ class AnalyticsEngine:
             "has_sec_dilution_vetoes": bool(sec_dilution_vetoes),
             "friction_hurdles": bundle["friction_hurdles"],
             "global_vetoes": bundle["global_vetoes"],
+            "new_buy_limits": bundle["new_buy_limits"],
             "sec_dilution_vetoes": sec_dilution_vetoes,
             "positions": bundle["positions"],
         }
@@ -1325,6 +1385,7 @@ class AnalyticsEngine:
             "regime": bundle["regime"],
             "macro_calendar": macro_cal,
             "global_vetoes": bundle["global_vetoes"],
+            "new_buy_limits": bundle["new_buy_limits"],
             "cash_reconciliation": {
                 "unallocated_cash_eur": float(_q2(cash_eur)),
                 "unallocated_cash_usd": float(_q2(cash_usd)),
@@ -1384,6 +1445,9 @@ class AnalyticsEngine:
             for r in plan["macro_calendar"].get("active_rules", []):
                 if r not in active_mandates:
                     active_mandates.append(r)
+        buy_limits = plan.get("new_buy_limits") or {}
+        if buy_limits.get("rates_credit_stress_cap") is not None and "A-3" not in active_mandates:
+            active_mandates.append("A-3")
 
         directive = "EXECUTE" if plan["order_directives"] else "HOLD"
         payload = {
@@ -1404,6 +1468,7 @@ class AnalyticsEngine:
                     "active_mandates": active_mandates,
                     "global_vetoes": plan["global_vetoes"],
                     "macro_shield_active": bool((plan.get("macro_calendar") or {}).get("shield_active")),
+                    "new_buy_limits": buy_limits,
                 },
                 "portfolio_snapshot": pruned_snapshot,
                 "unallocated_cash_eur": plan["cash_reconciliation"]["unallocated_cash_eur"],

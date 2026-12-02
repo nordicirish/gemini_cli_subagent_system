@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Amendment A-3 enforced in the trade plan — new-buy size cap and setup blocks (`python/analytics_engine.py`, `static/app.js`)
+- New `compute_new_buy_limits()` returns `new_buy_limits` in the analytics bundle (`/api/analytics`, DATA_PACKET `precomputed_analytics`), the execution plan, and the Regime Engine, Technical Validator, Rule Enforcer and State Validation Router payloads. `size_cap` is the stricter of A-3 (WATCH `0.75`, WARNING `0.50`) and the active ENH_47 macro-shield `sizing_dampener`. The caps never multiply, and the result reports `binding_rule`. Caps are exact `Decimal` strings.
+- On A-3 WARNING, `MOMENTUM_BREAKOUT` and `EPISODIC_PIVOT` watchlist setups become `strategy_permissible: false` with `blocked_by: "A-3"`. When A-3 caps, the State Validation Router lists `A-3` in `active_mandates`. An `UNAVAILABLE` state adds no cap and is reported in `unknown_inputs`, and it never relaxes the macro shield.
+- A-3 is not added to `global_vetoes`, so a WATCH cap cannot flip the Rule Enforcer verdict to `VETO`. No trims, stops or Merton weights change. The dashboard analytics panel and the trade-plan summary show a plain-English cap line, and the strategy tags reflect A-3 blocks. Tests: `tests/test_analytics_a3_gate.py` and a `tests/js/dashboard_load.test.js` check.
+
 ### Feature: AI Council receives the Rates + Credit Stress signal (`python/bond_stress.py`, `python/web_server.py`, `python/agent_framework.py`, `python/main.py`)
 - New `bond_stress.council_summary()` produces a compact (< 1 KB), JSON-safe summary: state, both-rising flag, the latest and prior values and bp change for the 10Y yield and HY OAS, the thresholds, and an advisory note. It is attached as `rates_credit_stress` to the web chat DATA_PACKET, the Council subagent prehydration snapshot, and the terminal CLI packet. `safe_council_summary()` never raises; on any error it reports `UNAVAILABLE`.
 - `UNAVAILABLE` is described to the model as "unknown, not calm". The note states the signal is not a `rules.md` mandate. Stops, sizing and vetoes are unchanged, and no Protocol 06 asset is edited. The CLI (`main.py`) now also starts the 6 h FRED refresher.
