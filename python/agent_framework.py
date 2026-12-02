@@ -9,6 +9,7 @@ import requests
 import subprocess
 import signal
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -1085,6 +1086,105 @@ def describe_prompt_budget(system_instruction: str, prompt: str, final_prompt: s
     }
 
 
+def agy_workspace_dir() -> str:
+    """Dedicated empty working directory for Council agy runs, outside the repository.
+
+    agy treats its cwd (and any parent up to the repo root) as a workspace and loads the engineering
+    agents' `.agents/` config there: the Stop hook ran the stage gate after every Council answer
+    (~24 s idle per call) and engineering rules/skills added ~3,200 input tokens. Measured 2026-12-02:
+    repo cwd 32.9 s / 28,760 tokens vs. outside cwd 9.8 s / 25,540 tokens for the same prompt. An
+    empty directory outside the repo also keeps agy's built-in file tools away from repo data.
+    """
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
+    path = os.path.join(base, "gem_council", "agy_workspace")
+    try:
+        os.makedirs(path, exist_ok=True)
+        return path
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "gem_council_agy_workspace")
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
+
+
+def parse_agy_stream_line(line: str) -> Optional[Dict[str, Any]]:
+    """One agy --output-format stream-json line -> {"delta": str} | {"result": dict} | None."""
+    try:
+        event = json.loads(line)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(event, dict):
+        return None
+    if event.get("event") == "step_update":
+        step = event.get("step_update") or {}
+        delta = step.get("text_delta")
+        if step.get("step_type") == "agent_response" and isinstance(delta, str) and delta:
+            return {"delta": delta}
+        return None
+    if event.get("event") == "result" and isinstance(event.get("result"), dict):
+        return {"result": event["result"]}
+    return None
+
+
+def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[str], None]) -> Tuple[str, str, Dict[str, Any]]:
+    """Feeds stdin and drains stderr on helper threads (no pipe deadlock on 175 KB prompts), reads
+    stream-json stdout line by line, forwards text fragments, and returns
+    (raw_stdout, stderr, {"text": final_response, "status": ..., "error": ..., "usage": {...}}).
+    If agy prints no result event, the concatenated fragments (or raw stdout if it was not JSON) are used."""
+    err_parts: List[str] = []
+
+    def _write_stdin():
+        try:
+            proc.stdin.write(full_prompt)
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+
+    def _drain_stderr():
+        try:
+            err_parts.append(proc.stderr.read() or "")
+        except Exception:
+            pass
+
+    writer = threading.Thread(target=_write_stdin, daemon=True)
+    drainer = threading.Thread(target=_drain_stderr, daemon=True)
+    writer.start()
+    drainer.start()
+
+    raw_lines: List[str] = []
+    deltas: List[str] = []
+    result: Optional[Dict[str, Any]] = None
+    saw_json = False
+    for line in proc.stdout:
+        raw_lines.append(line)
+        parsed = parse_agy_stream_line(line)
+        if parsed is None:
+            continue
+        saw_json = True
+        if "delta" in parsed:
+            deltas.append(parsed["delta"])
+            try:
+                on_text_delta(parsed["delta"])
+            except Exception:  # a display sink must never break the Council turn
+                pass
+        else:
+            result = parsed["result"]
+    proc.wait()
+    writer.join(timeout=5)
+    drainer.join(timeout=5)
+
+    raw = "".join(raw_lines)
+    if result is not None:
+        final = {"text": str(result.get("response") or "".join(deltas)), "status": result.get("status"),
+                 "error": result.get("error"), "usage": result.get("usage") or {}}
+    else:
+        final = {"text": "".join(deltas) if saw_json else raw, "status": None, "error": None, "usage": {}}
+    return raw, "".join(err_parts), final
+
+
 def describe_data_packet(packet: Any) -> Dict[str, int]:
     """Compact-JSON byte size per top-level DATA_PACKET key, plus precomputed_analytics sub-keys (S0 measurement)."""
     def _size(obj: Any) -> int:
@@ -1331,7 +1431,11 @@ class AntigravityAgentRunner:
         timeout: int = 120,
         cancel_check: Optional[Callable[[], bool]] = None,
         model_name: Optional[str] = None,
+        on_text_delta: Optional[Callable[[str], None]] = None,
     ) -> AntigravityResponse:
+        """Runs one agy CLI turn. With on_text_delta, agy streams (--output-format stream-json) and each
+        text fragment is passed to the callback as it is written; the returned text is still the
+        complete final response (agy's result event), identical to the non-streaming output."""
         effective_cancel_check = cancel_check if cancel_check is not None else self.cancel_check
         if effective_cancel_check and effective_cancel_check():
             raise RuntimeError("Operation cancelled by user.")
@@ -1367,6 +1471,9 @@ class AntigravityAgentRunner:
             "--disable-slash-commands",
             "--model", model,
         ]
+        streaming = on_text_delta is not None
+        if streaming:
+            cmd += ["--output-format", "stream-json"]
 
         popen_kwargs = {
             "stdin": subprocess.PIPE,
@@ -1374,6 +1481,8 @@ class AntigravityAgentRunner:
             "stderr": subprocess.PIPE,
             "text": True,
             "encoding": "utf-8",
+            # Never the repo: agy would load the engineering .agents/ hooks (see agy_workspace_dir).
+            "cwd": agy_workspace_dir(),
         }
         if sys.platform != "win32":
             popen_kwargs["start_new_session"] = True
@@ -1394,10 +1503,15 @@ class AntigravityAgentRunner:
             out_holder: List[str] = []
             err_holder: List[str] = []
             exc_holder: List[Exception] = []
+            stream_holder: Dict[str, Any] = {}
 
             def comm_worker():
                 try:
-                    o, e = proc.communicate(input=full_prompt)
+                    if streaming:
+                        o, e, final = _stream_agy_process(proc, full_prompt, on_text_delta)
+                        stream_holder.update(final)
+                    else:
+                        o, e = proc.communicate(input=full_prompt)
                     out_holder.append(o)
                     err_holder.append(e)
                 except Exception as ex:
@@ -1455,6 +1569,11 @@ class AntigravityAgentRunner:
 
         if proc.returncode != 0:
             raise RuntimeError(f"Antigravity Agent failed (code {proc.returncode}): {err or out}")
+
+        if streaming:
+            if stream_holder.get("status") == "ERROR":
+                raise RuntimeError(f"Antigravity Agent failed (stream result): {stream_holder.get('error') or err or 'unknown error'}")
+            out = stream_holder.get("text", out)
 
         if "auto-denied" in (err or "").lower() and not out.strip():
             raise PermissionError(f"Antigravity Security Boundary: Subprocess attempted unauthorized host tool: {err.strip()}")
@@ -1577,6 +1696,9 @@ class AntigravityChatSession:
         )
         self.history = []
         self._exchanges: List[Dict[str, Any]] = []
+        # S5a: optional display-only sink for live orchestrator text (set per chat turn by web_server).
+        self.stream_sink: Optional[Callable[[Dict[str, Any]], None]] = None
+        self._stream_round = 0
 
     def get_history(self):
         return self.history
@@ -1639,13 +1761,25 @@ class AntigravityChatSession:
         if self.generate_fn is not None:
             resp = self.generate_fn(user_input, full_sys, self.mode)
         else:
-            resp = self.runner.run_prompt(
-                user_input,
-                system_instruction=full_sys,
-                mode=self.mode,
-                timeout=self.turn_timeout,
-                model_name=self.model_name,
-            )
+            run_kwargs: Dict[str, Any] = {
+                "system_instruction": full_sys,
+                "mode": self.mode,
+                "timeout": self.turn_timeout,
+                "model_name": self.model_name,
+            }
+            sink = None if self.is_subagent else self.stream_sink
+            if sink is not None:
+                self._stream_round += 1
+                try:
+                    sink({"type": "round", "round": self._stream_round})
+                except Exception:
+                    pass
+
+                def _forward(text: str, _sink=sink) -> None:
+                    _sink({"type": "delta", "text": text})
+
+                run_kwargs["on_text_delta"] = _forward
+            resp = self.runner.run_prompt(user_input, **run_kwargs)
 
         text = ""
         if hasattr(resp, "text") and resp.text:

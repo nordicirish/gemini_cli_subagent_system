@@ -146,6 +146,8 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 Click **💬 Ask AI Council** (or press `C`). The Council opens as a **side panel**, so you can keep using the table, charts and views while you read. Click **⤢ Expand** for a full-screen reading view (GEM remembers your choice).
 
 - Use the quick-prompt chips or ask in plain English.
+- While the Council works, its answer appears as a **live draft** under the thinking message, word by word. It is plain text and may restart for each Council round ("Round 2 draft"). When the Council is calling its tools, the draft says so instead of showing raw tool requests. The finished, formatted answer then replaces the draft. Proposals and the decision log always use the finished answer, never the draft.
+- The Council can look up the exact wording of any trading rule by its ID (for example MANDATE_48) when it needs it.
 - The Council can also search your past trade lessons and Council decisions by meaning (a local, private search — nothing leaves your computer). It works out of the box; for better matching, optionally run `pip install fastembed`.
 - Every verdict is labelled **AI Advisory** (e.g. *AI Advisory: Hold*) with *"Advisory only — no order placed"*.
 - Suggested portfolio or rule changes appear as **Proposal Cards** you can inspect, edit, **Apply**, or **Discard** — nothing changes automatically.

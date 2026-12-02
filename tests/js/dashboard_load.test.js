@@ -553,6 +553,36 @@ async function main() {
         assert.strictEqual(pill.getAttribute('data-state'), 'UNAVAILABLE', 'unknown states must fail closed');
         window.updateBondStressPill(API['/api/analytics/bond_stress']);
     });
+    check('S5a live Council draft: streamed text shown as escaped plain text, tool calls masked, closed on done', () => {
+        const chat = window.chatUI;
+        assert(chat && typeof chat._openTurnStream === 'function', '_openTurnStream missing');
+        const opened = [];
+        const RealES = window.EventSource;
+        window.EventSource = class { constructor(url) { this.url = url; this.closed = false; opened.push(this); } close() { this.closed = true; } };
+        try {
+            const bubble = window.document.createElement('div');
+            chat._openTurnStream('turn-test-1', bubble);
+            const es = opened[0];
+            assert.strictEqual(es.url, '/api/chat/stream/turn-test-1');
+            const draft = bubble.querySelector('.chat-stream-draft');
+            assert(draft && draft.hidden, 'draft starts hidden');
+            const send = (obj) => es.onmessage({ data: JSON.stringify(obj) });
+            send({ type: 'round', round: 1 });
+            send({ type: 'delta', text: '```json\n{"function_calls": [' });
+            assert(draft.textContent.includes('calling its tools'), `tool call not masked: ${draft.textContent}`);
+            send({ type: 'round', round: 2 });
+            send({ type: 'delta', text: 'Trim <img src=x onerror=alert(1)> NVDA' });
+            assert(!draft.hidden);
+            assert(draft.textContent.includes('Round 2 draft:'));
+            assert(draft.textContent.includes('<img src=x onerror=alert(1)>'), 'text must be literal');
+            assert.strictEqual(draft.querySelector('img'), null, 'streamed text must never become HTML');
+            send({ type: 'done' });
+            assert(es.closed, 'stream closed on done');
+        } finally {
+            window.EventSource = RealES;
+            chat._closeTurnStream();
+        }
+    });
     check('A-3 new-buy cap: plain-English line in the analytics panel, empty when unrestricted', () => {
         const line = window.document.getElementById('quant-new-buy-limit');
         assert(line, 'quant-new-buy-limit line missing');
