@@ -34,6 +34,7 @@ STATUS_APPLIED = "applied"
 STATUS_DISCARDED = "discarded"
 
 AMENDMENTS_HEADING = "## Owner-Approved Amendments"
+AMENDMENT_REGISTRY_HEADING = "## Amendment Registry"
 MAX_TEXT_CHARS = 2000
 MAX_STORED_RECORDS = 200
 DEFAULT_STORE_PATH = os.path.join("context", "improvement_proposals.json")
@@ -133,6 +134,7 @@ def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: st
     rule_id = record.get("rule_id") or "NEW_RULE"
     action = record.get("action") or "ADD"
     lines = [
+        f'<a name="amendment_a_{next_n}"></a>',
         f"### [AMENDMENT A-{next_n}] {rule_id} ({action}) — owner-approved {approved_at[:10]}",
         f"- **Rule:** {text}",
     ]
@@ -143,7 +145,7 @@ def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: st
     lines.append(f"- **Source:** {record.get('source') or 'Review Engine'} proposal `{record['id']}`")
     block = "\n".join(lines) + "\n"
 
-    body = rules_text.rstrip("\n") + "\n"
+    body = _add_amendment_registry_entry(rules_text.rstrip("\n") + "\n", next_n, rule_id, action, text, approved_at)
     if AMENDMENTS_HEADING not in body:
         intro = (
             f"\n{AMENDMENTS_HEADING}\n"
@@ -158,6 +160,19 @@ def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: st
     insert_at = len(body) if nxt is None else start + len(AMENDMENTS_HEADING) + nxt.start()
     head, tail = body[:insert_at].rstrip("\n") + "\n\n", body[insert_at:]
     return head + block + ("\n" + tail if tail else "")
+
+
+def _add_amendment_registry_entry(body: str, n: int, rule_id: str, action: str, text: str, approved_at: str) -> str:
+    """Keeps the '## Amendment Registry' index at the top of rules.md in sync (no-op if the section is absent)."""
+    m = re.search(rf"^{re.escape(AMENDMENT_REGISTRY_HEADING)}\n", body, re.MULTILINE)
+    if not m:
+        return body
+    nxt = re.search(r"^## ", body[m.end():], re.MULTILINE)
+    section_end = len(body) if nxt is None else m.end() + nxt.start()
+    section = body[m.end():section_end].rstrip("\n")
+    title = rule_id if rule_id != "NEW_RULE" else (text[:90].rstrip() + ("…" if len(text) > 90 else ""))
+    entry = f"- [A-{n}](#amendment_a_{n}): {title} ({action}, {approved_at[:10]})"
+    return body[:m.end()] + section + "\n" + entry + "\n\n" + body[section_end:]
 
 
 class ImprovementProposalStore:

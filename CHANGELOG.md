@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: `rules.md` registries back in sync, plus a new Amendment Registry (`gem_trading_rules/rules.md`, `python/improvement_proposals.py`)
+- 47 registry links pointed at anchors that did not exist. Mandates and ENH_89/90/91/93 now carry the short anchor (`mandate_01`, …) next to their existing long one. ENH_36, 41, 78–81 and 95–97 got anchors. ENH_82's lost heading is restored above its orphaned Logic line. MANDATE_07 has no rule text anywhere, so its registry entry is kept without a dead link and marked as registry-only.
+- New `## Amendment Registry` (between the Mandate and Engine registries) lists A-1–A-3, each with an `amendment_a_N` anchor. `build_rules_with_amendment()` now adds the anchor and the registry entry for every future amendment applied from the Review Engine. No rule text changed.
+- New `tests/test_rules_registry.py` fails if any registry link stops resolving or an amendment is unregistered.
+
 ### Governance: `rules.md` removed from Protocol 06 protection (Owner decision 2026-12-02) (`scripts/hook_pre_tool_guard.py`, `scripts/stage_gate.py`, `AGENTS.md`, `.agents/protocols/06-financial-boundaries.md`, role docs)
 - Engineering agents may now edit `gem_trading_rules/rules.md` when the Owner asks, so the `Enh Xx Registry` / `Mandate Registry` can be kept in sync with rule changes. The PreToolUse hook no longer denies Edit/Write or shell writes to it. The stage gate no longer lists it as a protected asset, so the owner-approved-amendment replay exemption (`verify_owner_approved_rules_change`) was removed as dead code.
 - Still protected: `engine_instructions/*.md` and `context/ssot.json`, `trade_lessons.json`, `decision_log.json` and `config.json`. The runtime `tools.update_rules()` guard (caller role + one-time `GLOBAL_OWNER_APPROVAL`) is unchanged, so the Council still cannot rewrite rules on its own. The Review Engine "Apply to rules.md" flow is unchanged.

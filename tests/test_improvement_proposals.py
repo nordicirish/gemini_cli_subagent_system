@@ -95,6 +95,22 @@ class TestImprovementStore(unittest.TestCase):
         self.assertLess(out.index("A-5]"), out.index("## Later Section"))
         self.assertTrue(out.rstrip().endswith("body"))
 
+    def test_amendment_gets_anchor_and_amendment_registry_entry(self):
+        text = (
+            f"# R\n\n{ip.AMENDMENT_REGISTRY_HEADING}\nintro\n- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n\n"
+            f"## Engine Registry\ntable\n\n{ip.AMENDMENTS_HEADING}\nintro\n\n"
+            '<a name="amendment_a_1"></a>\n### [AMENDMENT A-1] OLD (ADD) — owner-approved 2026-01-01\n- **Rule:** old\n'
+        )
+        rec = {"id": "imp-2", "rule_id": "MANDATE_52", "action": "MODIFY", "source": "Review Engine"}
+        out = ip.build_rules_with_amendment(text, rec, "tighter stop", "2026-12-03T10:00:00Z")
+        self.assertIn('<a name="amendment_a_2"></a>\n### [AMENDMENT A-2] MANDATE_52 (MODIFY)', out)
+        self.assertIn(
+            "- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n- [A-2](#amendment_a_2): MANDATE_52 (MODIFY, 2026-12-03)\n\n## Engine Registry",
+            out,
+        )
+        new_rule = ip.build_rules_with_amendment(out, {"id": "imp-3", "source": "Review Engine"}, "x" * 120, "2026-12-04T00:00:00Z")
+        self.assertIn("- [A-3](#amendment_a_3): " + "x" * 90 + "… (ADD, 2026-12-04)", new_rule)
+
     def test_agents_cannot_apply_and_discard_writes_nothing(self):
         p = self.store.stage_rule("ENH_9", "Rule text")
         with execution_role_context("Review Engine"):
