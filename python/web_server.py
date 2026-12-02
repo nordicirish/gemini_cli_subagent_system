@@ -1033,6 +1033,7 @@ def chat_endpoint(req: ChatRequest):
 
                 raw_meta = live_state.get("_meta", {})
                 fx_snapshot = fx_rates.fx_public(fx_rates.get_eurusd())
+                rates_credit_stress = bond_stress.safe_council_summary(log=framework.log)
                 precomputed_analytics = None
                 try:
                     precomputed_analytics = ANALYTICS_ENGINE.evaluate(
@@ -1063,6 +1064,8 @@ def chat_endpoint(req: ChatRequest):
                     "market_status": live_state.get("status", "UNKNOWN"),
                     # Live EUR/USD (USD per EUR); available=false means no fresh quote
                     "fx": fx_snapshot,
+                    # Advisory 10Y yield vs High Yield spread signal (FRED); UNAVAILABLE = unknown, not calm
+                    "rates_credit_stress": rates_credit_stress,
                     "tickers": slim_tickers,
                     "ssot": slim_ssot,
                     "precomputed_analytics": precomputed_analytics,
@@ -1098,6 +1101,7 @@ def chat_endpoint(req: ChatRequest):
                     slim_ssot,
                     live_state.get("status", "UNKNOWN"),
                     fx_snapshot=fx_snapshot,
+                    rates_credit_stress=rates_credit_stress,
                 )
                 framework.log(f"[System] DATA_PACKET injected: {len(slim_tickers)} tickers, {len(portfolio)} positions.")
             except Exception as enrichment_err:

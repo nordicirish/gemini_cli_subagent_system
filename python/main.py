@@ -101,6 +101,9 @@ def main():
     # Live EUR/USD rate for USD cash derivation (replaces the former hardcoded 1.08)
     import fx_rates
     fx_rates.start_background_refresher(log=framework.log)
+    # Rates + Credit Stress (FRED 10Y yield vs HY spread) for the DATA_PACKET
+    import bond_stress
+    bond_stress.start_background_refresher(log=framework.log)
     tools.start_market_daemon(suppress_daemon_stdout=True)
 
     chat = framework.create_chat_session(sys_instruction, terminal_tools, orchestrator_model)
@@ -128,6 +131,7 @@ def main():
                     "timestamp": live_state.get("timestamp", "") if isinstance(live_state, dict) else "",
                     "market_status": live_state.get("status", "UNKNOWN") if isinstance(live_state, dict) else "UNKNOWN",
                     "fx": fx_snapshot,
+                    "rates_credit_stress": bond_stress.safe_council_summary(),
                     "ssot": slim_ssot,
                     "precomputed_analytics": precomputed,
                 }

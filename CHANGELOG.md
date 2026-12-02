@@ -8,10 +8,14 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: AI Council receives the Rates + Credit Stress signal (`python/bond_stress.py`, `python/web_server.py`, `python/agent_framework.py`, `python/main.py`)
+- New `bond_stress.council_summary()` produces a compact (< 1 KB), JSON-safe summary: state, both-rising flag, the latest and prior values and bp change for the 10Y yield and HY OAS, the thresholds, and an advisory note. It is attached as `rates_credit_stress` to the web chat DATA_PACKET, the Council subagent prehydration snapshot, and the terminal CLI packet. `safe_council_summary()` never raises; on any error it reports `UNAVAILABLE`.
+- `UNAVAILABLE` is described to the model as "unknown, not calm". The note states the signal is not a `rules.md` mandate. Stops, sizing and vetoes are unchanged, and no Protocol 06 asset is edited. The CLI (`main.py`) now also starts the 6 h FRED refresher.
+
 ### Feature: Rates + Credit Stress pill (`python/bond_stress.py`, `python/web_server.py`, `static/app.js`, `static/index.html`, `static/styles.css`)
 - New **Bonds** header pill warns when the 10Y Treasury yield (FRED `DGS10`) and the US High Yield OAS (FRED `BAMLH0A0HYM2`) rise together. Each is compared with its value 20 observations earlier: `WATCH` at ≥ +10bp yield **and** ≥ +15bp spread, `WARNING` at ≥ +25bp **and** ≥ +50bp, otherwise `CALM`.
 - Data comes from FRED's public CSV endpoint (no API key). It is parsed as `Decimal`, refreshed by a background thread every 6 h (15 min retry after a failure), and the last good snapshot is kept when a refresh fails. A series that is stale (> 6 days), has too little history or is missing makes the signal `UNAVAILABLE` (fail closed, never `CALM`).
-- Exposed read-only at `GET /api/analytics/bond_stress`. It is informational only: it does not feed regime, veto, sizing, alerts or the Council DATA_PACKET, and no Protocol 06 asset changes. Tests: `tests/test_bond_stress.py` and the `tests/js/dashboard_load.test.js` pill check.
+- Exposed read-only at `GET /api/analytics/bond_stress`. It is informational only: it does not feed regime, veto, sizing or alerts, and no Protocol 06 asset changes. Tests: `tests/test_bond_stress.py` and the `tests/js/dashboard_load.test.js` pill check.
 
 ### Feature: Amendment A-2 — agreement score recorded with every logged recommendation (`python/decision_backtester.py`, `python/web_server.py`)
 - `extract_agreement_score()` reads the Council's S_A (0..1) from the reply's EXECUTION_PAYLOAD (`risk_metrics.agreement_score_sa`, `Agreement_Score_Sa`, nested) or an explicit "Agreement Score: 0.82" / "S_A = 0.82" in the text; out-of-range or missing values give `None` (never clamped or guessed).

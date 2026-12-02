@@ -4,6 +4,7 @@ both-rising classification, refresh failure handling, and the read-only HTTP rou
 """
 
 import datetime
+import json
 import os
 import sys
 import unittest
@@ -182,6 +183,45 @@ class TestRefresh(BondStateMixin, unittest.TestCase):
         with patch("bond_stress._http_get", side_effect=OSError("offline")):
             self.assertFalse(bond_stress.refresh())
         self.assertEqual(bond_stress.get_status()["state"], "UNAVAILABLE")
+
+
+class TestCouncilSummary(BondStateMixin, unittest.TestCase):
+    def test_available_summary_is_compact_and_exact(self):
+        self._load(_ramp("4.00", "4.30"), _ramp("3.00", "3.60"))
+        summary = bond_stress.council_summary()
+        self.assertEqual(summary["state"], "WARNING")
+        self.assertTrue(summary["both_rising"])
+        self.assertEqual(summary["yield_10y"], {"latest_pct": "4.30", "prior_pct": "4.00", "change_bp": "30", "as_of": "2026-12-01"})
+        self.assertEqual(summary["hy_oas"]["change_bp"], "60")
+        self.assertIn("Not a rules.md mandate", summary["note"])
+        self.assertNotIn("reason", summary)
+        self.assertLess(len(json.dumps(summary, separators=(",", ":"))), 1024)
+
+    def test_unavailable_summary_says_unknown_not_calm(self):
+        summary = bond_stress.council_summary()
+        self.assertEqual(summary["state"], "UNAVAILABLE")
+        self.assertIsNone(summary["both_rising"])
+        self.assertIn("no data fetched yet", summary["reason"])
+        self.assertNotIn("yield_10y", summary)
+
+    def test_safe_summary_never_raises(self):
+        logs = []
+        with patch("bond_stress.get_status", side_effect=RuntimeError("boom")):
+            summary = bond_stress.safe_council_summary(log=logs.append)
+        self.assertEqual(summary["state"], "UNAVAILABLE")
+        self.assertTrue(logs and "boom" in logs[0])
+
+    def test_subagent_prehydration_carries_signal(self):
+        import agent_framework
+
+        self._load(_ramp("4.00", "4.30"), _ramp("3.00", "3.60"))
+        raw = agent_framework.build_subagent_prehydration_json(
+            [{"ticker": "SPY", "price": 600}], {"cash": "1"}, "OPEN",
+            rates_credit_stress=bond_stress.council_summary(),
+        )
+        self.assertEqual(json.loads(raw)["rates_credit_stress"]["state"], "WARNING")
+        no_signal = json.loads(agent_framework.build_subagent_prehydration_json([], {}, "OPEN"))
+        self.assertNotIn("rates_credit_stress", no_signal)
 
 
 class TestBondStressRoute(BondStateMixin, unittest.TestCase):

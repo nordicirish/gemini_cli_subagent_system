@@ -10,9 +10,10 @@ Data comes from FRED's public CSV endpoint (no API key, zero secrets sent). Obse
 daily and dated (no time of day); FRED publishes them with a one-business-day lag. A background
 thread refreshes every REFRESH_INTERVAL_SECONDS and keeps the last good snapshot on failure.
 
-This module is read-only context for the Human Owner. It does not feed analytics_engine
-regime/veto/sizing logic, alerts, or the Council DATA_PACKET, and it changes no Protocol 06
-mandate. When data is missing or stale the state is UNAVAILABLE (fail closed, never CALM).
+This module is read-only advisory context. A compact summary (council_summary) is attached to
+the Council DATA_PACKET and subagent prehydration as `rates_credit_stress`; it does not feed
+analytics_engine regime/veto/sizing logic or alerts, and it changes no Protocol 06 mandate.
+When data is missing or stale the state is UNAVAILABLE (fail closed, never CALM).
 """
 
 import csv
@@ -242,3 +243,45 @@ def get_status() -> Dict[str, Any]:
     y_bp, s_bp = changes[YIELD_SERIES], changes[SPREAD_SERIES]
     return {**base, "available": True, "state": classify(y_bp, s_bp),
             "both_rising": bool(y_bp > 0 and s_bp > 0), "reason": None}
+
+
+COUNCIL_NOTE = (
+    "Advisory macro context (dashboard 'Bonds' pill): WARNING/WATCH means the 10Y Treasury yield and "
+    "US High Yield spread are rising together over the lookback (bond + credit sell-off). "
+    "Not a rules.md mandate; it does not change stops, sizing or vetoes. UNAVAILABLE means unknown, not calm."
+)
+
+
+def council_summary(status: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Compact (<1 KB) read-only view of get_status() for the Council DATA_PACKET and subagent prehydration."""
+    s = status if isinstance(status, dict) else get_status()
+    out: Dict[str, Any] = {
+        "state": s.get("state", STATE_UNAVAILABLE),
+        "both_rising": s.get("both_rising"),
+        "lookback_trading_days": s.get("lookback_obs", LOOKBACK_OBS),
+        "thresholds_bp": s.get("thresholds"),
+        "source": s.get("source"),
+        "note": COUNCIL_NOTE,
+    }
+    if not s.get("available"):
+        out["reason"] = s.get("reason")
+        return out
+    for key, series_id in (("yield_10y", YIELD_SERIES), ("hy_oas", SPREAD_SERIES)):
+        info = (s.get("series") or {}).get(series_id) or {}
+        out[key] = {
+            "latest_pct": info.get("latest_pct"),
+            "prior_pct": info.get("prior_pct"),
+            "change_bp": info.get("change_bp"),
+            "as_of": info.get("latest_date"),
+        }
+    return out
+
+
+def safe_council_summary(log: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """council_summary() that never raises: on an internal error it reports UNAVAILABLE."""
+    try:
+        return council_summary()
+    except Exception as e:
+        if log:
+            log(f"[Bond Stress Warning] Council summary failed: {e}")
+        return {"state": STATE_UNAVAILABLE, "both_rising": None, "reason": "internal error", "note": COUNCIL_NOTE}

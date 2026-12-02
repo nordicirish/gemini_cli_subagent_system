@@ -36,7 +36,7 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
    - **⚠️ Watch**: the yield is up at least 0.10 percentage points **and** the spread is up at least 0.15.
    - **🚨 Rates + spreads ↑**: the yield is up at least 0.25 **and** the spread is up at least 0.50. Bonds and credit are selling off at the same time, which has often come before stock-market stress.
 
-   Hover over the pill to see both moves and their dates. FRED publishes a day late, so the pill shows the previous business day's close. It shows **🏦 —** when the data is missing or stale. The pill is a warning for you only: it never changes stops, sizing, alerts or the AI Council's advice.
+   Hover over the pill to see both moves and their dates. FRED publishes a day late, so the pill shows the previous business day's close. It shows **🏦 —** when the data is missing or stale. The AI Council sees the same reading, so it can mention bond and credit stress in its answers. It is advice only: it never changes stops, sizing, risk vetoes or alerts by itself.
 4. Read **🧭 Today's Brief** — up to four plain-English cards (risk guards, macro protection, filing risk, stretched holdings, new stock ideas). Each card's button takes you straight to the right place, e.g. **Review risk** opens the Portfolio view.
 5. Scan the stock table (below).
 
