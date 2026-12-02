@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.01">
+    <link rel="stylesheet" href="styles.css?v=19.02">
     <link rel="stylesheet" href="modern_ui.css?v=18.66">
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
@@ -50,6 +50,11 @@
                         <span class="label">Macro:</span>
                         <span id="macro-calendar-pill" class="macro-cal-pill macro-cal-clear"
                             title="Next major economic release (Fed decision, jobs report, CPI…). Stops tighten automatically just before it.">📅 —</span>
+                    </div>
+                    <div class="status-item" id="bond-stress-container">
+                        <span class="label">Bonds:</span>
+                        <span id="bond-stress-pill" class="macro-cal-pill bond-stress-unavailable" data-state="UNAVAILABLE"
+                            title="Warns when the 10-year Treasury yield and high-yield credit spreads are both rising (FRED, daily). Informational only.">🏦 —</span>
                     </div>
                     <div class="status-item" id="refresh-status-container" style="display: none;">
                         <span id="refresh-status" class="value text-yellow" style="font-weight: bold;">⚡ HEAVY
@@ -1014,7 +1019,7 @@
     </div>
 
     <script src="portfolio.js?v=18.71"></script>
-    <script src="app.js?v=19.25"></script>
+    <script src="app.js?v=19.26"></script>
     <script src="modern_ui.js?v=18.73"></script>
 </body>
 

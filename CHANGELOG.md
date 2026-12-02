@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Rates + Credit Stress pill (`python/bond_stress.py`, `python/web_server.py`, `static/app.js`, `static/index.html`, `static/styles.css`)
+- New **Bonds** header pill warns when the 10Y Treasury yield (FRED `DGS10`) and the US High Yield OAS (FRED `BAMLH0A0HYM2`) rise together. Each is compared with its value 20 observations earlier: `WATCH` at ≥ +10bp yield **and** ≥ +15bp spread, `WARNING` at ≥ +25bp **and** ≥ +50bp, otherwise `CALM`.
+- Data comes from FRED's public CSV endpoint (no API key). It is parsed as `Decimal`, refreshed by a background thread every 6 h (15 min retry after a failure), and the last good snapshot is kept when a refresh fails. A series that is stale (> 6 days), has too little history or is missing makes the signal `UNAVAILABLE` (fail closed, never `CALM`).
+- Exposed read-only at `GET /api/analytics/bond_stress`. It is informational only: it does not feed regime, veto, sizing, alerts or the Council DATA_PACKET, and no Protocol 06 asset changes. Tests: `tests/test_bond_stress.py` and the `tests/js/dashboard_load.test.js` pill check.
+
 ### Feature: Amendment A-2 — agreement score recorded with every logged recommendation (`python/decision_backtester.py`, `python/web_server.py`)
 - `extract_agreement_score()` reads the Council's S_A (0..1) from the reply's EXECUTION_PAYLOAD (`risk_metrics.agreement_score_sa`, `Agreement_Score_Sa`, nested) or an explicit "Agreement Score: 0.82" / "S_A = 0.82" in the text; out-of-range or missing values give `None` (never clamped or guessed).
 - `_log_chat_recommendations` stores it in each row's `votes.agreement_score_sa` (the field the backtester already reads). Replies without a score are still logged but flagged `agreement_score_missing: true`, with a server warning naming A-2. The backtest reports `missing_agreement_score` for scored decisions lacking it.

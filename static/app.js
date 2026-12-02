@@ -2696,6 +2696,63 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
+// Rates + Credit Stress pill: 10Y Treasury yield vs High Yield spread (FRED, daily). Informational only.
+const BOND_STRESS_LABELS = {
+    CALM: { cls: 'bond-stress-calm', text: '🏦 Calm' },
+    WATCH: { cls: 'bond-stress-watch', text: '⚠️ Watch' },
+    WARNING: { cls: 'bond-stress-warning', text: '🚨 Rates + spreads ↑' },
+    UNAVAILABLE: { cls: 'bond-stress-unavailable', text: '🏦 —' },
+};
+
+function _signedBp(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '?';
+    return `${n > 0 ? '+' : ''}${n}bp`;
+}
+
+function updateBondStressPill(status) {
+    const pill = document.getElementById('bond-stress-pill');
+    if (!pill) return;
+    const data = status && typeof status === 'object' ? status : {};
+    const state = Object.prototype.hasOwnProperty.call(BOND_STRESS_LABELS, data.state) ? data.state : 'UNAVAILABLE';
+    const look = BOND_STRESS_LABELS[state];
+    pill.className = `macro-cal-pill ${look.cls}`;
+    pill.setAttribute('data-state', state);
+    const series = data.series && typeof data.series === 'object' ? data.series : {};
+    const y = series.DGS10 || {};
+    const s = series.BAMLH0A0HYM2 || {};
+    if (state === 'UNAVAILABLE') {
+        pill.textContent = look.text;
+        pill.title = `Rates + credit stress unavailable${data.reason ? `: ${data.reason}` : ''}`;
+        return;
+    }
+    pill.textContent = state === 'CALM' ? look.text : `${look.text} ${_signedBp(y.change_bp)} / ${_signedBp(s.change_bp)}`;
+    const n = data.lookback_obs || 20;
+    const th = data.thresholds || {};
+    const lines = [
+        `Over the last ${n} trading days (FRED, daily):`,
+        `10Y Treasury yield: ${y.prior_pct}% → ${y.latest_pct}% (${_signedBp(y.change_bp)}, as of ${y.latest_date})`,
+        `High Yield spread: ${s.prior_pct}% → ${s.latest_pct}% (${_signedBp(s.change_bp)}, as of ${s.latest_date})`,
+        `Watch: yield ≥ +${(th.watch || {}).yield_bp}bp and spread ≥ +${(th.watch || {}).spread_bp}bp · Warning: yield ≥ +${(th.warning || {}).yield_bp}bp and spread ≥ +${(th.warning || {}).spread_bp}bp`,
+        'Both rising together = bonds and credit selling off at once. Informational only; does not change stops or sizing.',
+    ];
+    pill.title = lines.join('\n');
+}
+
+async function refreshBondStressPill() {
+    try {
+        const res = await fetch(`${API_BASE}/analytics/bond_stress`);
+        if (!res.ok) return;
+        updateBondStressPill(await res.json());
+    } catch (e) { /* offline: keep last state */ }
+}
+
+refreshBondStressPill();
+// FRED data is daily; the server refreshes every 6h. Re-poll every 10 minutes while visible.
+setInterval(() => {
+    if (document.visibilityState === 'visible') refreshBondStressPill();
+}, 10 * 60 * 1000);
+
 // Share counts and WACs typed into the Edit Holdings panel, keyed by ticker:
 // { shares: number|null, wac: number|null, savedWac: number|null }. savedWac is the WAC the
 // row was rendered with (last saved value). Empty map when the editor isn't rendered.

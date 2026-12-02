@@ -203,6 +203,18 @@ const API = {
         hit_rate_pct: 60.0,
         avg_ret_5d_pct: 2.45,
     },
+    '/api/analytics/bond_stress': {
+        available: true,
+        state: 'WARNING',
+        both_rising: true,
+        lookback_obs: 20,
+        thresholds: { watch: { yield_bp: '10', spread_bp: '15' }, warning: { yield_bp: '25', spread_bp: '50' } },
+        series: {
+            DGS10: { available: true, label: '10Y Treasury yield', prior_pct: '4.00', latest_pct: '4.30', change_bp: '30', latest_date: '2026-12-01' },
+            BAMLH0A0HYM2: { available: true, label: 'US High Yield spread (OAS)', prior_pct: '3.00', latest_pct: '3.60', change_bp: '60', latest_date: '2026-12-01' },
+        },
+        reason: null,
+    },
     '/api/calibration/status': {
         loaded: true,
         schema_version: '1.0',
@@ -519,6 +531,18 @@ async function main() {
     check('Update Analysis button runs Council briefing on demand', () => {
         assert(updateAnalysisBtn, 'update-analysis-btn missing');
         assert(calls.includes('POST /api/chat'), 'Update Analysis click did not trigger POST /api/chat');
+    });
+    check('Rates + credit stress pill renders WARNING from /api/analytics/bond_stress and fails closed', () => {
+        assert(calls.includes('GET /api/analytics/bond_stress'), 'bond_stress endpoint was not polled');
+        const pill = window.document.getElementById('bond-stress-pill');
+        assert(pill, 'bond-stress-pill missing');
+        assert.strictEqual(pill.getAttribute('data-state'), 'WARNING');
+        assert(pill.classList.contains('bond-stress-warning'), 'expected bond-stress-warning class');
+        assert(pill.textContent.includes('+30bp / +60bp'), `unexpected pill text: ${pill.textContent}`);
+        assert(pill.title.includes('4.00% → 4.30%'), 'tooltip should show the yield move');
+        window.updateBondStressPill({ state: 'BOGUS' });
+        assert.strictEqual(pill.getAttribute('data-state'), 'UNAVAILABLE', 'unknown states must fail closed');
+        window.updateBondStressPill(API['/api/analytics/bond_stress']);
     });
     check('Package A: regime pill, ticker-first macro HUD, and collapsible tools sidebar', () => {
         const pill = window.document.getElementById('volatility-regime-pill');

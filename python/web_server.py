@@ -88,6 +88,7 @@ except ImportError:
     from python.atomic_io import FileLock, atomic_read_json, atomic_update_json, atomic_write_json
 
 import fx_rates
+import bond_stress
 from portfolio_proposals import (
     PROPOSAL_STORE,
     ProposalConflictError,
@@ -2650,6 +2651,12 @@ def get_macro_calendar_endpoint():
     return get_macro_calendar_status(now_ny=agent_framework.ny_now())
 
 
+@app.get("/api/analytics/bond_stress")
+def get_bond_stress_endpoint():
+    """Read-only Rates + Credit Stress signal (10Y yield vs High Yield spread, FRED). Informational only."""
+    return bond_stress.get_status()
+
+
 class QuantInvestigationRequest(BaseModel):
     study_type: str
     ticker: str
@@ -2986,6 +2993,9 @@ def main() -> int:
 
     # Live EUR/USD rate (refreshes every 5 minutes; replaces the former hardcoded 1.08)
     fx_rates.start_background_refresher(log=framework.log)
+
+    # Rates + Credit Stress (FRED 10Y yield vs HY spread; refreshes every 6 hours, dashboard-only)
+    bond_stress.start_background_refresher(log=framework.log)
 
     try:
         import fetch_stocks

@@ -95,7 +95,7 @@ Open **`http://127.0.0.1:8000`** in your browser.
 
 Five client-side workspace views (vanilla JS view switching; every panel keeps its element IDs and keeps polling while hidden). Deep-linkable via `#portfolio`, `#opportunities`, `#alerts`, `#research`.
 
-1. **Today (default):** stationary alert bar (top 2 by severity + `+N more → Alerts`, hidden when empty), macro cards, Portfolio Command Strip (Equity / P&L / Cash / risk guards / per-holding plans), plain-English **Today's Brief** with deep-link actions, and the **14-column market table** (`#data-table`):
+1. **Today (default):** stationary alert bar (top 2 by severity + `+N more → Alerts`, hidden when empty), header **Macro** and **Bonds** (rates + credit stress) pills, macro cards, Portfolio Command Strip (Equity / P&L / Cash / risk guards / per-holding plans), plain-English **Today's Brief** with deep-link actions, and the **14-column market table** (`#data-table`):
    - **Simple** (6 columns) / **Pro (14)** toggle with CSS column-group dividers, `? Metric guide` popover, All / Held / Watchlist / Strong Signals filters, live search (`/`), per-section sorting (incl. MACD, Target distance, Dealer (GEX)), compact density.
    - Honest data states: unscanned rows render `—` (never synthetic 0 / 50.0 / EUR cost as USD); `rVol` gated on `volume > 0`; backend `0.0` "no GEX" placeholder renders `—`.
    - Rows are keyboard-focusable; the 3s refresh skips identical markup and restores focus.
@@ -197,6 +197,7 @@ Heavy cross-sectional and NLP computations can run on Colab GPUs via **Model Con
 | `/api/news_alerts` · `/config` · `/run` | `GET` / `POST` | Read status, configure (enabled, interval 300–1800s, session filter, feeds, custom keywords, thresholds, `use_llm`), or manually run the opt-in news alert monitor |
 | `/api/colab/jobs/news_digest` | `POST` | Manual News & Earnings Digest job; options `max_llm_tickers` (1–80), `lookback_hours` (6–168), `universe_size` (10–800), `llm_model_id` (allowlisted) |
 | `/api/analytics` · `/backtest` · `/execution` · `/calendar` | `GET` | Deterministic regime, backtest, execution risk & macro calendar payloads |
+| `/api/analytics/bond_stress` | `GET` | Rates + Credit Stress: 20-day change in the 10Y Treasury yield (`DGS10`) vs the High Yield OAS (`BAMLH0A0HYM2`) from FRED; `CALM` / `WATCH` / `WARNING` / `UNAVAILABLE` (informational only) |
 | `/api/analytics/sec/{ticker}` · `/peak/{ticker}` | `GET` | SEC 72h dilution radar & 60d intraday peak prediction for ticker |
 | `/api/calibration/export` · `/import` · `/status` | `GET` / `POST` | Export zero-secret bundle, import offline calibration JSON, or inspect status |
 | `/api/colab/status` | `GET` | Transport readiness, startup/manual pipeline progress & artifact freshness |
