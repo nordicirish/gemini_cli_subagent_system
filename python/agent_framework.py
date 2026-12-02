@@ -1038,7 +1038,83 @@ def _extract_function_calls_from_text(text: str) -> List[SimpleNamespace]:
     return []
 
 
+_KB_MARKER = "--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---"
+_RULES_COMPACTED_NOTE = "[Note: Static rules.md compacted to fit CLI stdin budget"
+_RULES_OMITTED_NOTE = "[Static rules.md omitted from inline prompt"
+
+
+def describe_prompt_budget(system_instruction: str, prompt: str, final_prompt: str, max_bytes: int) -> Dict[str, Any]:
+    """Byte accounting for one bounded prompt (S0 measurement; read-only, no behaviour change).
+
+    rules_mode: none (no rules attached) | full | compacted | omitted | dropped.
+    """
+    si = system_instruction or ""
+    kb_idx = si.find(_KB_MARKER)
+    if kb_idx == -1:
+        rules_bytes, instr_bytes = 0, len(si.encode("utf-8"))
+    else:
+        tool_positions = [si.find(m, kb_idx) for m in ("\n\nAvailable Tools:\n", "\n\nIf you need to query subagents or execute tools,")]
+        tools_idx = min([p for p in tool_positions if p != -1] or [len(si)])
+        rules_bytes = len(si[kb_idx + len(_KB_MARKER):tools_idx].encode("utf-8"))
+        instr_bytes = len(si.encode("utf-8")) - rules_bytes
+    if kb_idx == -1:
+        mode = "none"
+    elif _RULES_OMITTED_NOTE in final_prompt:
+        mode = "omitted"
+    elif _RULES_COMPACTED_NOTE in final_prompt:
+        mode = "compacted"
+    elif _KB_MARKER not in final_prompt:
+        mode = "dropped"
+    else:
+        mode = "full"
+    return {
+        "max_bytes": max_bytes,
+        "final_bytes": len(final_prompt.encode("utf-8")),
+        "instruction_bytes": instr_bytes,
+        "rules_bytes": rules_bytes,
+        "prompt_bytes": len((prompt or "").encode("utf-8")),
+        "rules_mode": mode,
+    }
+
+
+def describe_data_packet(packet: Any) -> Dict[str, int]:
+    """Compact-JSON byte size per top-level DATA_PACKET key, plus precomputed_analytics sub-keys (S0 measurement)."""
+    def _size(obj: Any) -> int:
+        return len(json.dumps(obj, separators=(",", ":"), default=str).encode("utf-8"))
+
+    sizes: Dict[str, int] = {}
+    if not isinstance(packet, dict):
+        return sizes
+    sizes["total"] = _size(packet)
+    for key, val in packet.items():
+        sizes[str(key)] = _size(val)
+    analytics = packet.get("precomputed_analytics")
+    if isinstance(analytics, dict):
+        for key, val in analytics.items():
+            sizes[f"precomputed_analytics.{key}"] = _size(val)
+    return sizes
+
+
 def _build_bounded_prompt(
+    analytical_output_instruction: str,
+    system_instruction: str,
+    prompt: str,
+    max_bytes: int = MAX_AGY_STDIN_BYTES,
+) -> str:
+    """Builds the bounded CLI prompt and logs a one-line [PromptBudget] byte breakdown (S0 measurement)."""
+    final = _build_bounded_prompt_unlogged(analytical_output_instruction, system_instruction, prompt, max_bytes)
+    try:
+        b = describe_prompt_budget(system_instruction, prompt, final, max_bytes)
+        llm_logger.info(
+            "[PromptBudget] final=%d max=%d instruction=%d rules=%d prompt=%d rules_mode=%s",
+            b["final_bytes"], b["max_bytes"], b["instruction_bytes"], b["rules_bytes"], b["prompt_bytes"], b["rules_mode"],
+        )
+    except Exception:  # measurement must never break a Council turn
+        pass
+    return final
+
+
+def _build_bounded_prompt_unlogged(
     analytical_output_instruction: str,
     system_instruction: str,
     prompt: str,

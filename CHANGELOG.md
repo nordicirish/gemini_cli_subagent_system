@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Diagnostics: S0 prompt-budget measurement (`python/agent_framework.py`, `python/web_server.py`)
+- Every Council CLI call now logs `[PromptBudget] final= max= instruction= rules= prompt= rules_mode=` to `logs/gem_handshakes.log`, where `rules_mode` is `full`, `compacted`, `omitted`, `dropped` or `none`. Every chat turn logs `[DataPacket] total=…` with the size of each section, largest first, including the `precomputed_analytics.*` sub-keys. The logging cannot break a turn, and the prompt that is sent is unchanged.
+- Measured: `agy.exe` delivers stdin intact up to 190,039 bytes and silently drops the end at 196,073 bytes or more (likely a 192 KiB buffer; exit code stays 0). The same holds on `hydrogen-low` and `hydrogen-high`. Today's `MAX_AGY_STDIN_BYTES = 90_000` leaves no room for rules: all 19 logged orchestrator turns omitted `rules.md`.
+- Tests: `tests/test_prompt_budget.py`.
+
 ### Fix: `rules.md` registries back in sync, plus a new Amendment Registry (`gem_trading_rules/rules.md`, `python/improvement_proposals.py`)
 - 47 registry links pointed at anchors that did not exist. Mandates and ENH_89/90/91/93 now carry the short anchor (`mandate_01`, …) next to their existing long one. ENH_36, 41, 78–81 and 95–97 got anchors. ENH_82's lost heading is restored above its orphaned Logic line. MANDATE_07 has no rule text anywhere, so its registry entry is kept without a dead link and marked as registry-only.
 - New `## Amendment Registry` (between the Mandate and Engine registries) lists A-1–A-3, each with an `amendment_a_N` anchor. `build_rules_with_amendment()` now adds the anchor and the registry entry for every future amendment applied from the Review Engine. No rule text changed.

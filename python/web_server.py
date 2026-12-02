@@ -1092,6 +1092,14 @@ def chat_endpoint(req: ChatRequest):
                     except Exception as intraday_err:
                         framework.log(f"[Intraday] Optional 1m summary skipped: {intraday_err}")
                 data_packet_json = json.dumps(_normalize_for_json(data_packet), separators=(",", ":"), default=str)
+                try:  # S0 measurement: per-section DATA_PACKET bytes, largest first
+                    sizes = agent_framework.describe_data_packet(json.loads(data_packet_json))
+                    ranked = sorted(((k, v) for k, v in sizes.items() if k != "total"), key=lambda kv: -kv[1])
+                    agent_framework.llm_logger.info(
+                        "[DataPacket] total=%d %s", sizes.get("total", 0), " ".join(f"{k}={v}" for k, v in ranked[:14])
+                    )
+                except Exception:
+                    pass
                 auto_data_block = load_data_packet_injection_prompt(data_packet_json)
                 snapshot_fp = agent_framework.build_snapshot_fingerprint(
                     slim_tickers, slim_ssot, live_state.get("status", "UNKNOWN")
