@@ -7959,6 +7959,11 @@ def run_daemon():
                 )
 
 if __name__ == "__main__":
+    try:
+        from agent_framework import enable_handshake_file_logging
+        enable_handshake_file_logging()
+    except Exception as _log_err:  # logging must never stop the data server
+        print(f"[Warning] Handshake log unavailable: {_log_err}")
     if not os.path.exists("static"):
         os.makedirs("static")
     app.mount("/", StaticFiles(directory="static", html=True), name="static")

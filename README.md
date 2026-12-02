@@ -173,7 +173,6 @@ Heavy cross-sectional and NLP computations can run on Colab GPUs via **Model Con
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/chat` | `POST` | Council deliberation; returns the final answer (stages execution payloads as proposals) |
-| `/api/chat/stream/{turn_id}` | `GET` | SSE live draft of the orchestrator's text for one turn (`round` / `delta` / `done`; display only, never parsed or persisted) |
 | `/api/cancel_chat` | `POST` | Cancel active Council generation turn |
 | `/api/reset_chat` | `POST` | Reset active chat session history |
 | `/api/review` | `POST` | Read-only Post-Trade Review audit against decision log |

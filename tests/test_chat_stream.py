@@ -1,8 +1,7 @@
 """
-S5a live Council draft: agy stream-json parsing, the streaming subprocess reader, run_prompt's
-streaming mode (final text identical to agy's result), the per-turn hub, orchestrator-only sinks,
-and the GET /api/chat/stream/{turn_id} SSE endpoint. The stream is display-only; POST /api/chat
-remains the authoritative answer.
+agy stream-json support kept in the runner after the dashboard live draft was removed: line parsing,
+the streaming subprocess reader, run_prompt's streaming mode (final text identical to agy's result),
+orchestrator-only stream sinks, and the isolated agy working directory.
 """
 
 import asyncio
@@ -16,7 +15,6 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 import agent_framework as af  # noqa: E402
-from chat_stream import ChatStreamHub, valid_turn_id  # noqa: E402
 
 
 def _line(obj):
@@ -200,59 +198,6 @@ class TestSessionStreamSink(unittest.TestCase):
         s.stream_sink = None
         s.send_message("task")
         self.assertNotIn("on_text_delta", runner.run_prompt.call_args.kwargs)
-
-
-class TestChatStreamHub(unittest.TestCase):
-    def test_turn_id_validation(self):
-        self.assertTrue(valid_turn_id("turn-1764700000000-3-ab12cd"))
-        for bad in ("", "../etc", "a b", "x" * 101, None, 5):
-            self.assertFalse(valid_turn_id(bad), bad)
-
-    def test_backlog_live_events_and_done(self):
-        hub = ChatStreamHub()
-
-        async def scenario():
-            hub.publish("t1", {"type": "round", "round": 1})
-            hub.publish("t1", {"type": "delta", "text": "early"})
-            queue, backlog = hub.subscribe("t1")
-            hub.publish("t1", {"type": "delta", "text": "late"})
-            hub.finish("t1")
-            live = [await asyncio.wait_for(queue.get(), 1), await asyncio.wait_for(queue.get(), 1)]
-            return backlog, live
-
-        backlog, live = asyncio.run(scenario())
-        self.assertEqual([e.get("text") for e in backlog], [None, "early"])
-        self.assertEqual(live, [{"type": "delta", "text": "late"}, {"type": "done"}])
-        hub.publish("t1", {"type": "delta", "text": "after done"})
-        self.assertEqual(hub.snapshot("t1")[-1], {"type": "done"})
-
-    def test_ignores_invalid_ids_and_empty_deltas_and_evicts_old_turns(self):
-        hub = ChatStreamHub(max_turns=2)
-        hub.publish("bad id", {"type": "delta", "text": "x"})
-        self.assertIsNone(hub.snapshot("bad id"))
-        hub.publish("a", {"type": "delta", "text": ""})
-        self.assertEqual(hub.snapshot("a"), [])
-        hub.publish("b", {"type": "delta", "text": "b"})
-        hub.publish("c", {"type": "delta", "text": "c"})
-        self.assertIsNone(hub.snapshot("a"))
-
-
-class TestChatStreamEndpoint(unittest.TestCase):
-    def test_sse_replays_finished_turn_and_rejects_bad_ids(self):
-        from fastapi.testclient import TestClient
-        import web_server
-
-        tid = "turn-test-sse-1"
-        web_server.CHAT_STREAM_HUB.publish(tid, {"type": "round", "round": 1})
-        web_server.CHAT_STREAM_HUB.publish(tid, {"type": "delta", "text": "Draft <b>text</b>"})
-        web_server.CHAT_STREAM_HUB.finish(tid)
-        client = TestClient(web_server.app)
-        res = client.get(f"/api/chat/stream/{tid}")
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.headers["content-type"].startswith("text/event-stream"))
-        events = [json.loads(line[6:]) for line in res.text.splitlines() if line.startswith("data: ")]
-        self.assertEqual(events, [{"type": "round", "round": 1}, {"type": "delta", "text": "Draft <b>text</b>"}, {"type": "done"}])
-        self.assertEqual(client.get("/api/chat/stream/bad%20id").status_code, 422)
 
 
 if __name__ == "__main__":

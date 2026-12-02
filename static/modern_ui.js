@@ -32,6 +32,23 @@ function sanitizeChatHtml(html) {
     return DOMPurify.sanitize(html, CHAT_SANITIZE_CONFIG);
 }
 
+// Display-only safety net: drop parenthetical groups made only of internal rule IDs, e.g.
+// "(ENH_47 / ENH_259)", "(`MANDATE_20` / `ENH_57`)", "(A-3)", "(per L-244)". Fenced code is left untouched
+// and the stored raw reply (decision log, history) keeps the IDs.
+const _RULE_ID_SRC = String.raw`\x60?(?:(?:ENH|MANDATE|PROTOCOL|PROC|GATE|ROM)(?:[_-][A-Z0-9]+)+|L-\d+|A-\d+)\x60?`;
+const _RULE_GROUP_RE = new RegExp(
+    String.raw`[ \t]*\((?:\s*(?:per|see|amendment)\s+)?` + _RULE_ID_SRC
+    + String.raw`(?:\s*(?:\/|,|&|\+|and|or|·)\s*(?:amendment\s+)?` + _RULE_ID_SRC + String.raw`)*\s*\)`,
+    'gi'
+);
+function stripRuleReferences(text) {
+    return String(text ?? '')
+        .split(/(```[\s\S]*?```)/)
+        .map((part, i) => (i % 2 === 1 ? part : part.replace(_RULE_GROUP_RE, '')))
+        .join('');
+}
+window.stripRuleReferences = stripRuleReferences;
+
 function renderSanitizedMarkdown(el, text) {
     if (typeof DOMPurify === 'undefined' || typeof DOMPurify.sanitize !== 'function' || typeof marked === 'undefined') {
         el.textContent = text;
@@ -1049,7 +1066,7 @@ const ModernChat = {
         }
 
         if (role === 'ai') {
-            renderSanitizedMarkdown(msgDiv, text);
+            renderSanitizedMarkdown(msgDiv, stripRuleReferences(text));
             this.enhanceAiMessageStructure(msgDiv, model);
 
             // The server strips SSoT EXECUTION_PAYLOAD JSON from replies; also drop the collapsible
@@ -1542,63 +1559,7 @@ const ModernChat = {
         };
     },
 
-    // --- S5a: live draft of the Council's answer (display only; the POST /api/chat reply stays authoritative) ---
-    _openTurnStream(turnId, msgDiv) {
-        if (typeof window.EventSource !== 'function' || !turnId || !msgDiv) return;
-        this._closeTurnStream(turnId);
-        const draft = document.createElement('div');
-        draft.className = 'chat-stream-draft';
-        draft.hidden = true;
-        msgDiv.appendChild(draft);
-        let roundText = '';
-        let round = 0;
-        const render = () => {
-            const trimmed = roundText.trim();
-            const looksLikeToolCall = /^(```json|\{)/.test(trimmed) && trimmed.includes('function_calls');
-            draft.hidden = !trimmed;
-            draft.textContent = looksLikeToolCall
-                ? `🛠 Round ${round}: the Council is calling its tools…`
-                : (round > 1 ? `Round ${round} draft:\n` : 'Draft (final answer replaces this):\n') + roundText;
-            if (this.messages) this.messages.scrollTop = this.messages.scrollHeight;
-        };
-        let es;
-        try {
-            es = new EventSource(`/api/chat/stream/${encodeURIComponent(turnId)}`);
-        } catch (_) {
-            draft.remove();
-            return;
-        }
-        es.onmessage = (event) => {
-            let data;
-            try { data = JSON.parse(event.data); } catch (_) { return; }
-            if (!data || typeof data !== 'object') return;
-            if (data.type === 'round') {
-                round = Number(data.round) || round + 1;
-                roundText = '';
-                render();
-            } else if (data.type === 'delta' && typeof data.text === 'string') {
-                roundText += data.text;
-                render();
-            } else if (data.type === 'done') {
-                this._closeTurnStream(turnId);
-            }
-        };
-        es.onerror = () => this._closeTurnStream(turnId);
-        this._turnStreams = this._turnStreams || {};
-        this._turnStreams[turnId] = es;
-    },
-
-    _closeTurnStream(turnId = null) {
-        const streams = this._turnStreams || {};
-        for (const id of Object.keys(streams)) {
-            if (turnId && id !== turnId) continue;
-            try { streams[id].close(); } catch (_) {}
-            delete streams[id];
-        }
-    },
-
     _cleanupPendingTurnUI(thinkingId = null, turnId = null) {
-        this._closeTurnStream(turnId);
         const targetId = thinkingId || this.currentThinkingId;
         if (targetId) {
             const tMsg = document.getElementById(targetId);
@@ -1743,7 +1704,6 @@ const ModernChat = {
         msgDiv.appendChild(logText);
         this.messages.appendChild(msgDiv);
         this.messages.scrollTop = this.messages.scrollHeight;
-        this._openTurnStream(turnId, msgDiv);
 
         this.input.disabled = true;
         this.sendBtn.style.display = 'none';

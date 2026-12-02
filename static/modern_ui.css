@@ -286,9 +286,6 @@
     transform: translateY(1px);
 }
 .thinking-msg { font-style: italic; color: var(--accent-blue) !important; animation: pulse 1.5s infinite; } @keyframes pulse { 0% { opacity: 0.4; } 50% { opacity: 1; } 100% { opacity: 0.4; } }
-/* S5a live Council draft: steady (no pulse) once text is streaming; plain text, replaced by the final answer */
-.thinking-msg:has(.chat-stream-draft:not([hidden])) { animation: none; opacity: 1; }
-.chat-stream-draft { margin-top: 8px; padding: 8px 10px; border-left: 2px solid rgba(88, 166, 255, 0.45); background: rgba(88, 166, 255, 0.06); border-radius: 4px; font-style: normal; font-size: var(--text-sm, 0.85rem); line-height: 1.45; color: var(--text-secondary, #c9d1d9); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
 
 /* Owner-approved portfolio proposals */
 .proposal-card {

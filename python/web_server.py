@@ -89,7 +89,6 @@ except ImportError:
 
 import fx_rates
 import bond_stress
-from chat_stream import CHAT_STREAM_HUB, valid_turn_id as _valid_stream_turn_id
 from portfolio_proposals import (
     PROPOSAL_STORE,
     ProposalConflictError,
@@ -1205,11 +1204,6 @@ def chat_endpoint(req: ChatRequest):
                 "market_snapshot_json": prehydration_json,
                 "council_mode": "quick" if is_quick_mode else "full",
             })
-            # S5a: live display-only draft of the orchestrator's text for GET /api/chat/stream/{turn_id}
-            stream_attached = _valid_stream_turn_id(turn_id) and hasattr(session, "stream_sink")
-            if stream_attached:
-                session.stream_sink = CHAT_STREAM_HUB.sink_for(turn_id)
-                session._stream_round = 0
             try:
                 dispatch_kwargs = {
                     "session": session,
@@ -1225,8 +1219,6 @@ def chat_endpoint(req: ChatRequest):
                 dispatch_res = GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session(**dispatch_kwargs)
             finally:
                 agent_framework.reset_active_council_context(council_ctx_token)
-                if stream_attached:
-                    session.stream_sink = None
 
             if dispatch_res.get("status") == "cancelled":
                 return {
@@ -1487,44 +1479,6 @@ def chat_endpoint(req: ChatRequest):
                 _precancelled_turn_ids.pop(turn_id, None)
                 if turn_id not in _completed_turn_ids:
                     _completed_turn_ids.append(turn_id)
-            CHAT_STREAM_HUB.finish(turn_id)
-
-
-CHAT_STREAM_KEEPALIVE_SECONDS = 15
-CHAT_STREAM_MAX_SECONDS = 30 * 60
-
-
-@app.get("/api/chat/stream/{turn_id}")
-async def chat_stream_endpoint(turn_id: str):
-    """SSE: live display-only draft of the Council orchestrator's text for one chat turn (S5a).
-
-    Subscribe before POST /api/chat with the same turn_id. Events are JSON: round / delta / done.
-    The final answer still comes from POST /api/chat; nothing here is parsed or persisted.
-    """
-    if not _valid_stream_turn_id(turn_id):
-        return JSONResponse({"status": "error", "detail": "Invalid turn_id."}, status_code=422)
-    queue, backlog = CHAT_STREAM_HUB.subscribe(turn_id)
-
-    async def event_generator():
-        deadline = asyncio.get_running_loop().time() + CHAT_STREAM_MAX_SECONDS
-        try:
-            for event in backlog:
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-                if event.get("type") == "done":
-                    return
-            while asyncio.get_running_loop().time() < deadline:
-                try:
-                    event = await asyncio.wait_for(queue.get(), timeout=CHAT_STREAM_KEEPALIVE_SECONDS)
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-                    continue
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-                if event.get("type") == "done":
-                    return
-        finally:
-            CHAT_STREAM_HUB.unsubscribe(turn_id, queue)
-
-    return StreamingResponse(event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 def _refresh_live_portfolio_state() -> None:
@@ -3035,6 +2989,7 @@ async def set_static_html_no_cache(request: Request, call_next):
 
 # --- MOUNT STATIC AND RUN ---
 def main() -> int:
+    agent_framework.enable_handshake_file_logging()
     if not os.path.exists("static"):
         os.makedirs("static")
     app.mount("/", StaticFiles(directory="static", html=True), name="static")

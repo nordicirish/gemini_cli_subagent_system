@@ -1744,6 +1744,15 @@ def format_ny_timestamp(dt: datetime.datetime) -> str:
     return dt.astimezone(NEW_YORK_TZ).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+# Presentation rule for the orchestrator's user-facing report (app framing, not a trading rule):
+# internal rule IDs stay machine-readable inside the EXECUTION_PAYLOAD only.
+USER_FACING_RULE_ID_INSTRUCTION = (
+    "In the Markdown report shown to the user, never cite internal rule IDs or codes "
+    "(e.g. ENH_47, MANDATE_06, L-244, A-3, GATE_REG_01, ROM_01); "
+    "describe the rule or signal in plain English instead (e.g. 'the pre-payrolls macro shield'). "
+    "Rule IDs belong only inside the EXECUTION_PAYLOAD JSON."
+)
+
 # S5b: start a fresh orchestrator conversation beyond these limits (context growth / stale context).
 CONVERSATION_MAX_INPUT_TOKENS = 300_000
 CONVERSATION_MAX_AGE_SECONDS = 2 * 3600
@@ -1891,7 +1900,8 @@ class AntigravityChatSession:
         closing_instruction = (
             "Otherwise, output your synthesized text analysis directly."
             if self.is_subagent
-            else "Otherwise, output the complete single-pass Markdown analysis followed by the single valid ```json EXECUTION_PAYLOAD ``` block."
+            else "Otherwise, output the complete single-pass Markdown analysis followed by the single valid ```json EXECUTION_PAYLOAD ``` block.\n"
+            + USER_FACING_RULE_ID_INSTRUCTION
         )
 
         full_sys = (
@@ -1930,7 +1940,9 @@ class AntigravityChatSession:
             delta_input = (
                 _render_message_text(message)
                 + "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
-                + ("or your synthesized analysis.]" if self.is_subagent else "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block.]")
+                + ("or your synthesized analysis.]" if self.is_subagent else
+                   "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
+                   + USER_FACING_RULE_ID_INSTRUCTION + "]")
             )
         resp = self._call_agy(user_input, full_sys, delta_input, extra)
 
@@ -2090,29 +2102,33 @@ class AntigravityChatSession:
 # ---------------------------------------------------------------------------
 # Rolling LLM Handshake Logger (5 Days Rolling)
 # ---------------------------------------------------------------------------
-os.makedirs("logs", exist_ok=True)
 handshake_log_file = os.path.join("logs", "gem_handshakes.log")
-
-# Configure a file handler rotating daily, keeping 5 backups
-handshake_handler = TimedRotatingFileHandler(
-    handshake_log_file,
-    when="D",
-    interval=1,
-    backupCount=5,
-    encoding="utf-8"
-)
-handshake_handler.setLevel(logging.INFO)
-handshake_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-handshake_handler.setFormatter(handshake_formatter)
 
 llm_logger = logging.getLogger("gem_handshakes")
 llm_logger.setLevel(logging.INFO)
-# Clear existing handlers to prevent duplicate logs on reload
-if llm_logger.hasHandlers():
-    llm_logger.handlers.clear()
-llm_logger.addHandler(handshake_handler)
 # Prevent propagation to parent loggers to avoid flooding console
 llm_logger.propagate = False
+# Importing the framework attaches no file handler: only runtime entry points (web_server.main,
+# main.main, fetch_stocks __main__) call enable_handshake_file_logging() at startup. Code that merely
+# imports this module (unit tests, tools) therefore never writes to the real logs/gem_handshakes.log.
+if not llm_logger.handlers:
+    llm_logger.addHandler(logging.NullHandler())
+
+
+def enable_handshake_file_logging(log_file: str = handshake_log_file) -> logging.Handler:
+    """Attach the daily-rotating handshake log file (5 backups) to `gem_handshakes`. Idempotent."""
+    target = os.path.abspath(log_file)
+    for handler in llm_logger.handlers:
+        if isinstance(handler, TimedRotatingFileHandler) and os.path.abspath(getattr(handler, "baseFilename", "")) == target:
+            return handler
+    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+    handler = TimedRotatingFileHandler(target, when="D", interval=1, backupCount=5, encoding="utf-8")
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+    for existing in [h for h in llm_logger.handlers if isinstance(h, logging.NullHandler)]:
+        llm_logger.removeHandler(existing)
+    llm_logger.addHandler(handler)
+    return handler
 
 # ---------------------------------------------------------------------------
 # Model definitions — Antigravity Native Engine

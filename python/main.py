@@ -61,6 +61,7 @@ def initialize_context_files():
 
 def main():
     print("Initializing GEM Trading CLI Subagent System...")
+    agent_framework.enable_handshake_file_logging()
     initialize_context_files()
 
     from tool_registry import GLOBAL_OWNER_APPROVAL
