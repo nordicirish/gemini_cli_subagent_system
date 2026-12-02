@@ -863,7 +863,7 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         )
 
     def test_rs1_rs3_rs4_compacted_rules_preserve_core_thresholds_and_modern_tiers(self):
-        """Compacted rules.md retains System Thresholds & core gates and removes stale model references."""
+        """Core rules.md (S1 split) survives compaction whole and carries no stale model references."""
         from pathlib import Path
 
         repo_root = Path(__file__).resolve().parent.parent
@@ -871,18 +871,28 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         compacted = agent_framework._compact_rules_for_budget(rules_text, 60_000)
 
         for required in (
+            "## Enh Xx Registry",
+            "## Mandate Registry",
+            "## Amendment Registry",
+            "## Engine Registry",
             "## System Thresholds",
             "## Global Logic Gates",
-            "## Anti Hallucination Core",
-            "## Tool Supremacy Hierarchy",
-            "## Score Protocol",
+            "## Risk & Liquidity Parameters",
+            "## Owner-Approved Amendments",
             "GLOBAL_ALPHA_FRICTION_HURDLE",
             "VOLATILITY_REGIME_TELEMETRY",
         ):
             self.assertIn(required, compacted, f"Compacted rules missing {required}")
+        # The whole core fits 60 KB: nothing is cut, only re-ordered by priority.
+        self.assertGreaterEqual(len(compacted), len(rules_text.rstrip()))
+
+        reference = (repo_root / "gem_trading_rules" / "rules_reference.md").read_text(encoding="utf-8")
+        for moved in ("## Anti Hallucination Core", "## Tool Supremacy Hierarchy", "## Score Protocol"):
+            self.assertIn(moved, reference, f"{moved} should live in rules_reference.md")
 
         for rel_path in (
             "gem_trading_rules/rules.md",
+            "gem_trading_rules/rules_reference.md",
             "engine_instructions/terminal.md",
             "engine_instructions/context_engine.md",
         ):

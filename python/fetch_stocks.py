@@ -528,6 +528,16 @@ def _epoch_to_utc_iso8601(raw_ts: Any) -> Optional[str]:
             return None
     return None
 
+def _read_scout_rules_text() -> str:
+    """Core rules.md followed by rules_reference.md (MANDATE_11 and the Anti Hallucination Core live in the reference)."""
+    parts = []
+    for path in ("gem_trading_rules/rules.md", "gem_trading_rules/rules_reference.md"):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                parts.append(fh.read())
+    return "\n".join(parts)
+
+
 def _execute_scout_discovery_raw(category: str, cancel_check: Optional[Callable[[], bool]] = None) -> list:
     """
     Executes a dynamic scout discovery query via Antigravity Agent.
@@ -566,43 +576,41 @@ def _execute_scout_discovery_raw(category: str, cancel_check: Optional[Callable[
 
     rules_content = ""
     try:
-        rules_path = "gem_trading_rules/rules.md"
-        if os.path.exists(rules_path):
-            with open(rules_path, "r", encoding="utf-8") as rf:
-                rules_text = rf.read()
-                subset = []
-                m11_start = rules_text.find("MANDATE_11_RESEARCH_SYNC")
-                if m11_start == -1:
-                    m11_start = rules_text.find("MANDATE_11")
-                if m11_start != -1:
-                    line_start = rules_text.rfind("\n", 0, m11_start)
-                    if line_start == -1: line_start = 0
-                    next_header = len(rules_text)
-                    for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
-                        pos = rules_text.find(pattern, m11_start)
-                        if pos != -1 and pos < next_header:
-                            next_header = pos
-                    subset.append(rules_text[line_start:next_header].strip())
+        rules_text = _read_scout_rules_text()
+        if rules_text:
+            subset = []
+            m11_start = rules_text.find("MANDATE_11_RESEARCH_SYNC")
+            if m11_start == -1:
+                m11_start = rules_text.find("MANDATE_11")
+            if m11_start != -1:
+                line_start = rules_text.rfind("\n", 0, m11_start)
+                if line_start == -1: line_start = 0
+                next_header = len(rules_text)
+                for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
+                    pos = rules_text.find(pattern, m11_start)
+                    if pos != -1 and pos < next_header:
+                        next_header = pos
+                subset.append(rules_text[line_start:next_header].strip())
 
-                anti_start = rules_text.lower().find("anti hallucination core")
-                if anti_start == -1:
-                    anti_start = rules_text.lower().find("anti-hallucination core")
-                if anti_start != -1:
-                    line_start = rules_text.rfind("\n", 0, anti_start)
-                    if line_start == -1: line_start = 0
-                    next_header = len(rules_text)
-                    for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
-                        pos = rules_text.lower().find(pattern, anti_start)
-                        if pos != -1 and pos < next_header:
-                            next_header = pos
-                    subset.append(rules_text[line_start:next_header].strip())
+            anti_start = rules_text.lower().find("anti hallucination core")
+            if anti_start == -1:
+                anti_start = rules_text.lower().find("anti-hallucination core")
+            if anti_start != -1:
+                line_start = rules_text.rfind("\n", 0, anti_start)
+                if line_start == -1: line_start = 0
+                next_header = len(rules_text)
+                for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
+                    pos = rules_text.lower().find(pattern, anti_start)
+                    if pos != -1 and pos < next_header:
+                        next_header = pos
+                subset.append(rules_text[line_start:next_header].strip())
 
-                if subset:
-                    rules_content = "\n\n".join(subset)
-                else:
-                    rules_content = "\n".join(rules_text.splitlines()[:200])
+            if subset:
+                rules_content = "\n\n".join(subset)
+            else:
+                rules_content = "\n".join(rules_text.splitlines()[:200])
     except Exception as e:
-        print(f"[Warning] Failed to load rules.md for scout prompt: {e}")
+        print(f"[Warning] Failed to load rules for scout prompt: {e}")
 
     prompt = (
         f"{prompt}\n\n"

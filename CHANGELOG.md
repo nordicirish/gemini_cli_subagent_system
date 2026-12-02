@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Refactor: S1 — `rules.md` split into an always-loaded core and `rules_reference.md` (`gem_trading_rules/`, `python/fetch_stocks.py`)
+- `rules.md` (42.5 KB) is now the core that goes into Council prompts: the Enh / Mandate / Amendment / Engine registries, Global Logic Gates, System Thresholds, Risk & Liquidity Parameters and Owner-Approved Amendments. The other 28 sections (156 KB of full rule text) moved word for word, in their original order, to the new `rules_reference.md`.
+- The split was verified mechanically: undoing the cross-file link prefixes reproduces every original section byte for byte. 173 registry and body links now point at `rules_reference.md#…`, and 5 reference links point back to `rules.md#…`. A duplicate `mandate_43` anchor (MANDATE_43 is written out twice) was renamed to `mandate_43_behavioral_guardrails` on the Behavioral Guardrails copy. The rule text is unchanged.
+- The stock-scout prompt now reads both files, and its extracted MANDATE_11 and Anti Hallucination Core text is identical to before. Review Engine amendments, `tools.update_rules()` and the Council loader keep using `rules.md`.
+- `tests/test_rules_registry.py` now enforces the exact core section list, no section or anchor in both files, a core size below 48 KB, and every link resolving in the file it names (GitHub heading slugs included). The compaction test in `tests/test_agent_framework.py` now checks that the whole core survives.
+- Not yet effective in Council prompts: the 90 KB stdin cap still drops rules on real turns until S3. The Council cannot read `rules_reference.md` until the S2 `lookup_rule` tool.
+
 ### Diagnostics: S0 prompt-budget measurement (`python/agent_framework.py`, `python/web_server.py`)
 - Every Council CLI call now logs `[PromptBudget] final= max= instruction= rules= prompt= rules_mode=` to `logs/gem_handshakes.log`, where `rules_mode` is `full`, `compacted`, `omitted`, `dropped` or `none`. Every chat turn logs `[DataPacket] total=…` with the size of each section, largest first, including the `precomputed_analytics.*` sub-keys. The logging cannot break a turn, and the prompt that is sent is unchanged.
 - Measured: `agy.exe` delivers stdin intact up to 190,039 bytes and silently drops the end at 196,073 bytes or more (likely a 192 KiB buffer; exit code stays 0). The same holds on `hydrogen-low` and `hydrogen-high`. Today's `MAX_AGY_STDIN_BYTES = 90_000` leaves no room for rules: all 19 logged orchestrator turns omitted `rules.md`.
