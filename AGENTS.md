@@ -14,6 +14,7 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 - **Allowed (read-only):** `git status --short`, `git rev-parse HEAD`, `git branch --show-current`, `git diff`, `git log`.
 - **Only on explicit Human Owner request:** `git add`, `git commit`, `git push` (never `--force`, never staging gitignored runtime or secret files).
 - **Never run autonomously:** `branch`, `checkout`, `switch`, `fetch`, `pull`, `merge`, `reset`, `rebase`, `cherry-pick`, `amend`, `rm`, worktree creation. Leave the diff in the working tree and supply a commit message.
+- **Branch lifecycle:** delete branches (and remove their worktrees, if any) once merged into `main` — include cleanup commands in merge closeout instructions or execute on explicit Human Owner request.
 
 ## 3. Protected Financial Assets (Protocol 06) — read-only to engineering agents
 - `engine_instructions/*.md`
@@ -42,7 +43,7 @@ Engineering agents (code, tests, docs, security, UI) and the Investment Council 
 | Security audit | `.\.venv\Scripts\python.exe scripts/audit_security.py` |
 | Regenerate agent manifests, rules, skills | `.\.venv\Scripts\python.exe scripts/sync_agent_manifests.py` (`--check` to verify) |
 | Dashboard JS tests | `npm run test:dashboard` ; `npm run test:sanitizer` |
-| Run the app | `.\.venv\Scripts\python.exe web_server.py` → `http://127.0.0.1:8000` (loopback only) |
+| Run the app | Always start from the `main` branch checkout (where `context/gem.db`, `cache/`, and `.venv` live — never from a feature branch/worktree): `.\.venv\Scripts\python.exe web_server.py` → `http://127.0.0.1:8000` (loopback only) |
 
 Scope-proportional routing (Protocol 05) is automated by `stage_gate.py`; heavy suites stay opt-in via `RUN_EXTENDED_TESTS=1`.
 
