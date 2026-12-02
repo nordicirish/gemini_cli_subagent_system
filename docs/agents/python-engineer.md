@@ -13,6 +13,6 @@
 - Run `.\.venv\Scripts\python.exe scripts/stage_gate.py --scoped` before reporting completion.
 
 ## Restrictions
-- **MUST NOT** modify Protected Financial Assets (`Protocol 06`: `engine_instructions/*.md`, `gem_trading_rules/rules.md`, `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`) or alter investment logic.
+- **MUST NOT** modify Protected Financial Assets (`Protocol 06`: `engine_instructions/*.md`, `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`) or alter investment logic. `gem_trading_rules/rules.md` may be edited only on explicit Owner request, keeping its ENH / Mandate registries in sync.
 - **MUST NOT** bypass `authorize_financial_mutation()`, relax CORS/loopback checks, or commit/push autonomously.
 - **MUST NOT** add production test seams or expand beyond the authorised stage file scope.

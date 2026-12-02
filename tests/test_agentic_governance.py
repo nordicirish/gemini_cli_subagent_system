@@ -229,17 +229,16 @@ class TestStageGateAndStopHook(unittest.TestCase):
             dirty_diff = stage_gate.check_protected_assets(tmp_root, [])
             self.assertFalse(dirty_diff["ok"])
 
-    def test_owner_applied_rules_amendment_is_exempt_but_any_other_edit_blocks(self):
-        sys.path.insert(0, str(ROOT / "python"))
-        from improvement_proposals import build_rules_with_amendment
-
+    def test_rules_md_is_editable_but_other_protected_assets_still_block(self):
+        """Owner decision 2026-12-02: rules.md is no longer a Protocol 06 protected asset."""
+        self.assertNotIn("gem_trading_rules/rules.md", stage_gate.PROTECTED_FINANCIAL_ASSETS)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             (tmp_root / "gem_trading_rules").mkdir()
-            (tmp_root / "context").mkdir()
+            (tmp_root / "engine_instructions").mkdir()
             rules = tmp_root / "gem_trading_rules" / "rules.md"
-            base = "# Rules\n\n## Section\n- Existing rule.\n"
-            rules.write_text(base, encoding="utf-8")
+            rules.write_text("# Rules\n- Existing rule.\n", encoding="utf-8")
+            (tmp_root / "engine_instructions" / "x.md").write_text("# x\n", encoding="utf-8")
             for args in (
                 ["git", "init"],
                 ["git", "config", "user.email", "test@example.com"],
@@ -250,47 +249,12 @@ class TestStageGateAndStopHook(unittest.TestCase):
             ):
                 subprocess.run(args, cwd=str(tmp_root), check=True, capture_output=True, text=True)
 
-            record = {
-                "id": "imp-abc123", "kind": "rule", "status": "applied", "rule_id": "NEW_RULE", "action": "ADD",
-                "justification": "Duplicates inflate the sample.", "source": "Review Engine",
-                "applied_text": "Deduplicate decision_log entries.", "approved_at": "2026-12-01T21:00:00Z",
-                "amendment_id": "A-1",
-            }
-            store = tmp_root / "context" / "improvement_proposals.json"
-            amended = build_rules_with_amendment(base, record, record["applied_text"], record["approved_at"])
+            rules.write_text("# Rules\n- Existing rule, edited by an agent.\n", encoding="utf-8")
+            edited = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])
+            self.assertTrue(edited["ok"], edited)
+            self.assertEqual(edited["touched"], [])
 
-            # No approval record yet -> the change blocks.
-            rules.write_text(amended, encoding="utf-8")
-            blocked = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])
-            self.assertFalse(blocked["ok"])
-            self.assertEqual(blocked["touched"], ["gem_trading_rules/rules.md"])
-
-            # Exactly the owner-applied amendment -> exempt, reported, gate passes.
-            store.write_text(json.dumps({"proposals": [record]}), encoding="utf-8")
-            exempt = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])
-            self.assertTrue(exempt["ok"], exempt)
-            self.assertEqual(exempt["exempted"][0]["reason"], "owner-approved amendment(s) A-1")
-            summary = stage_gate._format_human_summary({
-                "mode": "scoped", "ok": True,
-                "git": {"branch": "main", "head": "x"}, "changed_files": ["gem_trading_rules/rules.md"],
-                "protected_assets": exempt, "artifact_hygiene": {"ok": True},
-                "governance": {"ok": True, "project_state_lines": 1, "project_state_limit": 150},
-                "commands": [],
-            })
-            self.assertIn("Protocol 06 Protected Assets: PASS", summary)
-            self.assertIn("[EXEMPT] gem_trading_rules/rules.md: owner-approved amendment(s) A-1", summary)
-
-            # Any extra edit on top of the amendment -> blocks again.
-            rules.write_text(amended.replace("- Existing rule.", "- Existing rule, weakened."), encoding="utf-8")
-            self.assertFalse(stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])["ok"])
-
-            # Amendment text that differs from what the owner approved -> blocks.
-            rules.write_text(amended.replace("Deduplicate decision_log entries.", "Ignore stop losses."), encoding="utf-8")
-            self.assertFalse(stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md"])["ok"])
-
-            # Other protected assets are never exempted.
-            rules.write_text(amended, encoding="utf-8")
-            (tmp_root / "engine_instructions").mkdir()
+            (tmp_root / "engine_instructions" / "x.md").write_text("# changed\n", encoding="utf-8")
             other = stage_gate.check_protected_assets(tmp_root, ["gem_trading_rules/rules.md", "engine_instructions/x.md"])
             self.assertFalse(other["ok"])
             self.assertEqual(other["touched"], ["engine_instructions/x.md"])
@@ -484,7 +448,6 @@ class TestPreToolGuardHook(unittest.TestCase):
 
     def test_file_writes_deny_protected_and_allow_lane_files(self):
         for rel in (
-            "gem_trading_rules/rules.md",
             "engine_instructions/terminal.md",
             "context/ssot.json",
             ".env",
@@ -495,8 +458,13 @@ class TestPreToolGuardHook(unittest.TestCase):
             for tool in ("edit_file", "write_file"):
                 self.assertEqual(self._ag(tool, {"Path": str(ROOT / rel)})["decision"], "deny", (tool, rel))
         self.assertEqual(self._ag("edit_file", {"Path": "context/config.json"})["decision"], "deny")
-        for rel in ("python/web_server.py", "static/app.js", "AGENTS.md", ".agents/hooks.json"):
+        for rel in ("python/web_server.py", "static/app.js", "AGENTS.md", ".agents/hooks.json",
+                    "gem_trading_rules/rules.md"):  # rules.md unprotected by Owner decision 2026-12-02
             self.assertEqual(self._ag("edit_file", {"Path": str(ROOT / rel)}), {"decision": "allow"}, rel)
+        self.assertEqual(self._ag("run_command", {"CommandLine": "Set-Content gem_trading_rules/rules.md x"}),
+                         {"decision": "allow"})
+        self.assertEqual(self._ag("run_command", {"CommandLine": "Set-Content engine_instructions/terminal.md x"})["decision"],
+                         "deny")
 
     def test_shell_commands_deny_destructive_ask_writes_allow_reads(self):
         for cmd in ("git push --force origin main", "git reset --hard HEAD", "git commit --amend",
@@ -515,7 +483,7 @@ class TestPreToolGuardHook(unittest.TestCase):
     def test_claude_code_payload_contract(self):
         blocked = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
             "hook_event_name": "PreToolUse", "cwd": str(ROOT),
-            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "gem_trading_rules" / "rules.md")},
+            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "engine_instructions" / "terminal.md")},
         }), repo_root=ROOT)
         self.assertEqual(blocked["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertEqual(blocked["hookSpecificOutput"]["hookEventName"], "PreToolUse")

@@ -32,8 +32,9 @@ WRITE_TOOL_NAMES = frozenset({
 SHELL_TOOL_NAMES = frozenset({"run_command", "Bash"})
 
 SECRET_BASENAMES = frozenset({".env", "credentials.json", "token.json"})
+# gem_trading_rules/rules.md is intentionally absent: Owner decision 2026-12-02 lets agents edit it
+# (and its registries) directly; the Owner reviews rule changes through the git diff.
 PROTECTED_EXACT_REL = frozenset({
-    "gem_trading_rules/rules.md",
     "context/ssot.json",
     "context/trade_lessons.json",
     "context/decision_log.json",
@@ -67,7 +68,7 @@ DENY_CMD_PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = (
     (re.compile(GIT_PREFIX + r"commit\b[^\n;|]*--amend\b", re.IGNORECASE),
      "`git commit --amend` is prohibited by GEM Git Policy."),
     (re.compile(r"\b(?:Set-Content|Add-Content|Out-File|Remove-Item)\b[^\n;|]*"
-                r"(?:gem_trading_rules[/\\]rules\.md|engine_instructions[/\\])", re.IGNORECASE),
+                r"engine_instructions[/\\]", re.IGNORECASE),
      "Shell mutation of Protocol 06 Protected Financial Assets is prohibited."),
 )
 ASK_CMD_PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = (

@@ -50,7 +50,6 @@ BANNED_USER_DOC_PATTERNS = (
 
 PROTECTED_FINANCIAL_ASSETS = (
     "engine_instructions/",
-    "gem_trading_rules/rules.md",
     "context/ssot.json",
     "context/trade_lessons.json",
     "context/decision_log.json",
@@ -127,91 +126,15 @@ def get_git_state(repo_root: Path) -> Dict[str, Any]:
     }
 
 
-RULES_PATH = "gem_trading_rules/rules.md"
-PROPOSAL_STORE_PATH = "context/improvement_proposals.json"
-_AMENDMENT_ID_RE = re.compile(r"^### \[AMENDMENT (A-\d+)\]", re.MULTILINE)
-
-
-def verify_owner_approved_rules_change(repo_root: Path) -> Tuple[bool, str]:
-    """True only if rules.md differs from HEAD by exactly the Owner-applied amendments.
-
-    The Owner's "Apply to rules.md" button (python/improvement_proposals.py) appends each
-    amendment with build_rules_with_amendment() and records the proposal as applied in
-    context/improvement_proposals.json. Replaying every applied amendment that HEAD does not
-    contain yet onto HEAD's rules.md must reproduce the working-tree file exactly (line endings
-    aside); any other edit, even one character, is not exempt.
-    """
-    head = _run(["git", "show", f"HEAD:{RULES_PATH}"], repo_root, timeout=15)
-    if head.returncode != 0:
-        return False, "rules.md is not in HEAD"
-    try:
-        work = (repo_root / RULES_PATH).read_text(encoding="utf-8")
-    except OSError as exc:
-        return False, f"rules.md unreadable: {exc}"
-
-    def _norm(text: str) -> str:
-        return text.replace("\r\n", "\n")
-
-    head_text, work_text = _norm(head.stdout), _norm(work)
-    if head_text == work_text:
-        return True, "unchanged"
-    try:
-        store = json.loads((repo_root / PROPOSAL_STORE_PATH).read_text(encoding="utf-8"))
-        proposals = store.get("proposals", []) if isinstance(store, dict) else []
-    except (OSError, ValueError):
-        return False, "no owner-approval record found"
-    present = set(_AMENDMENT_ID_RE.findall(head_text))
-    pending = []
-    for p in proposals:
-        aid = str((p or {}).get("amendment_id") or "")
-        if p.get("kind") == "rule" and p.get("status") == "applied" and re.fullmatch(r"A-\d+", aid) and aid not in present:
-            pending.append(p)
-    if not pending:
-        return False, "rules.md changed but no applied owner amendment explains it"
-    pending.sort(key=lambda p: int(str(p["amendment_id"])[2:]))
-
-    python_dir = str(repo_root / "python")
-    if python_dir not in sys.path:
-        sys.path.insert(0, python_dir)
-    try:
-        from improvement_proposals import build_rules_with_amendment
-    except Exception as exc:  # pragma: no cover - import failure means no exemption
-        return False, f"cannot load amendment builder: {exc}"
-
-    expected = head_text
-    for p in pending:
-        try:
-            expected = build_rules_with_amendment(expected, p, p["applied_text"], p["approved_at"])
-        except Exception as exc:
-            return False, f"cannot replay {p.get('amendment_id')}: {exc}"
-        if _AMENDMENT_ID_RE.findall(expected)[-1:] != [p["amendment_id"]]:
-            return False, f"amendment numbering mismatch at {p.get('amendment_id')}"
-    if _norm(expected) != work_text:
-        return False, "rules.md has edits beyond the owner-approved amendment(s)"
-    return True, "owner-approved amendment(s) " + ", ".join(p["amendment_id"] for p in pending)
-
-
 def check_protected_assets(repo_root: Path, changed_files: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Verify Protocol 06 Protected Financial Assets remain unmodified.
 
-    Exception: rules.md changes that are exactly the Owner's applied amendments (verified by
-    verify_owner_approved_rules_change) are reported as exempt instead of blocking.
+    gem_trading_rules/rules.md is not protected (Owner decision 2026-12-02): agents may edit it,
+    and the Owner reviews rule changes through the git diff.
     """
-    exempted: List[Dict[str, str]] = []
-    rules_changed = RULES_PATH in (changed_files or ()) or _run(
-        ["git", "diff", "--quiet", "HEAD", "--", RULES_PATH], repo_root, timeout=15
-    ).returncode != 0
-    if rules_changed:
-        ok_rules, reason = verify_owner_approved_rules_change(repo_root)
-        if ok_rules:
-            exempted.append({"path": RULES_PATH, "reason": reason})
-    exempt_paths = {e["path"] for e in exempted}
-    checked = [a for a in PROTECTED_FINANCIAL_ASSETS if a not in exempt_paths]
-    proc = _run(["git", "diff", "--exit-code", "--", *checked], repo_root, timeout=15)
+    proc = _run(["git", "diff", "--exit-code", "--", *PROTECTED_FINANCIAL_ASSETS], repo_root, timeout=15)
     touched: List[str] = []
     for rel in changed_files or ():
-        if rel in exempt_paths:
-            continue
         if rel in PROTECTED_FINANCIAL_ASSETS or rel.startswith("engine_instructions/"):
             touched.append(rel)
     ok = proc.returncode == 0 and not touched
@@ -219,7 +142,6 @@ def check_protected_assets(repo_root: Path, changed_files: Optional[Sequence[str
         "ok": ok,
         "exit_code": proc.returncode,
         "touched": sorted(set(touched)),
-        "exempted": exempted,
         "diff_summary": (proc.stdout or proc.stderr).strip()[:1000],
     }
 
@@ -598,9 +520,6 @@ def _format_human_summary(report: Dict[str, Any]) -> str:
         f"Governance & Size Ceilings: {'PASS' if report['governance']['ok'] else 'FAIL'} "
         f"(project-state.md: {report['governance']['project_state_lines']}/{report['governance']['project_state_limit']} lines)",
     ]
-    for ex in report["protected_assets"].get("exempted") or ():
-        if ex.get("reason") != "unchanged":
-            lines.append(f"  [EXEMPT] {ex['path']}: {ex['reason']} (verified against the owner-approval record)")
     if not report["protected_assets"]["ok"]:
         lines.append(f"  [BLOCKER] Protected assets touched: {report['protected_assets']['touched']}")
     if not report["artifact_hygiene"]["ok"]:

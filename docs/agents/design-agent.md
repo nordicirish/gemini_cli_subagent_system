@@ -17,7 +17,7 @@ When requested to propose UI/UX enhancements or new dashboard features, research
 
 ### 2. Inbound Pattern Sanitization & GEM Boundary Gate
 Every external idea adapted from TradingView, Yahoo Finance, etc., MUST pass all five constraints before entering a proposal:
-1. **Protocol 06 Boundary:** UI ideas must never alter trading rules, scoring math, position sizing, risk thresholds, or Protected Financial Assets (`engine_instructions/`, `gem_trading_rules/rules.md`, `context/*.json`).
+1. **Protocol 06 Boundary:** UI ideas must never alter trading rules, scoring math, position sizing, risk thresholds, `gem_trading_rules/rules.md`, or Protected Financial Assets (`engine_instructions/`, `context/*.json`).
 2. **Zero New Runtime Frameworks:** Translate every component into vanilla JS (`static/app.js`, `static/modern_ui.js`, `static/portfolio.js`) and CSS Custom Properties (`static/styles.css`, `static/modern_ui.css`). No React/Tailwind/external trackers/unpinned CDNs.
 3. **XSS & CSP Readiness:** All AI-rendered or dynamic strings in chat/cards must flow through DOMPurify + `textContent`/escaping (passing `npm run test:sanitizer`).
 4. **Back-to-Front Grounding:** Clearly separate metrics already present in `/api/data` (`rvol`, `vwap`, `net_gex_total`, `fib_forecast`, `macd_hist`, `atr_percent`) from features that would require new backend fields or endpoints.

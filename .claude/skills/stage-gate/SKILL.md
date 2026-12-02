@@ -16,7 +16,7 @@ Use `--all` for milestone closeout and `--json` for machine-readable output. Als
 
 `scripts/stage_gate.py` enforces:
 1. **Git & scope inspection:** `git branch --show-current`, `git rev-parse HEAD`, `git status --porcelain -uall`.
-2. **Protocol 06 invariance:** `git diff --exit-code` across `engine_instructions/`, `gem_trading_rules/rules.md`, and the protected `context/*.json` files.
+2. **Protocol 06 invariance:** `git diff --exit-code` across `engine_instructions/` and the protected `context/*.json` files (`gem_trading_rules/rules.md` is not protected; review its diff manually).
 3. **Hygiene, manifest parity & size ceilings:** rejects tracked `.db`/`.lock`/secret files and unauthorised `docs/engineering/STAGE_*.md`; validates `docs/agents/roles.json` parity via `scripts/sync_agent_manifests.py`; verifies < 23,500-byte directives and < 150-line `project-state.md`.
 4. **Scope-proportional tests (Protocol 05):**
    - `python/` edits → fast core gate plus module-matched suites.

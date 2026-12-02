@@ -18,10 +18,11 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 
 ## 3. Protected Financial Assets (Protocol 06) — read-only to engineering agents
 - `engine_instructions/*.md`
-- `gem_trading_rules/rules.md`
 - `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`
 
-Never modify trading mandates, risk thresholds, indicator formulas, or position sizing, and never run global version-string replacements across protected files. Runtime artifacts (`context/*.db`, `cache/*.db`, `*.lock`, `*.restore_lock`, `*.cutover_lock`) must never be tracked or mutated outside authorised tests.
+`gem_trading_rules/rules.md` is **not** protected (Owner decision 2026-12-02). Agents may edit it only when the Human Owner asks in chat. When adding, renaming or retiring a rule, keep its entry in the `Enh Xx Registry` / `Mandate Registry` at the top in sync. The Owner reviews every rule change in the git diff.
+
+Outside an Owner-requested `rules.md` edit, never modify trading mandates, risk thresholds, indicator formulas, or position sizing, and never run global version-string replacements across protected files. Runtime artifacts (`context/*.db`, `cache/*.db`, `*.lock`, `*.restore_lock`, `*.cutover_lock`) must never be tracked or mutated outside authorised tests.
 
 Engineering agents (code, tests, docs, security, UI) and the Investment Council (`engine_instructions/`, run via `agy.exe`) are strictly separated: engineering cannot alter financial logic; the Council cannot run shell commands or change code.
 
@@ -54,7 +55,8 @@ Scope-proportional routing (Protocol 05) is automated by `stage_gate.py`; heavy 
 | `static/` | Vanilla HTML/CSS/JS dashboard (no frameworks) |
 | `tests/`, `tests/js/` | `unittest` suites and Node dashboard tests |
 | `scripts/` | Stage gate, security audit, manifest sync, Stop hook, UI verifier |
-| `engine_instructions/`, `gem_trading_rules/`, `context/` | Protocol 06 assets and runtime state |
+| `engine_instructions/`, `context/` | Protocol 06 assets and runtime state |
+| `gem_trading_rules/` | Council trading rules (`rules.md`); editable on Owner request, keep the registries in sync |
 | `prompts/` | Runtime Council prompt templates |
 | `.agents/protocols/` | Protocols 01–06 (open only when touching that area) |
 | `docs/agents/` | Canonical role docs, `roles.json` registry, rule and skill sources |

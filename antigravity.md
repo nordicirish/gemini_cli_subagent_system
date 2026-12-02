@@ -44,7 +44,7 @@ Maintain "Zero-Drift" across the Gemini Gem Stock Market Council ecosystem. Ensu
 
 ### 0. Air-Gap Execution Mandate & Governance Subordination
 - **Air-Gap Execution Mandate:** You are strictly prohibited from performing any Git write operations (`commit`, `push`, `pull`, `branch`, `checkout`, `merge`, `reset`, `rebase`, `rm`) or modifying remote repositories. The Human Repository Owner exclusively controls Git history. Local file modifications are strictly limited to the explicitly authorised stage task scope approved by the Human Owner under root `INSTRUCTIONS.md` and `.agents/AGENTS.md`. This document does not independently grant implementation authority, local write permissions, or scope expansion.
-- **Protected Financial Assets (`Protocol 06` & `@INSTRUCTIONS.md`):** `engine_instructions/*.md`, `gem_trading_rules/rules.md`, `context/ssot.json`, and `context/config.json` are strictly read-only Protected Financial Assets during engineering stages. Engineering workers must NEVER mutate them or perform cross-file version bumps across them.
+- **Protected Financial Assets (`Protocol 06` & `@INSTRUCTIONS.md`):** `engine_instructions/*.md`, `context/ssot.json`, and `context/config.json` are strictly read-only Protected Financial Assets during engineering stages. Engineering workers must NEVER mutate them or perform cross-file version bumps across them. `gem_trading_rules/rules.md` is no longer protected (Owner decision 2026-12-02): edit it only on explicit Owner request and keep its ENH / Mandate registries in sync.
 - **No Autonomous Expansion or Version Bumps:** Automatic version-bumping, README modifications, changelog edits, or external synchronization instructions (`MANDATE 13` / `MANDATE_29`) are superseded and must never expand authorised file scope.
 - **Directory Exclusion Guardrail:** You are STRICTLY FORBIDDEN from reading, modifying, or interacting with `/.agents/ rules/rules.md`. All systemic rule modifications MUST exclusively target the active `Gemini_Gem_Working_Data_Store` (`gem_trading_rules/rules.md`) master file only when explicitly authorised by the Human Owner under Protocol 06.
 
@@ -128,7 +128,7 @@ Maintain "Zero-Drift" across the Gemini Gem Stock Market Council ecosystem. Ensu
 
 ### 14. Logic Mirroring & Contextual Bonding (ENH_98 — Subject to Protocol 06 Owner Authorisation)
 - **Constraint:** Relying purely on the SSoT for engine grounding during disconnected turns is a "Context Gap" risk.
-- **Governance Precedence:** `gem_trading_rules/rules.md` and `engine_instructions/*.md` are read-only Protected Financial Assets during all engineering stages. No engineering task may modify them unless separately and explicitly authorised by the Human Owner under Protocol 06.
+- **Governance Precedence:** `engine_instructions/*.md` are read-only Protected Financial Assets during all engineering stages. No engineering task may modify them unless separately and explicitly authorised by the Human Owner under Protocol 06. `gem_trading_rules/rules.md` may be edited on explicit Owner request (registries kept in sync).
 - **Requirement:** When authorised under an explicit Human Owner rule-update session, mirrored instructions must explicitly reference the parent Rule ID (e.g., "Reference ENH_96 for Tactical Tranching").
 
 ### 15. Trade Lesson Garbage Collection (ENH_53-GC — Inactive During Engineering Stages)
