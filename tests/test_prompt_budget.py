@@ -61,6 +61,48 @@ class TestDescribePromptBudget(unittest.TestCase):
         self.assertIn("q", out)
 
 
+class TestS3CoreRulesReservation(unittest.TestCase):
+    """S3: 175 KB cap (agy verified intact to 190,039 bytes) and a reserved slot for the core rules.md."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "engine_instructions", "terminal.md"), encoding="utf-8") as f:
+            terminal = f.read()
+        with open(os.path.join(root, "gem_trading_rules", "rules.md"), encoding="utf-8") as f:
+            cls.core_rules = f.read()
+        cls.si = f"{terminal}\n\n{af._KB_MARKER}\n{cls.core_rules}\n\nAvailable Tools:\n- lookup_rule"
+
+    def test_cap_stays_safely_below_verified_agy_limit(self):
+        self.assertEqual(af.MAX_AGY_STDIN_BYTES, 175_000)
+        self.assertLessEqual(af.MAX_AGY_STDIN_BYTES, int(af.AGY_STDIN_LIMIT_VERIFIED_BYTES * 0.93))
+        self.assertLessEqual(len(self.core_rules.encode("utf-8")), af.RULES_CORE_RESERVED_BYTES)
+
+    def test_typical_turn_carries_full_core_rules(self):
+        prompt = "[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n" + "D" * 68_000 + "\n[USER_QUERY]: review my portfolio"
+        final = af._build_bounded_prompt_unlogged(AOI, self.si, prompt)
+        b = af.describe_prompt_budget(self.si, prompt, final, af.MAX_AGY_STDIN_BYTES)
+        self.assertEqual(b["rules_mode"], "full")
+        self.assertIn("## Owner-Approved Amendments", final)
+        self.assertTrue(final.rstrip().endswith("[USER_QUERY]: review my portfolio"))
+
+    def test_oversized_prompt_is_clipped_not_the_core_rules(self):
+        prompt = "[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n" + "D" * 150_000 + "\n[USER_QUERY]: what now?"
+        with patch.object(af.llm_logger, "error") as err:
+            final = af._build_bounded_prompt_unlogged(AOI, self.si, prompt)
+        self.assertLessEqual(len(final.encode("utf-8")), af.MAX_AGY_STDIN_BYTES)
+        self.assertIn(self.core_rules.strip()[:2000], final)        # core rules intact, not compacted
+        self.assertIn("## Owner-Approved Amendments", final)
+        self.assertIn("[TRUNCATED TO FIT CLI STDIN BUDGET]", final)
+        self.assertTrue(final.rstrip().endswith("[USER_QUERY]: what now?"))
+        self.assertTrue(final.split("Task / User Prompt:\n", 1)[1].startswith("[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]"))
+        self.assertIn("Dynamic prompt clipped", err.call_args[0][0])
+
+    def test_tiny_budget_still_fits_partial_rules(self):
+        b, _ = TestDescribePromptBudget._mode(self, _sys_instruction(), "question", 8_000)
+        self.assertEqual(b["rules_mode"], "compacted")
+
+
 class TestDescribeDataPacket(unittest.TestCase):
     def test_sizes_sections_and_analytics_subkeys(self):
         packet = {"tickers": [{"ticker": "SPY", "price": 600.5}], "precomputed_analytics": {"positions": [{"t": "A"}], "regime": {}}}

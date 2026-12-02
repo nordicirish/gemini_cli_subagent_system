@@ -32,7 +32,7 @@ GEM combines fast, deterministic Python market analytics on loopback `127.0.0.1:
 ├─────────────────────────────────┬───────────────────────────────────────┤
 │   Market Data & Quant Engines   │      Investment Decision Council      │
 │  (python/fetch_stocks.py, <1ms) │  (agent_framework.py -> agy.exe CLI)  │
-│  • analytics_engine.py          │  • Read-only tools + 90 KB compaction │
+│  • analytics_engine.py          │  • Read-only tools + 175 KB budget    │
 │  • peak_predictor.py (60d zones)│  • Bounded ThreadPool batch dispatch  │
 │  • sec_edgar.py (72h filings)   │  • Owner-gated proposals (never direct│
 │  • macro_calendar.py (ENH_259)  │    autonomous writes to SSoT/rules)   │
@@ -48,7 +48,7 @@ GEM combines fast, deterministic Python market analytics on loopback `127.0.0.1:
 ```
 
 ### Key Architectural Guarantees
-- **Pure Antigravity Council Execution:** Prompts run locally through `agy.exe` (`python/agent_framework.py`) with `MAX_AGY_STDIN_BYTES = 90_000` compaction, model routing from `config.json` (e.g., `gemini-4-hydrogen-high`, `gemini-4-hydrogen-low`, `gemini-4-neon-high`, `gemini-4-carbon-high` via `/api/list_models`), and SSoT halt-veto guards (`_is_halted_execution_payload`).
+- **Pure Antigravity Council Execution:** Prompts run locally through `agy.exe` (`python/agent_framework.py`) with `MAX_AGY_STDIN_BYTES = 175_000` bounded prompts (agy silently truncates stdin above ~190 KB; core `rules.md` always included, full rules via `lookup_rule`), model routing from `config.json` (e.g., `gemini-4-hydrogen-high`, `gemini-4-hydrogen-low`, `gemini-4-neon-high`, `gemini-4-carbon-high` via `/api/list_models`), and SSoT halt-veto guards (`_is_halted_execution_payload`).
 - **Deterministic Local Analytics:** Quantitative regime classification, 60-day intraday peak timing (`peak_predictor.py`), SEC 72h dilution checks (`sec_edgar.py`), Tier-1 macro shield (`macro_calendar.py`), Merton sizing (`merton_optimizer.py`), and decision backtesting (`decision_backtester.py`) run in-process without LLM round-trips.
 - **SQLite + Atomic SSoT Persistence (`python/persistence/`, `python/database/`):** Enforces 28-digit `Decimal` precision, rejects invalid holdings (`shares > 0, wac == 0` -> HTTP `422`), and projects state deterministically to `context/ssot.json`.
 - **Protocol 06 Protected Assets:** `engine_instructions/*.md` and `context/*` (`ssot.json`, `trade_lessons.json`, `decision_log.json`, `config.json`) can never be autonomously mutated by agents or Colab artifacts. `gem_trading_rules/rules.md` is editable by engineering agents on the Owner's request, and its registries must stay in sync. The Council's runtime `update_rules` tool still requires Owner approval.

@@ -808,7 +808,15 @@ def _cleanup_subprocess(
     return cleanup_success
 
 
-MAX_AGY_STDIN_BYTES = 90_000
+# agy.exe silently drops the tail of stdin above ~192 KiB (S0 probe 2026-12-02: 190,039 bytes intact,
+# 196,073 truncated, exit code 0, same on hydrogen-low/high). Stay well below; re-verify after agy
+# updates with scripts/probe_agy_stdin_limit.py.
+AGY_STDIN_LIMIT_VERIFIED_BYTES = 190_039
+MAX_AGY_STDIN_BYTES = 175_000
+# S3: space guaranteed to the always-loaded core rules.md before the dynamic prompt is clipped.
+RULES_CORE_RESERVED_BYTES = 56_000
+# Never clip the dynamic prompt (DATA_PACKET + query + tool replay) below this to make room for rules.
+MIN_DYNAMIC_PROMPT_BYTES = 24_000
 
 DEFAULT_ANTIGRAVITY_MODELS: List[Dict[str, str]] = [
     {"name": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "provider": "antigravity"},
@@ -1182,9 +1190,33 @@ def _build_bounded_prompt_unlogged(
     if rules_part:
         without_rules = _assemble(base_part, "")
         rules_budget = max_bytes - len(without_rules.encode("utf-8"))
+        rules_bytes = len(rules_part.encode("utf-8"))
+        reserved = min(rules_bytes, RULES_CORE_RESERVED_BYTES)
+        if rules_budget >= reserved and rules_budget > 512:
+            candidate = _assemble(base_part, _compact_rules_for_budget(rules_part, rules_budget))
+            if len(candidate.encode("utf-8")) <= max_bytes:
+                return candidate
+
+        # S3: the core rules keep their reserved slot; clip the dynamic prompt (head 40% / tail 60%,
+        # so DATA_PACKET header and [USER_QUERY] survive) rather than silently dropping the rules.
+        kept_rules = rules_part if rules_bytes <= reserved else _compact_rules_for_budget(rules_part, reserved)
+        no_prompt = _assemble(base_part, kept_rules, "")
+        prompt_budget = max_bytes - len(no_prompt.encode("utf-8")) - 8
+        prompt_bytes = len(prompt.encode("utf-8"))
+        if prompt_budget >= MIN_DYNAMIC_PROMPT_BYTES:
+            clipped_prompt = _clip_head_tail_utf8(prompt, prompt_budget)
+            candidate = _assemble(base_part, kept_rules, clipped_prompt)
+            if len(candidate.encode("utf-8")) <= max_bytes:
+                llm_logger.error(
+                    "[PromptBudget] Dynamic prompt clipped by %d bytes (%d -> %d) to keep core rules.md (%d bytes) within %d-byte stdin cap.",
+                    prompt_bytes - len(clipped_prompt.encode("utf-8")), prompt_bytes, len(clipped_prompt.encode("utf-8")),
+                    len(kept_rules.encode("utf-8")), max_bytes,
+                )
+                return candidate
+
+        # Budget too small to reserve the core and keep a usable prompt: fit what rules we can.
         if rules_budget > 512:
-            compacted_rules = _compact_rules_for_budget(rules_part, rules_budget)
-            candidate = _assemble(base_part, compacted_rules)
+            candidate = _assemble(base_part, _compact_rules_for_budget(rules_part, rules_budget))
             if len(candidate.encode("utf-8")) <= max_bytes:
                 return candidate
         llm_logger.warning(
