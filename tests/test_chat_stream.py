@@ -62,7 +62,8 @@ class TestParseAgyStreamLine(unittest.TestCase):
         self.assertEqual(af.parse_agy_stream_line(_delta("Hel")), {"delta": "Hel"})
         self.assertEqual(af.parse_agy_stream_line(_result("Hello"))["result"]["response"], "Hello")
         self.assertIsNone(af.parse_agy_stream_line(_delta("x", step_type="user_input")))
-        self.assertIsNone(af.parse_agy_stream_line(_line({"event": "init", "conversation_id": "c"})))
+        self.assertEqual(af.parse_agy_stream_line(_line({"event": "init", "conversation_id": "c"})), {"init": "c"})
+        self.assertIsNone(af.parse_agy_stream_line(_line({"event": "init"})))
         self.assertIsNone(af.parse_agy_stream_line("plain text, not json"))
         self.assertIsNone(af.parse_agy_stream_line(_delta("")))
 
@@ -121,7 +122,7 @@ class TestRunPromptStreaming(unittest.TestCase):
             self._run([_result("", status="ERROR", error="model overloaded")], on_text_delta=lambda t: None)
         self.assertIn("model overloaded", str(ctx.exception))
 
-    def test_non_streaming_command_is_unchanged(self):
+    def test_non_streaming_uses_json_output_and_keeps_plain_text_fallback(self):
         mock_proc = MagicMock()
         mock_proc.pid, mock_proc.returncode = 1, 0
         mock_proc.poll.return_value = 0
@@ -135,8 +136,9 @@ class TestRunPromptStreaming(unittest.TestCase):
         runner = af.AntigravityAgentRunner(agy_path="mock_agy.exe")
         with patch("agent_framework.subprocess.Popen", side_effect=fake_popen), patch("agent_framework._cleanup_subprocess"):
             resp = runner.run_prompt("Q", system_instruction="SYS")
-        self.assertEqual(resp.text, "plain reply")
-        self.assertNotIn("--output-format", captured["cmd"])
+        self.assertEqual(resp.text, "plain reply")          # non-JSON output used verbatim
+        self.assertEqual(captured["cmd"][-2:], ["--output-format", "json"])
+        self.assertIsNone(resp.agy_conversation_id)
 
 
 class TestAgyWorkspaceIsolation(unittest.TestCase):

@@ -1106,6 +1106,99 @@ def agy_workspace_dir() -> str:
         return fallback
 
 
+_AGY_CONVERSATION_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+class AgyConversationJanitor:
+    """Deletes the agy conversations this app creates, by ID only (S5b).
+
+    Every agy call saves a conversation on disk holding its full prompt (DATA_PACKET, holdings).
+    Stateless calls are deleted as soon as they finish; the orchestrator's resumable conversation is
+    deleted when it is replaced or its chat is reset. Never runs a blanket clean: other agy
+    conversations on this machine are never touched. Deletion runs on one background thread in
+    batches via `agy conversations clean --yes <id>...`; failures are logged and dropped.
+    """
+
+    BATCH_DELAY_SECONDS = 3.0
+    MAX_BATCH = 50
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: List[str] = []
+        self._thread: Optional[threading.Thread] = None
+        self.agy_path: Optional[str] = None
+        self.deleted = 0
+
+    def delete_later(self, conversation_id: Optional[str], agy_path: Optional[str] = None) -> bool:
+        if not conversation_id or not _AGY_CONVERSATION_ID_RE.match(str(conversation_id)):
+            return False
+        with self._lock:
+            if agy_path:
+                self.agy_path = agy_path
+            if conversation_id not in self._pending:
+                self._pending.append(conversation_id)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="agy-conversation-janitor", daemon=True)
+                self._thread.start()
+        return True
+
+    def _take_batch(self) -> List[str]:
+        with self._lock:
+            batch, self._pending = self._pending[: self.MAX_BATCH], self._pending[self.MAX_BATCH:]
+            return batch
+
+    def _run(self) -> None:
+        while True:
+            time.sleep(self.BATCH_DELAY_SECONDS)
+            batch = self._take_batch()
+            if not batch:
+                with self._lock:
+                    if not self._pending:
+                        self._thread = None
+                        return
+                continue
+            self.delete_now(batch)
+
+    def delete_now(self, ids: List[str]) -> bool:
+        ids = [i for i in ids if _AGY_CONVERSATION_ID_RE.match(str(i))]
+        if not ids or not self.agy_path:
+            return False
+        try:
+            res = subprocess.run(
+                [self.agy_path, "conversations", "clean", "--yes", *ids],
+                cwd=agy_workspace_dir(), capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            if res.returncode == 0:
+                self.deleted += len(ids)
+                return True
+            llm_logger.warning("[AgyJanitor] clean exited %s for %d conversation(s): %s", res.returncode, len(ids), (res.stderr or res.stdout)[-200:])
+        except Exception as exc:
+            llm_logger.warning("[AgyJanitor] could not delete %d conversation(s): %s", len(ids), exc)
+        return False
+
+
+AGY_CONVERSATION_JANITOR = AgyConversationJanitor()
+
+
+def parse_agy_json_output(out: str) -> Optional[Dict[str, Any]]:
+    """agy --output-format json prints one result object; returns it, or None if the output is not that JSON."""
+    text = (out or "").strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        obj = json.loads(text.splitlines()[-1] if "\n" in text else text)
+    except ValueError:
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return None
+    if isinstance(obj, dict) and isinstance(obj.get("result"), dict):
+        obj = obj["result"]
+    if not isinstance(obj, dict) or "response" not in obj or "status" not in obj:
+        return None
+    return obj
+
+
 def parse_agy_stream_line(line: str) -> Optional[Dict[str, Any]]:
     """One agy --output-format stream-json line -> {"delta": str} | {"result": dict} | None."""
     try:
@@ -1114,6 +1207,8 @@ def parse_agy_stream_line(line: str) -> Optional[Dict[str, Any]]:
         return None
     if not isinstance(event, dict):
         return None
+    if event.get("event") == "init" and isinstance(event.get("conversation_id"), str):
+        return {"init": event["conversation_id"]}
     if event.get("event") == "step_update":
         step = event.get("step_update") or {}
         delta = step.get("text_delta")
@@ -1157,6 +1252,7 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
     raw_lines: List[str] = []
     deltas: List[str] = []
     result: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = None
     saw_json = False
     for line in proc.stdout:
         raw_lines.append(line)
@@ -1164,7 +1260,9 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
         if parsed is None:
             continue
         saw_json = True
-        if "delta" in parsed:
+        if "init" in parsed:
+            conversation_id = parsed["init"]
+        elif "delta" in parsed:
             deltas.append(parsed["delta"])
             try:
                 on_text_delta(parsed["delta"])
@@ -1179,9 +1277,11 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
     raw = "".join(raw_lines)
     if result is not None:
         final = {"text": str(result.get("response") or "".join(deltas)), "status": result.get("status"),
-                 "error": result.get("error"), "usage": result.get("usage") or {}}
+                 "error": result.get("error"), "usage": result.get("usage") or {},
+                 "conversation_id": result.get("conversation_id") or conversation_id}
     else:
-        final = {"text": "".join(deltas) if saw_json else raw, "status": None, "error": None, "usage": {}}
+        final = {"text": "".join(deltas) if saw_json else raw, "status": None, "error": None, "usage": {},
+                 "conversation_id": conversation_id}
     return raw, "".join(err_parts), final
 
 
@@ -1432,10 +1532,19 @@ class AntigravityAgentRunner:
         cancel_check: Optional[Callable[[], bool]] = None,
         model_name: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], None]] = None,
+        conversation_id: Optional[str] = None,
+        keep_conversation: bool = False,
     ) -> AntigravityResponse:
-        """Runs one agy CLI turn. With on_text_delta, agy streams (--output-format stream-json) and each
-        text fragment is passed to the callback as it is written; the returned text is still the
-        complete final response (agy's result event), identical to the non-streaming output."""
+        """Runs one agy CLI turn.
+
+        With on_text_delta, agy streams (--output-format stream-json) and each text fragment is passed to
+        the callback as it is written; otherwise agy prints one JSON result (--output-format json). Either
+        way the returned text is agy's final response, identical to plain text mode (non-JSON output is
+        used verbatim). conversation_id resumes that agy conversation (--conversation). The call's own
+        conversation is deleted afterwards (AGY_CONVERSATION_JANITOR) unless keep_conversation is True.
+        The response carries agy_conversation_id and agy_usage (real token counts incl. cache reads)."""
+        if conversation_id is not None and not _AGY_CONVERSATION_ID_RE.match(str(conversation_id)):
+            raise ValueError("Invalid agy conversation id")
         effective_cancel_check = cancel_check if cancel_check is not None else self.cancel_check
         if effective_cancel_check and effective_cancel_check():
             raise RuntimeError("Operation cancelled by user.")
@@ -1472,8 +1581,9 @@ class AntigravityAgentRunner:
             "--model", model,
         ]
         streaming = on_text_delta is not None
-        if streaming:
-            cmd += ["--output-format", "stream-json"]
+        if conversation_id:
+            cmd += ["--conversation", str(conversation_id)]
+        cmd += ["--output-format", "stream-json" if streaming else "json"]
 
         popen_kwargs = {
             "stdin": subprocess.PIPE,
@@ -1567,13 +1677,30 @@ class AntigravityAgentRunner:
             else:
                 _cleanup_subprocess(proc)
 
+        # Normalise the three output shapes: stream-json, json, or plain text (older agy / test doubles).
+        agy_result: Optional[Dict[str, Any]] = None
+        if streaming:
+            if stream_holder:
+                agy_result = dict(stream_holder)
+                out = stream_holder.get("text", out)
+        else:
+            parsed_json = parse_agy_json_output(out)
+            agy_result = (
+                {"text": str(parsed_json.get("response") or ""), "status": parsed_json.get("status"), "error": parsed_json.get("error"),
+                 "usage": parsed_json.get("usage") or {}, "conversation_id": parsed_json.get("conversation_id")}
+                if parsed_json is not None else None
+            )
+            if agy_result is not None:
+                out = agy_result["text"]
+        produced_id = (agy_result or {}).get("conversation_id")
+        if produced_id and not keep_conversation:
+            AGY_CONVERSATION_JANITOR.delete_later(produced_id, agy_path=self.agy_path)
+
         if proc.returncode != 0:
             raise RuntimeError(f"Antigravity Agent failed (code {proc.returncode}): {err or out}")
 
-        if streaming:
-            if stream_holder.get("status") == "ERROR":
-                raise RuntimeError(f"Antigravity Agent failed (stream result): {stream_holder.get('error') or err or 'unknown error'}")
-            out = stream_holder.get("text", out)
+        if agy_result is not None and agy_result.get("status") == "ERROR":
+            raise RuntimeError(f"Antigravity Agent failed (agy result): {agy_result.get('error') or err or 'unknown error'}")
 
         if "auto-denied" in (err or "").lower() and not out.strip():
             raise PermissionError(f"Antigravity Security Boundary: Subprocess attempted unauthorized host tool: {err.strip()}")
@@ -1581,7 +1708,17 @@ class AntigravityAgentRunner:
         output_text = out.strip()
         p_tokens = len(full_prompt) // 4
         c_tokens = len(output_text) // 4
-        return AntigravityResponse(
+        usage = (agy_result or {}).get("usage") or {}
+        if usage:
+            try:
+                llm_logger.info(
+                    "[AgyUsage] model=%s conversation=%s resumed=%s input=%s cache_read=%s output=%s",
+                    model, (produced_id or "-")[:8], bool(conversation_id), usage.get("input_tokens"),
+                    usage.get("cache_read_tokens"), usage.get("output_tokens"),
+                )
+            except Exception:
+                pass
+        resp = AntigravityResponse(
             output_text,
             prompt_tokens=p_tokens,
             candidate_tokens=c_tokens,
@@ -1589,6 +1726,9 @@ class AntigravityAgentRunner:
             is_estimated=True,
             token_accounting_mode="heuristic_estimate",
         )
+        resp.agy_conversation_id = produced_id
+        resp.agy_usage = dict(usage)
+        return resp
 
 
 NEW_YORK_TZ = ZoneInfo("America/New_York")
@@ -1603,6 +1743,10 @@ def format_ny_timestamp(dt: datetime.datetime) -> str:
     """The [SYSTEM_TIME (NEW YORK / ET)] format used in prompts (local NY wall-clock time)."""
     return dt.astimezone(NEW_YORK_TZ).strftime("%Y-%m-%dT%H:%M:%S")
 
+
+# S5b: start a fresh orchestrator conversation beyond these limits (context growth / stale context).
+CONVERSATION_MAX_INPUT_TOKENS = 300_000
+CONVERSATION_MAX_AGE_SECONDS = 2 * 3600
 
 MAX_SUBAGENT_TOOL_TURNS = 3
 ORCHESTRATOR_TURN_TIMEOUT_SECONDS = 300
@@ -1699,6 +1843,12 @@ class AntigravityChatSession:
         # S5a: optional display-only sink for live orchestrator text (set per chat turn by web_server).
         self.stream_sink: Optional[Callable[[Dict[str, Any]], None]] = None
         self._stream_round = 0
+        # S5b: resumable agy conversation (enabled for the orchestrator by create_chat_session).
+        self.conversation_mode = False
+        self.agy_conversation_id: Optional[str] = None
+        self._conv_sys_hash = ""
+        self._conv_started_at = 0.0
+        self._conv_last_input_tokens = 0
 
     def get_history(self):
         return self.history
@@ -1758,28 +1908,31 @@ class AntigravityChatSession:
             f"{closing_instruction}"
         )
 
-        if self.generate_fn is not None:
-            resp = self.generate_fn(user_input, full_sys, self.mode)
+        extra: Dict[str, Any] = {}
+        sink = None if self.is_subagent else self.stream_sink
+        if sink is not None:
+            self._stream_round += 1
+            try:
+                sink({"type": "round", "round": self._stream_round})
+            except Exception:
+                pass
+
+            def _forward(text: str, _sink=sink) -> None:
+                _sink({"type": "delta", "text": text})
+
+            extra["on_text_delta"] = _forward
+
+        # S5b: a resumed agy conversation already holds the instructions, rules and earlier steps,
+        # so only the new material is sent (tool results, or the new message with its fresh DATA_PACKET).
+        if _is_tool_result_message(message):
+            delta_input = latest_block
         else:
-            run_kwargs: Dict[str, Any] = {
-                "system_instruction": full_sys,
-                "mode": self.mode,
-                "timeout": self.turn_timeout,
-                "model_name": self.model_name,
-            }
-            sink = None if self.is_subagent else self.stream_sink
-            if sink is not None:
-                self._stream_round += 1
-                try:
-                    sink({"type": "round", "round": self._stream_round})
-                except Exception:
-                    pass
-
-                def _forward(text: str, _sink=sink) -> None:
-                    _sink({"type": "delta", "text": text})
-
-                run_kwargs["on_text_delta"] = _forward
-            resp = self.runner.run_prompt(user_input, **run_kwargs)
+            delta_input = (
+                _render_message_text(message)
+                + "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
+                + ("or your synthesized analysis.]" if self.is_subagent else "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block.]")
+            )
+        resp = self._call_agy(user_input, full_sys, delta_input, extra)
 
         text = ""
         if hasattr(resp, "text") and resp.text:
@@ -1801,6 +1954,71 @@ class AntigravityChatSession:
 
         exchange["steps"].append(("ASSISTANT", text))
         self.history.append(SimpleNamespace(parts=[SimpleNamespace(text=text)]))
+        return resp
+
+    # --- S5b: resumable agy conversation for the orchestrator ---------------------------------------
+    def _invoke(self, prompt: str, system: str, extra: Dict[str, Any]):
+        if self.generate_fn is not None:
+            return self.generate_fn(prompt, system, self.mode, **extra) if extra else self.generate_fn(prompt, system, self.mode)
+        return self.runner.run_prompt(
+            prompt, system_instruction=system, mode=self.mode, timeout=self.turn_timeout, model_name=self.model_name, **extra
+        )
+
+    def _can_resume(self, sys_hash: str) -> Tuple[bool, str]:
+        if not self.agy_conversation_id:
+            return False, "no conversation yet"
+        if sys_hash != self._conv_sys_hash:
+            return False, "instructions or rules changed"
+        if self._conv_last_input_tokens >= CONVERSATION_MAX_INPUT_TOKENS:
+            return False, f"conversation reached {self._conv_last_input_tokens} input tokens"
+        if time.monotonic() - self._conv_started_at >= CONVERSATION_MAX_AGE_SECONDS:
+            return False, "conversation older than the age limit"
+        return True, ""
+
+    def retire_conversation(self, reason: str = "") -> None:
+        """Forgets the resumable conversation and deletes it from agy's store (by ID only)."""
+        conv_id, self.agy_conversation_id = self.agy_conversation_id, None
+        self._conv_sys_hash = ""
+        self._conv_last_input_tokens = 0
+        if conv_id:
+            AGY_CONVERSATION_JANITOR.delete_later(conv_id, agy_path=getattr(self.runner, "agy_path", None))
+            llm_logger.info("[AgyConversation] retired %s (%s)", conv_id[:8], reason or "replaced")
+
+    def _record_conversation(self, resp: Any, sys_hash: str) -> None:
+        conv_id = getattr(resp, "agy_conversation_id", None)
+        if not conv_id:
+            self.retire_conversation("agy reported no conversation id")
+            return
+        if conv_id != self.agy_conversation_id:
+            if self.agy_conversation_id:
+                self.retire_conversation("superseded")
+            self.agy_conversation_id = conv_id
+            self._conv_started_at = time.monotonic()
+        self._conv_sys_hash = sys_hash
+        usage = getattr(resp, "agy_usage", None) or {}
+        self._conv_last_input_tokens = int(usage.get("input_tokens") or 0)
+
+    def _call_agy(self, full_prompt: str, full_sys: str, delta_prompt: str, extra: Dict[str, Any]):
+        if not self.conversation_mode or self.is_subagent:
+            return self._invoke(full_prompt, full_sys, extra)
+        sys_hash = hashlib.sha256(full_sys.encode("utf-8")).hexdigest()
+        ok, why = self._can_resume(sys_hash)
+        if ok:
+            try:
+                resp = self._invoke(delta_prompt, "", {**extra, "conversation_id": self.agy_conversation_id, "keep_conversation": True})
+                self._record_conversation(resp, sys_hash)
+                return resp
+            except (TimeoutError, PermissionError):
+                raise
+            except Exception as exc:
+                if "cancel" in str(exc).lower():
+                    raise
+                llm_logger.warning("[AgyConversation] resume failed (%s); retrying once with a fresh conversation", str(exc)[:200])
+                self.retire_conversation("resume failed")
+        elif self.agy_conversation_id:
+            self.retire_conversation(why)
+        resp = self._invoke(full_prompt, full_sys, {**extra, "keep_conversation": True})
+        self._record_conversation(resp, sys_hash)
         return resp
 
     def _start_exchange(self, request_text: str) -> Dict[str, Any]:
@@ -1955,7 +2173,7 @@ class AgentFramework:
             tools,
             model_name=model_name,
         )
-        session.generate_fn = lambda p, sys_inst, m: self.generate_response_with_fallback(
+        session.generate_fn = lambda p, sys_inst, m, **run_extra: self.generate_response_with_fallback(
             prompt=p,
             instruction=sys_inst,
             mode=m,
@@ -1963,7 +2181,9 @@ class AgentFramework:
             timeout=session.turn_timeout,
             model_name=session.model_name,
             runner=session.runner,
+            **run_extra,
         )
+        session.conversation_mode = True  # S5b: the orchestrator resumes one agy conversation per chat
         return session
 
     def load_chart_parts(self) -> list:
@@ -2191,8 +2411,12 @@ class AgentFramework:
         timeout=None,
         model_name=None,
         runner=None,
+        **run_extra,
     ):
-        """Generate a response using the local Antigravity App Agent runtime."""
+        """Generate a response using the local Antigravity App Agent runtime.
+
+        run_extra forwards optional run_prompt features (on_text_delta, conversation_id,
+        capture_conversation) for the orchestrator session only."""
         if getattr(self, "cancel_check", None) and self.cancel_check():
             self.log("[Framework] Cancel signal active before starting call.")
             raise RuntimeError("Operation cancelled by user.")
@@ -2216,6 +2440,7 @@ class AgentFramework:
                 run_kwargs["timeout"] = timeout
             if resolved_override is not None:
                 run_kwargs["model_name"] = resolved_override
+            run_kwargs.update({k: v for k, v in run_extra.items() if v is not None})
             resp = eff_runner.run_prompt(prompt, **run_kwargs)
             elapsed = time.time() - start_time
             self._log_handshake("RESPONSE", target_model, "Antigravity Local", prompt, handshake_cfg, response=resp, latency=elapsed)

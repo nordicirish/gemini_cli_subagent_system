@@ -468,6 +468,16 @@ def create_new_session():
 global_chat_session = create_new_session()
 _session_hydrated = False # Global flag for tracking memory hydration
 
+
+def _retire_session_conversation(session: Any, reason: str) -> None:
+    """S5b: delete a replaced chat session's resumable agy conversation (never fatal)."""
+    try:
+        retire = getattr(session, "retire_conversation", None)
+        if callable(retire):
+            retire(reason)
+    except Exception as exc:
+        framework.log(f"[System Warning] Could not retire Council conversation: {exc}")
+
 class ChatRequest(BaseModel):
     message: str
     history: list = []
@@ -765,6 +775,7 @@ def list_models_endpoint():
 def reset_chat():
     global global_chat_session, _session_hydrated
     with _chat_execution_lock:
+        _retire_session_conversation(global_chat_session, "chat reset")
         global_chat_session = create_new_session()
         _session_hydrated = False
         framework.clear_subagent_cache()
@@ -825,6 +836,7 @@ def set_model(data: dict):
                 framework.log(f"[System] Switching Reasoning Tier to {new_model}...")
                 ORCHESTRATOR_MODEL = new_model
                 new_session = create_new_session()
+                _retire_session_conversation(prev_session, f"model switched to {new_model}")
                 global_chat_session = new_session
                 _session_hydrated = False
                 framework.log(f"[System] Council re-calibrated on {new_model}.")
