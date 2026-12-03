@@ -597,6 +597,13 @@ async function main() {
         assert(msg.textContent.includes('Pre-Payrolls Macro Shield'), 'alerts kept');
         msg.remove();
     });
+    check('Boot prompt keeps all five checks but does not ask for a printed audit', () => {
+        const p = window.chatUI.BOOT_PROMPT;
+        for (const step of ['Baseline sync', 'Cash reconciliation', 'Regime classification', 'Portfolio health audit', 'Market posture assessment']) {
+            assert(p.includes(step), `boot check missing: ${step}`);
+        }
+        assert(p.includes('internal reasoning') && p.includes('do NOT print a Stage 0'));
+    });
     check('Council chat: no live draft stream is opened (removed)', () => {
         const chat = window.chatUI;
         assert(chat && typeof chat._openTurnStream === 'undefined', 'draft stream code should be gone');

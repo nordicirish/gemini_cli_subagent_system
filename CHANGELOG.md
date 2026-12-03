@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Council boot checks run internally (`static/modern_ui.js`)
+- The boot prompt still requires all five Stage 0 checks, but the Council records the proofs in the EXECUTION_PAYLOAD instead of printing an audit section. Failed checks and missing data appear under Alerts.
+
 ### Fix: alert prices with thousands separators; Council boot audit collapsed (`python/alert_monitor.py`, `static/modern_ui.js`)
 - `extract_triggers_from_chat` read "$1,004.20" as $1 and auto-armed a REGN stop at $1.00. Both price patterns now accept thousands separators. Alerts already armed at a wrong price are not changed.
 - The dashboard's Arm button had the same fault and also took the first `$` amount in the line, which could be a position value. It now prefers the price after an explicit trigger phrase ("breaches", "breaks below", "reclaim above").

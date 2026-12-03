@@ -106,7 +106,7 @@ const ModernChat = {
     messages: null,
     sendBtn: null,
     
-    BOOT_PROMPT: 'SYSTEM BOOT: Execute the full Stage 0 Council Boot Sequence. Using the live DATA_PACKET just injected: (1) Baseline sync — ground all portfolio prices. (2) Cash reconciliation. (3) Regime classification. (4) Portfolio health audit. (5) Market posture assessment. Output structure: open with ### 🚨 Alerts & Risk Warnings and ### 🎯 Actionable Recommendations BEFORE detailed analysis. For every TRIM/SELL/BUY/STOP recommendation, keep it to 1 direct line stating exact trigger/limit price, exact share count and % of position to trade (plus remaining shares and est. USD value), computed from portfolio_snapshot.',
+    BOOT_PROMPT: 'SYSTEM BOOT: Execute the full Stage 0 Council Boot Sequence. Using the live DATA_PACKET just injected: (1) Baseline sync — ground all portfolio prices. (2) Cash reconciliation. (3) Regime classification. (4) Portfolio health audit. (5) Market posture assessment. Carry out all five checks in full as internal reasoning and record their proofs in the EXECUTION_PAYLOAD forensic_intelligence block; do NOT print a Stage 0 or boot audit section in the Markdown report. If a check fails or data is missing, report it as one bullet under Alerts. Output structure: open with ### 🚨 Alerts & Risk Warnings and ### 🎯 Actionable Recommendations BEFORE detailed analysis. For every TRIM/SELL/BUY/STOP recommendation, keep it to 1 direct line stating exact trigger/limit price, exact share count and % of position to trade (plus remaining shares and est. USD value), computed from portfolio_snapshot.',
 
     // Quick-prompt definitions (6 core actions — log/execute handled automatically)
     QUICK_PROMPTS: [
