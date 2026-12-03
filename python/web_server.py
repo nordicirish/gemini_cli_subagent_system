@@ -2678,6 +2678,15 @@ def get_macro_calendar_endpoint():
     return get_macro_calendar_status(now_ny=agent_framework.ny_now())
 
 
+@app.get("/api/chart_holdings")
+def get_chart_holdings():
+    """Read-only holdings, break-even and stop levels for the local Quant Terminal's charts."""
+    context = _load_live_analytics_context()
+    positions = ANALYTICS_ENGINE.evaluate(*context)["positions"]
+    stop_audit = ANALYTICS_ENGINE.build_execution_plan(*context)["trailing_stop_audit"]
+    return DecimalJSONResponse({"holdings": chart_terminal.holdings_for_charts(positions, stop_audit)})
+
+
 @app.post("/api/chart_terminal/open")
 def open_chart_terminal():
     """Starts the local Quant Terminal if needed and returns its address (static/open_charts.html)."""

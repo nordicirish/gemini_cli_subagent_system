@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -58,6 +59,18 @@ class TestChartTerminal(unittest.TestCase):
             (self.dir / "scripts" / "launch.js").unlink()
             with self.assertRaisesRegex(ct.ChartTerminalError, "not found"):
                 ct.ensure_running()
+
+    def test_holdings_for_charts(self):
+        positions = [
+            {"ticker": "AKAM", "shares": 71, "wac_usd": None, "valuation": {"cost_basis_usd": 7134.46}},
+            {"ticker": "BRK-B", "shares": 2, "valuation": None},
+            {"ticker": "SOLD", "shares": 0, "valuation": {"cost_basis_usd": 5}},
+        ]
+        rows = ct.holdings_for_charts(positions, [{"ticker": "AKAM", "effective_stop_price": 97.71}])
+        self.assertEqual(rows, [
+            {"symbol": "US:AKAM", "shares": Decimal("71"), "break_even_usd": Decimal("100.4854"), "stop_usd": Decimal("97.71")},
+            {"symbol": "BRK-B", "shares": Decimal("2"), "break_even_usd": None, "stop_usd": None},
+        ])
 
     def test_endpoint(self):
         with patch.object(web_server.chart_terminal, "ensure_running", return_value="http://localhost:3777"):

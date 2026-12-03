@@ -1,6 +1,7 @@
 """Starts the Quant Terminal (the sibling `quant_chart` repo) and returns its local address.
 
-The terminal is a separate Node app bound to this computer. Nothing is sent to it from here.
+The terminal is a separate Node app bound to this computer. It reads GET /api/chart_holdings to show
+your holdings on its charts and never writes back.
 """
 
 import json
@@ -10,14 +11,36 @@ import shutil
 import subprocess
 import threading
 import urllib.request
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 TERMINAL_DIR = Path(__file__).resolve().parents[2] / "quant_chart" / "quant-terminal"
 DEFAULT_PORT = 3777
 START_TIMEOUT_SECONDS = 60
 _URL_RE = re.compile(r"http://localhost:\d{2,5}\b")
 _start_lock = threading.Lock()
+
+
+def holdings_for_charts(positions: List[Dict[str, Any]], stop_audit: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Shares, USD break-even (EUR cost at today's rate) and current stop per holding; None when unknown."""
+    stops = {a["ticker"]: a.get("effective_stop_price") for a in stop_audit}
+    rows = []
+    for pos in positions:
+        shares = Decimal(str(pos.get("shares") or 0))
+        if shares <= 0:
+            continue
+        sym = pos["ticker"]
+        cost = (pos.get("valuation") or {}).get("cost_basis_usd")
+        stop = stops.get(sym)
+        rows.append({
+            # "US:" keeps a stock ticker from being read as a coin or a futures contract.
+            "symbol": f"US:{sym}" if re.fullmatch(r"[A-Z]{1,5}", sym) else sym,
+            "shares": shares,
+            "break_even_usd": (Decimal(str(cost)) / shares).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if cost else None,
+            "stop_usd": Decimal(str(stop)) if stop else None,
+        })
+    return rows
 
 
 class ChartTerminalError(RuntimeError):

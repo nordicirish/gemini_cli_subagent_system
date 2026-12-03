@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: holdings on Quant Terminal charts (`python/chart_terminal.py`, `python/web_server.py`)
+- New read-only `GET /api/chart_holdings` gives the local Quant Terminal each holding's shares, USD break-even (euro cost at today's rate) and current trailing stop. The terminal shows them beside its watchlist and as chart lines. It stores nothing and cannot change holdings.
+
 ### Feature: open Quant Terminal charts from the dashboard (`python/chart_terminal.py`, `static/open_charts.html`)
 - A Charts button in the header, and a chart icon beside each ticker, open the separate Quant Terminal app (`../quant_chart`) in its own tab, starting it when needed. Only the ticker is passed; no holdings data is sent.
 
