@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Trade plans refresh while open
+- An open plan updates every 15 seconds. If an update fails, the last plan stays, marked as not refreshed.
+
 ### Feature: Buy-back checklist
 - Trade plans list the drop since the morning high, the stock's EMAs, VIX, SPY and QQQ in one place. Display only, not a buy signal.
 - The ⚡ button is on every stock in the main table, so the checklist still opens after a full sale. A stock you don't hold no longer shows another stock's plan.

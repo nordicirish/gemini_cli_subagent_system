@@ -966,6 +966,44 @@ async function main() {
         assert(!soldPlanText.includes('NVDA'), 'another stock\'s plan must not be shown');
     });
 
+    // Open plans refresh themselves: capture the timer instead of waiting for it.
+    const realSetTimeout = window.setTimeout;
+    const realFetch = window.fetch;
+    let refreshPlan = null;
+    window.setTimeout = (fn, ms, ...a) => {
+        if (ms === 15000) { refreshPlan = fn; return 0; }
+        return realSetTimeout(fn, ms, ...a);
+    };
+    const buybackNvda = API['/api/analytics/buyback/NVDA'];
+    try {
+        const body = window.document.getElementById('exec-modal-body');
+        const settle = () => new Promise((r) => setTimeout(r, 50));
+        await window.openExecutionPlanModal('NVDA');
+        await settle();
+        API['/api/analytics/buyback/NVDA'] = { ...buybackNvda, as_of_et: '13:10' };
+        refreshPlan();
+        await settle();
+        const refreshed = body.textContent;
+        window.fetch = async () => { throw new Error('offline'); };
+        refreshPlan();
+        await settle();
+        const offline = body.textContent;
+        window.fetch = realFetch;
+        refreshPlan();
+        window.document.getElementById('close-exec-modal').click();
+        refreshPlan = null;
+        await settle();
+        check('An open trade plan refreshes itself, keeps the old plan if that fails, and stops when closed', () => {
+            assert(refreshed.includes('13:10 ET'), 'new data missing');
+            assert(offline.includes('Could not refresh') && offline.includes('Trailing stop protection'), 'old plan lost');
+            assert.strictEqual(refreshPlan, null, 'still refreshing after close');
+        });
+    } finally {
+        window.setTimeout = realSetTimeout;
+        window.fetch = realFetch;
+        API['/api/analytics/buyback/NVDA'] = buybackNvda;
+    }
+
     // Peak Zone Exceeded & Client-Side Below-Spot Guard
     const origNvdaPeak = API['/api/analytics/peak/NVDA'];
     try {

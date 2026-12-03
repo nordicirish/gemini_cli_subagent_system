@@ -3405,6 +3405,8 @@ async function armQuickTriggerFromPlan(ticker, op, target, label) {
 
 let _execModalRetryTimer = null;
 let _execModalActiveSym = '';
+let _execModalRun = 0;  // a newer run, or closing the plan, makes older responses stale
+const EXEC_MODAL_REFRESH_MS = 15000;
 
 function _clearExecModalRetry() {
     if (_execModalRetryTimer) {
@@ -3415,6 +3417,7 @@ function _clearExecModalRetry() {
 
 function closeExecutionPlanModal() {
     _clearExecModalRetry();
+    _execModalRun += 1;
     _execModalActiveSym = '';
     const overlay = document.getElementById('execution-plan-modal-overlay');
     if (overlay) closeModal(overlay);
@@ -3436,7 +3439,7 @@ async function _loadBuybackCheck(sym) {
             <table class="exec-ticket-table"><tbody>${rows}</tbody></table>
             <div class="text-muted" style="margin-top:6px;font-size:0.82rem;">${data.as_of_et ? `5-minute prices from ${_escAlertHtml(data.as_of_et)} ET or later. ` : ''}Not a buy signal.</div>`;
     } catch (e) {
-        box.textContent = 'Buy-back checklist unavailable. Reopen the plan to try again.';
+        box.textContent = 'Buy-back checklist unavailable. Trying again shortly.';
     }
 }
 
@@ -3450,6 +3453,8 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
     const sym = String(ticker || '').trim().toUpperCase();
     _clearExecModalRetry();
     _execModalActiveSym = sym;
+    const run = ++_execModalRun;
+    let nextRefreshMs = EXEC_MODAL_REFRESH_MS;
     if (titleSym) titleSym.textContent = sym || 'PORTFOLIO';
     if (_retryAttempt === 0) {
         if (fbEl) { fbEl.textContent = ''; fbEl.className = 'status-message inline-feedback'; }
@@ -3469,18 +3474,22 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         const peakData = (peakRes.status === 'fulfilled' && peakRes.value && peakRes.value.ok)
             ? await peakRes.value.json()
             : null;
+        if (run !== _execModalRun) return;
+        const updatedHtml = `<div id="exec-updated" class="text-muted" style="font-size:0.82rem;">Updated ${new Date().toLocaleTimeString()}. Refreshes while open.</div>`;
         const positions = Array.isArray(plan.positions) ? plan.positions : [];
         const pos = positions.find((p) => String(p.ticker || '').toUpperCase() === sym) || (sym ? null : positions[0]);
         const cash = plan.cash_reconciliation || {};
         const macroCal = plan.macro_calendar || {};
+        // Keep the last checklist on screen until the new one arrives.
+        const oldBuyback = document.getElementById('buyback-check');
         const buybackHtml = `
             <div class="exec-ticket-section">
                 <div class="quant-section-title">🔁 Buy-back checklist</div>
-                <div id="buyback-check" class="text-muted">Loading...</div>
+                <div id="buyback-check" class="text-muted">${oldBuyback ? oldBuyback.innerHTML : 'Loading...'}</div>
             </div>`;
         if (!pos) {
             bodyEl.innerHTML = sym
-                ? `<div class="empty-msg">You don't hold ${_escAlertHtml(sym)}, so there is no sell plan.</div>${buybackHtml}`
+                ? `<div class="empty-msg">You don't hold ${_escAlertHtml(sym)}, so there is no sell plan.</div>${updatedHtml}${buybackHtml}`
                 : '<div class="empty-msg">No open positions.</div>';
             _loadBuybackCheck(sym);
             return;
@@ -3628,6 +3637,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             <div class="exec-plan-summary">
                 ${summaryParts.length ? `<div>${summaryParts.join(' ')}</div>` : ''}
                 <div class="exec-advisory-note">Advisory plan only — GEM never places broker orders. Arm an alert or copy an order to act on it yourself.</div>
+                ${updatedHtml}
             </div>`;
 
         bodyEl.innerHTML = `
@@ -3661,15 +3671,26 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             </div>
         `;
         _loadBuybackCheck(sym || String(pos.ticker || ''));
-        if (needsLivePrice && _retryAttempt < 8 && overlay.classList.contains('active') && _execModalActiveSym === sym) {
-            _execModalRetryTimer = setTimeout(() => {
-                if (overlay.classList.contains('active') && _execModalActiveSym === sym) {
-                    openExecutionPlanModal(sym, _retryAttempt + 1);
-                }
-            }, 4000);
-        }
+        if (needsLivePrice && _retryAttempt < 8) nextRefreshMs = 4000;
     } catch (e) {
-        bodyEl.innerHTML = `<div class="quant-veto-item">Failed to load execution ticket: ${_escAlertHtml(e.message || 'error')}</div>`;
+        if (run !== _execModalRun) return;
+        const updatedEl = document.getElementById('exec-updated');
+        if (updatedEl) {
+            // A failed refresh keeps the last plan, marked as old.
+            updatedEl.className = 'text-yellow';
+            if (!updatedEl.textContent.startsWith('⚠')) updatedEl.textContent = `⚠ Could not refresh. ${updatedEl.textContent}`;
+        } else {
+            bodyEl.innerHTML = `<div class="quant-veto-item">Failed to load execution ticket: ${_escAlertHtml(e.message || 'error')}</div>`;
+        }
+    } finally {
+        if (run === _execModalRun) {
+            const refresh = () => {
+                if (!overlay.classList.contains('active')) return;
+                if (document.hidden) _execModalRetryTimer = setTimeout(refresh, EXEC_MODAL_REFRESH_MS);
+                else openExecutionPlanModal(sym, _retryAttempt + 1);
+            };
+            _execModalRetryTimer = setTimeout(refresh, nextRefreshMs);
+        }
     }
 }
 
