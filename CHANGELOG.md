@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Daily record of stock borrowing costs
+- While the dashboard runs, it saves Interactive Brokers' public list of borrowing costs once per trading day, to test short squeeze signals later. Nothing in the trading plan uses it yet.
+
 ### Fix: Market mood flickered and changed the header height
 - The header switched between the market mood and the VIX level on every refresh. It now always shows the market mood.
 - A full data refresh turns the Updated time yellow instead of adding a label to the row.

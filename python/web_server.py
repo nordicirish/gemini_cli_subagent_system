@@ -90,6 +90,7 @@ except ImportError:
 import fx_rates
 import bond_stress
 import broker_fees
+import borrow_fees
 import buyback_check
 import chart_terminal
 import target_tuner
@@ -3078,6 +3079,9 @@ def main() -> int:
 
     # Alerts that fire in Quant Terminal join the dashboard's alert feed.
     chart_terminal.start_alert_feed(ALERT_MONITOR.record_external_event, log=framework.log)
+
+    # Daily record of stock borrowing costs, kept for testing squeeze signals later.
+    borrow_fees.start(log=framework.log)
 
     # After each close: check the peak targets and suggest better ones for the Owner to approve.
     target_tuner.start(
