@@ -59,7 +59,12 @@ class TestLookupRuleOnRealFiles(unittest.TestCase):
         self.assertNotIn("## Enh 80", out)
 
     def test_registry_only_and_unknown_ids(self):
-        self.assertIn("listed in the registry", lookup_rule("MANDATE_07", base_dir=REPO))
+        self.assertIn("declare the active Antigravity Engine model tier", lookup_rule("MANDATE_07", base_dir=REPO))
+        with tempfile.TemporaryDirectory() as tmp:
+            rules_dir = Path(tmp) / "gem_trading_rules"
+            rules_dir.mkdir()
+            (rules_dir / "rules.md").write_text("## Mandate Registry\n- MANDATE_98: PLACEHOLDER\n", encoding="utf-8")
+            self.assertIn("listed in the registry", lookup_rule("MANDATE_98", base_dir=tmp))
         unknown = lookup_rule("MANDATE_99", base_dir=REPO)
         self.assertTrue(unknown.startswith("[lookup_rule] No rule with ID 'MANDATE_99'"))
         self.assertIn("Closest IDs:", unknown)

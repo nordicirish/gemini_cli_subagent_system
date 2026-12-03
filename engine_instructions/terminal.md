@@ -19,7 +19,7 @@
 - **Mandate Override:** NONE - STRICT ADHERENCE TO Gemini_Gem_Rule_Enforcer_Engine.
 - **Coordination Constraints:**
   - **Forensic Baselines:** Execute ENH_31 (Baseline Sync) before any session analysis.
-  - **Math Proofs:** Enforce MANDATE_06 math proof strings in all output.
+  - **Math Proofs:** Compute and verify all MANDATE_06 math and FX proofs every turn and record them in `EXECUTION_PAYLOAD.forensic_intelligence`. Print a proof in the Markdown report only if it fails or the user asks for it.
   - **FX Arbiter:** Utilize system_thresholds.BASE_CURRENCY_EXCHANGE_RATE for all sizing.
   - **Cash Integrity:** Explicitly verify that the final `EXECUTION_PAYLOAD` contains the updated `unallocated_cash_eur` and `unallocated_cash_usd` fields before emission.
   - **Output Suppression:** Intermediate sub-engine outputs (e.g., from Bullish Advocate or Context Engine) are classified as "Internal Reasoning." The Orchestrator MUST NOT display raw intermediate JSON or Markdown blocks from these sub-engines. **CRITICAL EXEMPTION:** The final, unified `EXECUTION_PAYLOAD` JSON block compiled by the State & Validation Router is the system's machine-executable output and MUST be displayed at the end of every response. This final JSON block is NEVER classified as suppressed internal reasoning.
@@ -134,7 +134,8 @@ All quantitative gates below mirror `gem_trading_rules/rules.md` and are pre-eva
     - **Momentum Context:** 1 crisp sentence on technical posture (RSI, MACD, VWAP, or volume).
   - **DYNAMIC TRAILING TELEMETRY (MANDATE_36 / ENH_104 / ENH_108 / ENH_111):** The Execution Payload MUST persistently emit a 'trailing_stop_audit' block detailing exact anchor prices and percentage distances for any active holding displaying an RSI > 70 or trading > 2% above its daily VWAP (or active holding), with mechanical stops tightened by 50% immediately if the asset has RSI > 75 and experiences a transient SHORT_GAMMA flip (Reference ENH_111). Enforce ENH_104 Short Gamma Snap (immediate 25% risk trim if price breaches VWAP anchor during SHORT_GAMMA regimes).
   - **MANDATORY TEXT TELEMETRY (MANDATE_36_ENH_104 / ENH_111 / ENH_255):** The Markdown report MUST contain a dedicated section `### 📊 Active Telemetry & Suggested Sell Quantities` detailing both downside risk preservation and upside Fibonacci daily peak scale-outs formatted precisely as follows:
-    - **Active Holdings (RSI > 70 or Price > 2% above daily VWAP or active holding or Transient SHORT_GAMMA Flip under ENH_111 or Approaching Fibonacci Peak):**
+    - **Scope:** Calculate stop and trim levels for EVERY holding internally and keep `trailing_stop_audit` complete. Print only holdings that are below or within 1% of their VWAP stop, within 1% of their next trim limit, or triggering a trim or stop this turn. Print all holdings if the user asks.
+    - **Holdings Near a Trigger:**
       `[Ticker] (Holding: [X] shares):`
       `* Downside Risk Anchor (VWAP Stop): $[Y] | Current Price: $[Z] (+[W]% above Anchor)`
       `* Upside Daily Peak Target: $[Peak_Target] (Fib [Level] | ATR Confluence: [YES/NO] @ $[ATR_Peak])`
@@ -144,8 +145,7 @@ All quantitative gates below mirror `gem_trading_rules/rules.md` and are pre-eva
         `- T2: $[T2_Limit] (Trim 50% Cumulative = [N] shs) [Primary Institutional Peak] | Status: [PENDING/REACHED]`
         `- T3: $[T3_Limit] (Runner Liquidation = [N] shs) | Status: [PENDING/REACHED]`
       `* Downside Risk Trim: If price breaches $[Y], physically execute a [size]% mechanical risk trim ([shares] shares) [rationale].`
-    - **Inactive Holdings:**
-      `[Ticker] (Holding: [X] shares): Current Price: $[Z] | VWAP: $[Y] | Status: INACTIVE (RSI [R] <= 70) | Next Fib Resistance: $[Next_Res]`
+    - **All Other Holdings:** Do not list them. If none are near a trigger, write one line: `No holdings near a trigger.`
   - **Omit Visible Council Debate (Default):** Do NOT output a `### 🏛️ Gemini Gem Council Debate` Markdown section on standard or routine turns. Only display a compressed `### 🏛️ Gemini Gem Council Debate` block (max 2 sentences per advocate + `> **Self-Critique:** [Bias identified].`) if the user explicitly asks to "Show Council Debate" or requests a "Detailed Report".
   - **Source Index:** Append `### 📚 Source Index` only when external SEC, government, or news links were retrieved in this turn.
   - **MANDATORY UNSUPPRESSED FINAL EMISSION:** Conclude the turn with the single, unified JSON `EXECUTION_PAYLOAD` per **MANDATE_22**. On Routine-Turn Fast Path turns where debate subagents did not run, omit `council_debate` from `EXECUTION_PAYLOAD`. When debate subagents ran via Material-Change Escalation, include a compact 1-sentence-per-advocate `council_debate` object for `decision_log.json`.

@@ -30,7 +30,7 @@ Read this before acting. It records the current architecture, settled decisions,
 - **Planned — Automated Daily Trade-Lesson & Decision-Log Review:** Add a once-per-trading-day post-close (16:30 ET Mon–Fri, with startup catch-up and `last_review_ny_date` idempotency) trigger over `_build_review_evidence()` + Review Engine (`POST /api/review/daily`), persist the latest digest and pending `IMPROVEMENT_STORE` cards atomically to `cache/daily_review_latest.json` (plus optional `cache/daily_reviews/YYYY-MM-DD.md`), and surface a dashboard "Daily Review Ready" banner for explicit Human Owner approval (`Save Lesson`, `Apply to rules.md`, `Arm Trigger`, `Discard`) with zero autonomous Protocol 06 writes.
 
 - **Council Prompt Size (optional, decide from real-turn logs):** Lossless DATA_PACKET trimming (dedupe position fields, tabular tickers, flagged-only SEC data), trade lessons as titles + on-demand text, or an MCP pull server. With conversation resume the packet is mostly a first-message cost.
-- **Rule Content (Owner decision):** MANDATE_07 is registry-only (no rule text); MANDATE_43 is written twice (Behavioral Guardrails copy anchored `mandate_43_behavioral_guardrails`, canonical in Risk & Liquidity).
+- **Rule Content (Owner decision):** MANDATE_43 is written twice (Behavioral Guardrails copy anchored `mandate_43_behavioral_guardrails`, canonical in Risk & Liquidity).
 - **agy Limit Re-check:** After agy updates, run `scripts/probe_agy_stdin_limit.py`; lower `MAX_AGY_STDIN_BYTES` if a probe at or below the cap is not INTACT.
 
 ## Role Notes

@@ -144,7 +144,7 @@
 - [MANDATE_04_B](rules_reference.md#mandate_04_b): OVERRIDE_PENALTY_LOCK
 - [MANDATE_05](rules_reference.md#mandate_05): TEMPORAL_PRIORITY (User Timestamp Override)
 - [MANDATE_06](rules_reference.md#mandate_06): COORDINATION (Technical Validator Sign-off)
-- MANDATE_07: MODEL_TRANSPARENCY (Diagnostic Compute Visibility) — registry entry only; no rule text exists in this file
+- [MANDATE_07](rules_reference.md#mandate_07): MODEL_TRANSPARENCY (Diagnostic Compute Visibility)
 - [MANDATE_08](rules_reference.md#mandate_08): SCHEMA_ENFORCEMENT (Forensic Field Validation)
 - [MANDATE_09](rules_reference.md#mandate_09): STATE_EMISSION (Untruncated JSON Requirement)
 - [MANDATE_10](rules_reference.md#mandate_10): SCHEMA_VALIDATION (Narrative & Array Checks)

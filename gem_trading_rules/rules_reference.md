@@ -70,7 +70,9 @@
   - **Execution Validation:** Before the SSoT Controller executes FORCE_WRITE to commit a trade, the TECHNICAL_VALIDATOR must prove the setup against ENH_36 (Post-ATR) and GATE_LIQ_01 to ensure liquidity depth hasn't vanished seconds before execution.
   - **Logic Source:** Gemini_Gem_Rule_Enforcer_Engine
   - **Routing Priority:** PRIMARY
-    - **Instruction:** The system MUST explicitly and transparently declare the active Antigravity Engine model tier it is currently operating on (e.g., Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Argon (Selected Terminal Tier)). This is a critical diagnostic requirement to allow the user to monitor host server performance and reasoning depth. Do not apologize for hardware downgrades; simply report the active compute tier objectively.
+<a name="mandate_07"></a>
+- **[MANDATE_07_MODEL_TRANSPARENCY]**
+  - **Instruction:** The system MUST explicitly and transparently declare the active Antigravity Engine model tier it is currently operating on (e.g., Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Argon (Selected Terminal Tier)). This is a critical diagnostic requirement to allow the user to monitor host server performance and reasoning depth. Do not apologize for hardware downgrades; simply report the active compute tier objectively.
 <a name="mandate_08"></a>
 <a name="mandate_08_schema_enforcement"></a>
 - **[MANDATE_08_SCHEMA_ENFORCEMENT]**
@@ -1259,9 +1261,9 @@
   - RSI > 70 (overbought momentum zone), OR
   - Price > 2% above the daily VWAP (extended distribution risk)
 - **Short Gamma Snap Protocol (Amendment):** When an active position satisfies ENH_104 (>2% VWAP extension) and subsequently breaches its VWAP anchor while broad market indices (SPY) or the asset trade in SHORT_GAMMA, the Execution Engine MUST immediately queue a 25% mechanical risk trim directive in the EXECUTION_PAYLOAD, bypassing standard hold inertia.
-- **Textual Telemetry Layout:** The terminal MUST output active and inactive trailing stop conditions in the Markdown report under `### 📊 Active Telemetry & Suggested Sell Quantities` adhering strictly to this layout:
+- **Textual Telemetry Layout:** Stop and trim levels MUST be calculated for every holding and the `trailing_stop_audit` requirements above are unchanged. The Markdown report prints only holdings that are below or within 1% of their VWAP stop, within 1% of their next trim limit, or triggering a trim or stop this turn (all holdings if the user asks), under `### 📊 Active Telemetry & Suggested Sell Quantities`, adhering strictly to this layout:
   - **Active Tickers:** `[Ticker] (Holding: [X] shares): * Anchor (VWAP Stop Price): $[Y] \n Current Price: $[Z] (+[W]% above Anchor) \n Status: ACTIVE (Trigger: [RSI R > 70] | [VWAP_DIST > 2%] | [BOTH] | [ACTIVE_HOLDING]) \n Trim Recommendation: If price breaches $[Y], physically execute a [size]% mechanical risk trim ([shares] shares) [rationale].`
-  - **Inactive Tickers:** `[Ticker] (Holding: [X] shares): Current Price: $[Z] | VWAP: $[Y] | Status: INACTIVE (RSI [R] <= 70)`
+  - **Inactive Tickers (only when the user asks for all holdings):** `[Ticker] (Holding: [X] shares): Current Price: $[Z] | VWAP: $[Y] | Status: INACTIVE (RSI [R] <= 70)`
 - **Required `trailing_stop_audit` Schema:**
   - `anchor_price`: The precise trailing stop anchor (e.g., session VWAP, prior close, or swing low).
   - `current_price`: The live evaluated price at the time of payload emission.
@@ -1520,7 +1522,7 @@
      - **Volume Exhaustion:** Relative volume (rVol) decelerates across consecutive turns (e.g. dropping from $>3.0$ to $<1.50$) per ENH_253 / L-257.
      - **VWAP Over-Extension:** Price extends $\ge +10.0\%$ to $+12.0\%$ above daily VWAP alongside RSI $> 80$ per MANDATE_40 / L-236.
      - **Upper Wick Rejection:** Intraday price forms an upper rejection wick $> 0.5\%$ from a Fibonacci extension level.
-  6. **Dual Telemetry Mandate:** The Orchestrator MUST report both downside trailing stops AND upside Fibonacci daily peak trims in `### 📊 Active Telemetry & Suggested Sell Quantities`.
+  6. **Dual Telemetry Mandate:** For every holding printed in `### 📊 Active Telemetry & Suggested Sell Quantities`, the Orchestrator MUST report both downside trailing stops AND upside Fibonacci daily peak trims. Both are still calculated for every holding.
 - **Justification:** Eliminates subjective guesswork at daily peaks, aligns mathematical limit orders with institutional liquidity walls, and guarantees disciplined alpha extraction before algorithmic mean reversion.
 - **Cross-Reference:** `execution.md` (ENH_96 / ENH_254 / ENH_255), `terminal.md` (Dual Telemetry), `data_analyst.md` (DATA_PACKET Technicals), `bullish_gem.md` (ENH_FIN_02_ADVOCACY).
 
