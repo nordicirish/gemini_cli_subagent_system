@@ -199,6 +199,7 @@ Owner-approved amendments (full text under `## Owner-Approved Amendments`; they 
 - [A-1](#amendment_a_1): Deduplicate per-ticker decision_log entries by (date, ticker, action) before backtest aggr… (ADD, 2026-12-01)
 - [A-2](#amendment_a_2): Require non-null agreement_score_sa and single-action-per-ticker-per-session uniqueness in… (ADD, 2026-12-01)
 - [A-3](#amendment_a_3): RATES_CREDIT_STRESS_GATE (ADD, 2026-12-02)
+- [A-4](#amendment_a_4): Require non-null agreement_score_sa and a single deduplicated action per (session_id, tick… (ADD, 2026-12-03)
 
 ## Engine Registry
 This registry serves as the system-wide directory mapping all active sub-agent and deterministic analytics components to their role, primary mandate ownership, and veto capabilities (Reference ENH_98 / MANDATE_04).
@@ -744,3 +745,9 @@ Rules approved by the owner from Review Engine proposals. Where an amendment con
 - **Rule:** Read `rates_credit_stress` from the DATA_PACKET (FRED daily: 10Y Treasury yield `DGS10` vs US High Yield OAS `BAMLH0A0HYM2`, change over 20 trading days). (1) **WARNING** (yield ≥ +25bp AND HY OAS ≥ +50bp): no new BUY or add-on in `Momentum_Breakouts` or `Episodic_Pivots` setups; every other new BUY is capped at 50% of its normally computed size; the Macro Sentinel MUST state both bp changes and their `as_of` dates at the top of the reply. (2) **WATCH** (yield ≥ +10bp AND HY OAS ≥ +15bp): new BUYs capped at 75% of normal size; the Macro Sentinel flags the reading in its summary. (3) **CALM**: no effect. (4) **UNAVAILABLE**: unknown, never treated as CALM; say so and grant no relief from any other gate. This rule only restricts new exposure: it never forces trims, liquidations or stop changes on its own, and it never loosens another rule. Where it overlaps the VIX gates, ENH_47/ENH_259 macro shield or MANDATE_48, the stricter limit applies (caps do not stack multiplicatively).
 - **Justification:** Treasury yields and high-yield credit spreads widening together signals a joint duration and credit sell-off (tightening financial conditions) that historically precedes broad equity drawdowns; rising yields alone (growth/inflation repricing) or wider spreads alone are already partly covered by ENH_116 and the VIX gates. The signal is daily with a one-business-day publication lag, so it governs new exposure rather than intraday exits.
 - **Source:** Owner directive (dashboard Bonds pill and Council DATA_PACKET field `rates_credit_stress`, commits `861ba2d` / `e2f35ce`)
+
+<a name="amendment_a_4"></a>
+### [AMENDMENT A-4] NEW_RULE (ADD) — owner-approved 2026-12-03
+- **Rule:** Require non-null agreement_score_sa and a single deduplicated action per (session_id, ticker) before any decision is committed to decision_log
+- **Justification:** 15/18 scored rows lacked agreement_score_sa and 1 session (turn-1795795640656-1-bmczgk) emitted conflicting HOLD/TRIM actions.
+- **Source:** Review Engine proposal `imp-04b36e63fa33`
