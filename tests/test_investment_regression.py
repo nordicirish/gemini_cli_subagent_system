@@ -55,8 +55,27 @@ class TestInvestmentRegression(unittest.TestCase):
         self.assertAlmostEqual(res["t1_100"], 26.83, places=2)
         self.assertAlmostEqual(res["t2_1618"], 28.34, places=2)
         self.assertAlmostEqual(res["t3_2618"], 30.79, places=2)
-        self.assertAlmostEqual(res["daily_peak_atr"], 25.79, places=2)
-        self.assertAlmostEqual(res["daily_peak_target"], 25.79, places=2)
+        # ENH_255 ceiling: open + 1.25 x ATR. The day already traded at 26.70, so the target is T1 above it.
+        self.assertAlmostEqual(res["daily_peak_atr"], 26.26, places=2)
+        self.assertAlmostEqual(res["daily_peak_target"], 26.83, places=2)
+
+    def test_exhausted_means_an_outsized_day_not_just_near_the_high(self):
+        from unittest.mock import patch
+
+        cache = fetch_stocks.cache
+        statuses = []
+        for high in (10.60, 11.60):  # ATR 1.00: a normal day, then a range of 1.65 ATR
+            with (
+                patch.dict(cache.day_high, {"HIBETA": high}), patch.dict(cache.day_low, {"HIBETA": 9.95}),
+                patch.dict(cache.day_open, {"HIBETA": 10.00}),
+            ):
+                res = fetch_stocks.calculate_fib_forecast(
+                    "HIBETA", high - 0.02, None, open_price=10.00, atr=1.00, rsi=60, rvol=1.0, vwap=10.20,
+                    session_change_pct=5.0, trend="UP",
+                )
+            statuses.append(res["daily_peak_status"])
+            self.assertGreater(res["daily_peak_target"], high)
+        self.assertEqual(statuses, ["EXPANDING", "PEAK_EXHAUSTED"])
 
     def test_fibonacci_bearish_pullback_uses_retracement_and_caps_at_hod(self):
         """Red/down sessions must emit Fib retracement resistance capped at HOD, never EXPANDING."""
@@ -189,8 +208,8 @@ class TestInvestmentRegression(unittest.TestCase):
         self.assertAlmostEqual(tick1["t3_2618"], tick2["t3_2618"], places=2)
 
         self.assertEqual(breakout["mode"], "EXTENSION")
-        self.assertAlmostEqual(breakout["daily_peak_atr"], 127.50, places=2)
-        self.assertAlmostEqual(breakout["daily_peak_target"], 127.50, places=2)
+        self.assertAlmostEqual(breakout["daily_peak_atr"], 128.50, places=2)
+        self.assertAlmostEqual(breakout["daily_peak_target"], 128.50, places=2)
         self.assertTrue(breakout["atr_confluence"])
         self.assertEqual(breakout["daily_peak_status"], "EXPANDING")
 

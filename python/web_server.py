@@ -11,7 +11,7 @@ import collections.abc
 import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, JSONResponse
 import threading
@@ -89,6 +89,7 @@ except ImportError:
 
 import fx_rates
 import bond_stress
+import broker_fees
 import chart_terminal
 from portfolio_proposals import (
     PROPOSAL_STORE,
@@ -2685,6 +2686,21 @@ def get_chart_holdings():
     positions = ANALYTICS_ENGINE.evaluate(*context)["positions"]
     stop_audit = ANALYTICS_ENGINE.build_execution_plan(*context)["trailing_stop_audit"]
     return DecimalJSONResponse({"holdings": chart_terminal.holdings_for_charts(positions, stop_audit)})
+
+
+class NordeaLevel(BaseModel):
+    level: int = Field(ge=1, le=4)
+
+
+@app.get("/api/nordea_level")
+def get_nordea_level():
+    return {"level": broker_fees.get_level()}
+
+
+@app.post("/api/nordea_level")
+def set_nordea_level(req: NordeaLevel):
+    broker_fees.set_level(req.level)
+    return {"level": req.level}
 
 
 @app.post("/api/chart_terminal/open")

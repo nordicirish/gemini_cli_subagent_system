@@ -29,14 +29,13 @@ except ImportError:
     from python import bond_stress
 
 try:
-    from broker_fees import estimate_sale
+    from broker_fees import estimate_sale, round_trip_costs
 except ImportError:
-    from python.broker_fees import estimate_sale
+    from python.broker_fees import estimate_sale, round_trip_costs
 
 NY_TZ = ZoneInfo("America/New_York")
 
 # Canonical system thresholds mirroring gem_trading_rules/rules.md
-GLOBAL_ALPHA_FRICTION_HURDLE = Decimal("0.0085")
 EUR_OMXH_FRICTION_HURDLE = Decimal("0.0025")
 FRONT_RUN_FACTOR = Decimal("0.9975")
 SWEEP_LIMIT_FACTOR = Decimal("0.9950")
@@ -1009,7 +1008,7 @@ class AnalyticsEngine:
         return {
             "as_of_ny": now_ny.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "friction_hurdles": {
-                "us_round_trip_pct": 0.85,
+                **round_trip_costs(),
                 "eur_omxh_round_trip_pct": 0.25,
             },
             "regime": regime,

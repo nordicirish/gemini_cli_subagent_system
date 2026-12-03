@@ -96,6 +96,16 @@ class TestPeakPredictor(unittest.TestCase):
         self.assertEqual(pred_cool["exhaustion_state"], "BUILDING")
         self.assertLess(pred_cool["exhaustion_score"], 45)
 
+    def test_peak_zone_is_not_capped_at_todays_high_but_must_be_reachable(self):
+        df = _build_synthetic_5m_rth(20)  # a typical day peaks at 10.50
+        row = {"open": 10.00, "price": 10.10, "atr": 0.70, "fib_forecast": {"pB": 10.12, "daily_peak_target": 10.12, "daily_peak_atr": 10.30}}
+        early, late = (
+            predict_daily_peak("UMAC", live_row=row, bars_df=df, ny_dt=datetime(2026, 11, 25, h, 50, tzinfo=NY_TZ), cache_path=None)
+            for h in (9, 15)
+        )
+        self.assertEqual(early["predicted_peak_low_usd"], 10.50)
+        self.assertEqual(late["predicted_peak_low_usd"], 10.18)  # 10 minutes left
+
     def test_peak_sell_limit_steps_up_in_zone_and_clears_above_peak_zone(self):
         """Early sell limit steps up to peak_high inside the Peak Zone and clears above it."""
         rows = []

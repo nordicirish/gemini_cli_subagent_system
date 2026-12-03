@@ -77,6 +77,16 @@
                                 <button id="open-indices-modal-btn" class="glow-btn outline mini" type="button"
                                     title="Choose which indices appear in the market overview cards">Manage tracked indices</button>
                             </div>
+                            <div class="app-settings-section">
+                                <label class="app-settings-title" for="nordea-level">Nordea fee level</label>
+                                <select id="nordea-level" title="Used for the fees in trade plans and the Council's minimum gain. Nordea sets your level each quarter from the fees you paid.">
+                                    <option value="1">1 · 0.20%, min €8</option>
+                                    <option value="2">2 · 0.18%, min €8</option>
+                                    <option value="3">3 · 0.15%, min €5</option>
+                                    <option value="4">4 · 0.06%, min €3</option>
+                                </select>
+                                <div id="nordea-level-status" class="status-message inline-feedback" role="status"></div>
+                            </div>
                             <div class="app-settings-section" id="admin-content">
                                 <div class="app-settings-title">Maintenance</div>
                                 <button id="clear-log-btn" class="glow-btn outline danger mini" type="button">🗑️ Clear decision log</button>
@@ -1021,7 +1031,7 @@
     </div>
 
     <script src="portfolio.js?v=18.72"></script>
-    <script src="app.js?v=19.31"></script>
+    <script src="app.js?v=19.32"></script>
     <script src="modern_ui.js?v=18.78"></script>
 </body>
 

@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 import web_server  # noqa: E402
 from analytics_engine import AnalyticsEngine  # noqa: E402
+import broker_fees  # noqa: E402
 from broker_fees import estimate_sale  # noqa: E402
 from macro_calendar import get_macro_calendar_status  # noqa: E402
 
@@ -82,6 +83,24 @@ class TestMacroCalendarShield(unittest.TestCase):
 
 
 class TestPhase4ExecutionAndRouter(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        level = patch.object(broker_fees, "LEVEL_PATH", os.path.join(tmp.name, "nordea_level.json"))
+        level.start()
+        self.addCleanup(level.stop)
+
+    def test_nordea_level_drives_the_round_trip_cost(self):
+        client = TestClient(web_server.app)
+        self.assertEqual(client.get("/api/nordea_level").json(), {"level": 1})
+        costs = {}
+        for level in (1, 2, 3, 4):
+            self.assertEqual(client.post("/api/nordea_level", json={"level": level}).status_code, 200)
+            costs[level] = AnalyticsEngine().evaluate(self._sample_state())["friction_hurdles"]["us_round_trip_pct"]
+        self.assertEqual(costs, {1: 1.13, 2: 1.09, 3: 1.03, 4: 0.85})
+        self.assertEqual(client.post("/api/nordea_level", json={"level": 5}).status_code, 422)
+        self.assertEqual(client.get("/api/nordea_level").json(), {"level": 4})
+
     def _sample_state(self):
         return {
             "status": "OPEN",

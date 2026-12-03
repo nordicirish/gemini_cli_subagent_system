@@ -550,6 +550,28 @@ function _rerenderCurrentTable() {
     }
 }
 
+// Settings: Nordea fee level (saved on the server, used by trade plans and the Council).
+(function initNordeaLevel() {
+    const select = document.getElementById('nordea-level');
+    const status = document.getElementById('nordea-level-status');
+    if (!select) return;
+    const request = async (options) => {
+        const res = await fetch('/api/nordea_level', options);
+        if (!res.ok) throw new Error('request failed');
+        select.value = String((await res.json()).level);
+    };
+    const show = (text, cls) => {
+        status.textContent = text;
+        status.className = `status-message inline-feedback active ${cls}`;
+    };
+    request().catch(() => show('Could not load your level.', 'text-red'));
+    select.addEventListener('change', () => {
+        request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level: Number(select.value) }) })
+            .then(() => show('Saved.', 'text-green'))
+            .catch(() => show('Not saved. Try again.', 'text-red'));
+    });
+})();
+
 // Drag a row to reorder tickers. One order, saved in this browser, is shared by the main table and
 // the Portfolio positions table. Display only: holdings data is never changed.
 let _tickerOrder = [];

@@ -330,8 +330,10 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Usage:** Target token count for active context after ENH_76 pruning.
   - **Status:** MASTER_CONSTANT
 - **GLOBAL_ALPHA_FRICTION_HURDLE:**
-  - **Value:** 0.0085
-  - **Usage:** Canonical 0.85% total round-trip friction floor for Institutional ESA Tier 4 on USD equities (comprising the 0.60% round-trip FX conversion component [0.30% per leg] plus ~0.25% spread/brokerage; native EUR/OMXH equities are exempt from the 0.60% FX component under ENH_58).
+  - **Value:** `precomputed_analytics.friction_hurdles.us_round_trip_pct` (1.13% at Nordea level 1, 1.09% at 2, 1.03% at 3, 0.85% at 4)
+  - **Small Trades:** Nordea charges at least `friction_hurdles.min_fee_eur_per_trade` per order. When the order is small enough for that minimum to apply, the hurdle is 0.73% plus two minimum fees divided by the position in EUR (level 1: 2.33% on EUR 1,000). Use the higher figure.
+  - **Precedence:** Any "0.85%" quoted elsewhere for this hurdle is the level 4 figure; use the live value.
+  - **Usage:** Total round-trip friction floor for the Nordea ESA on USD equities (0.60% round-trip FX conversion component [0.30% per leg] plus brokerage and ~0.13% spread; native EUR/OMXH equities are exempt from the 0.60% FX component under ENH_58).
   - **Status:** MASTER_CONSTANT
 - **VOLATILITY_REGIME_TELEMETRY:**
   - **Source Field:** `DATA_PACKET.tickers[*].volatility_regime` (`NORMAL` | `ELEVATED` | `HIGH_VOL` | `CRISIS`) paired with `rvol`, `gamma_flip_price`, and `net_gex_total`.
@@ -343,7 +345,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Status:** MASTER_CONSTANT / FORENSIC_GROUNDED
 - **Tax Posture:**
   - **Value:** TAX_FREE
-  - **Usage:** Zero capital gains liability. Position rotation frequency is constrained ONLY by the canonical 0.85% `GLOBAL_ALPHA_FRICTION_HURDLE` (ENH_FIN_02; 0.60% FX component exempt for EUR OMXH swaps under ENH_58), never by tax considerations.
+  - **Usage:** Zero capital gains liability. Position rotation frequency is constrained ONLY by the `GLOBAL_ALPHA_FRICTION_HURDLE` (ENH_FIN_02; 0.60% FX component exempt for EUR OMXH swaps under ENH_58), never by tax considerations.
   - **Used By:**
     - bullish_gem
     - red_team_gem
@@ -473,7 +475,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - context_engine
 - **Global Alpha Friction Hurdle (Legacy Round Trip):**
   - **Value:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-  - **Usage:** Institutional ESA round-trip cost (0.85%)
+  - **Usage:** Nordea ESA round-trip cost
   - **Used By:**
     - ssot_storage
     - fin_account_gate

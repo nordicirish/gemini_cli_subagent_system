@@ -6808,9 +6808,8 @@ def calculate_fib_forecast(
         p_b = day_h
         session_range = max(p_b - p_a, 0.0)
 
-        # Realistic Intraday ATR Ceiling anchored from session low and scaled by rVol
-        rvol_scale = min(max(rvol_val, 0.55), 1.25)
-        daily_peak_atr = round(day_l + (atr_val * rvol_scale), 2) if atr_val > 0 else 0.0
+        # Daily volatility ceiling (ENH_255)
+        daily_peak_atr = round(open_p + (1.25 * atr_val), 2) if atr_val > 0 else 0.0
 
         # Direction / Regime classification
         is_pullback = (
@@ -6969,12 +6968,10 @@ def calculate_fib_forecast(
             breakout_confirmed = (rvol_val >= 1.5) and (p >= p_b * 0.995) and (vwap_val <= 0 or p >= vwap_val)
             if breakout_confirmed:
                 raw_target = t2_val if (daily_peak_atr <= 0 or t2_val <= daily_peak_atr) else max(t1_val, daily_peak_atr)
-            elif p_b > p * 1.001:
-                raw_target = p_b
             else:
-                raw_target = t1_val
+                raw_target = t1_val  # not today's high so far: an uptrend usually makes a new one
 
-            if daily_peak_atr > p:
+            if daily_peak_atr > p_b:
                 daily_peak_target = min(raw_target, daily_peak_atr)
             else:
                 daily_peak_target = raw_target
@@ -6984,15 +6981,17 @@ def calculate_fib_forecast(
             )
 
             # Daily Peak Exhaustion Status per ENH_255
+            # Exhausted means an outsized day for this stock (1.5x its normal range), not just near a target.
             daily_peak_status = "EXPANDING"
-            if (daily_peak_target > 0 and p >= daily_peak_target * 0.995) or (
+            atr_frac = atr_val / p if (atr_val > 0 and p > 0) else 1.0
+            if (atr_val > 0 and session_range >= 1.5 * atr_val) or (
                 p >= t1_val and (
                     (rvol_val < 1.5 and rsi > 70)
                     or (vwap_val > 0 and p >= vwap_val * 1.10 and rsi > 80)
                 )
             ):
                 daily_peak_status = "PEAK_EXHAUSTED"
-            elif daily_peak_target > 0 and abs(p - daily_peak_target) / daily_peak_target <= 0.018:
+            elif daily_peak_target > 0 and abs(p - daily_peak_target) / daily_peak_target <= min(0.018, 0.15 * atr_frac):
                 daily_peak_status = "AT_PEAK_RESISTANCE"
 
         return {

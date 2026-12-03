@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Peak targets and exhaustion tuned to each stock's normal range
+- Replayed on 26 stocks over about 8 weeks: the day's high beat the bottom of the Peak Zone 40% of the time (was 69%) and its top 22% (was 44%) for volatile stocks.
+- The daily ceiling now follows ENH_255 (open + 1.25 x ATR). "Exhausted" needs a day range of 1.5 x ATR instead of a price near today's high.
+
+### Feature: Nordea fee level setting
+- Settings has the Nordea fee level. It drives the fees in trade plans and the Council's minimum-gain hurdle, which was fixed at the level 4 figure of 0.85%.
+
 ### Feature: Trade plans show proceeds after Nordea fees
 - Sell targets and defensive trims show the estimated trading and currency fees and the euros received. Display only: limits, stops and share counts are unchanged.
 

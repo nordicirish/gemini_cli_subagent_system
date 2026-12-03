@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_PEAK_CACHE_PATH = os.path.join("cache", "peak_profiles_cache.json")
 PEAK_PROFILE_TTL_SEC = 21600  # 6 hours
+REACHABLE_ATR = 0.7
 PEAK_SELL_MIN_HEADROOM = 0.001  # 0.1% above spot minimum for actionable front-run sell limit
 
 _CACHE_LOCK = threading.RLock()
@@ -350,6 +351,8 @@ def predict_daily_peak(
         dist_vwap = ((price - vwap) / vwap) * 100.0
     rsi = _safe_float(row.get("rsi")) or 50.0
     rvol = _safe_float(row.get("rvol"))
+    atr = _safe_float(row.get("atr"))
+    atr_pct = (atr / price * 100.0) if (atr and atr > 0 and price and price > 0) else 0.0
     posture = str(row.get("dealer_posture") or "NEUTRAL").strip().upper()
     fib = row.get("fib_forecast") if isinstance(row.get("fib_forecast"), dict) else {}
 
@@ -376,17 +379,19 @@ def predict_daily_peak(
         p50_peak = round(anchor * (1.0 + base_up / 100.0), 2)
         p75_peak = round(anchor * (1.0 + stretch_up / 100.0), 2)
 
-        fib_cap = _safe_float(fib.get("daily_peak_target"))
-        atr_cap = _safe_float(fib.get("daily_peak_atr"))
-        low_cands = [p50_peak]
-        if fib_cap and fib_cap >= anchor * 0.99:
-            low_cands.append(fib_cap)
-        peak_low = round(min(low_cands), 2)
+        # The zone is the stock's own typical (p50) to strong (p75) day, stepping up to p90 once today's
+        # high has passed the typical level.
+        peak_low, peak_high = p50_peak, p75_peak
+        p90_up = _safe_float(profile.get("upside_from_open_p90_pct"))
+        hod_now = _safe_float(fib.get("pB"))
+        if p90_up is not None and hod_now and hod_now > p50_peak:
+            peak_low, peak_high = p75_peak, max(p75_peak, round(anchor * (1.0 + p90_up / 100.0), 2))
 
-        high_cands = [p75_peak]
-        if atr_cap and atr_cap >= peak_low:
-            high_cands.append(atr_cap)
-        peak_high = round(max(peak_low, min(high_cands)), 2)
+        # Never above what is still reachable in the time left (about 1 day in 10 climbs further).
+        mins_left = 390.0 - float((now_ny.hour * 60 + now_ny.minute) - (9 * 60 + 30))
+        if price and atr and 0.0 <= mins_left <= 390.0:
+            reach = max(price + REACHABLE_ATR * atr * math.sqrt(mins_left / 390.0), hod_now or 0.0)
+            peak_low, peak_high = round(min(peak_low, reach), 2), round(min(peak_high, reach), 2)
 
         if price is not None and price > 0:
             min_above_spot = max(
@@ -422,18 +427,19 @@ def predict_daily_peak(
         if peak_high and price > peak_high:
             score += 25
             signals.append(f"ABOVE_PEAK_ZONE (spot > ${peak_high:.2f})")
-        elif price >= p50_peak * 0.985:
+        elif p75_peak and price >= p75_peak:
             score += 25
-            signals.append(f"RANGE_REACHED (spot >= p50 ${p50_peak:.2f})")
-        elif price >= p50_peak * 0.96:
+            signals.append(f"RANGE_REACHED (spot >= p75 ${p75_peak:.2f})")
+        elif price >= p50_peak:
             score += 15
-            signals.append(f"APPROACHING_P50 (${p50_peak:.2f})")
+            signals.append(f"ABOVE_P50 (${p50_peak:.2f})")
 
     if dist_vwap is not None:
-        if dist_vwap >= 3.0:
+        # A volatile stock has to be further from VWAP before it counts as stretched.
+        if dist_vwap >= max(3.0, 0.6 * atr_pct):
             score += 15
             signals.append(f"VWAP_EXTENDED (+{dist_vwap:.2f}%)")
-        elif dist_vwap >= 2.0:
+        elif dist_vwap >= max(2.0, 0.4 * atr_pct):
             score += 10
             signals.append(f"ABOVE_VWAP (+{dist_vwap:.2f}%)")
 
@@ -453,8 +459,9 @@ def predict_daily_peak(
     t1 = _safe_float(fib.get("t1_100"))
     t2 = _safe_float(fib.get("t2_1618"))
     fib_cap = _safe_float(fib.get("daily_peak_target"))
+    near_pct = min(0.012, 0.001 * atr_pct) if atr_pct else 0.012
     near_res = any(
-        lvl and lvl > 0 and price and abs(price - lvl) / lvl <= 0.012
+        lvl and lvl > 0 and price and abs(price - lvl) / lvl <= near_pct
         for lvl in (fib_cap, t1, t2)
     )
     if near_res or (posture == "LONG_GAMMA" and dist_vwap is not None and dist_vwap > 1.0):

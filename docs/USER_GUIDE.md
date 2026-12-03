@@ -20,7 +20,7 @@ The dashboard has five views. Switch with the tabs under the header or press **`
 
 Badges on the tabs show counts (holdings, stock ideas, active alerts). Links like `http://127.0.0.1:8000/#portfolio` open a view directly.
 
-**⚙ Settings** (top right) holds *Manage tracked indices* and *Clear decision log*. The decision log also keeps itself tidy: entries older than 90 days are deleted automatically (checked when the app starts and once a day). Set `DECISION_LOG_RETENTION_DAYS` to another number of days, or `0` to keep everything.
+**⚙ Settings** (top right) holds *Manage tracked indices*, your *Nordea fee level* (used for the fees in trade plans and the minimum gain the Council looks for) and *Clear decision log*. The decision log also keeps itself tidy: entries older than 90 days are deleted automatically (checked when the app starts and once a day). Set `DECISION_LOG_RETENTION_DAYS` to another number of days, or `0` to keep everything.
 
 ![Today view](images/ui-today.png)
 
@@ -97,7 +97,7 @@ If a buy costs more than the cash the app has recorded, the trade is still saved
 
 ![Portfolio view](images/ui-portfolio.png)
 
-**Trade plans (Execution Ticket)** open from **Trade plan**, the `⚡` on a held row, the summary bar, or the chart. Each starts with a one-line summary (*"Protective stop at $X. Scale-out sell limits at $Y / $Z."*), then shows the trailing stop, profit-taking limits (set 0.25% below each Fibonacci level), defensive trims (0.50% below price), the typical time the stock tops out, and a cash balance check. Each sell target and trim also shows the euros you would receive after estimated Nordea fees (level 1 trading fee plus the 0.3% currency fee); ⚠ marks sales where fees take 1% or more. Its early sell limit steps from the bottom to the top of today's Peak Zone once price enters that range, and switches to **Above Peak Zone** if price breaks above the whole Peak Zone so it never recommends a sell limit below the current price. Use **🔔 Arm** to set an alert or **📋 Copy** to copy an order — **GEM never places broker orders**.
+**Trade plans (Execution Ticket)** open from **Trade plan**, the `⚡` on a held row, the summary bar, or the chart. Each starts with a one-line summary (*"Protective stop at $X. Scale-out sell limits at $Y / $Z."*), then shows the trailing stop, profit-taking limits (set 0.25% below each Fibonacci level), defensive trims (0.50% below price), the typical time the stock tops out, and a cash balance check. Each sell target and trim also shows the euros you would receive after estimated Nordea fees (trading fee for the level chosen in ⚙ Settings, plus the 0.3% currency fee); ⚠ marks sales where fees take 1% or more. The Peak Zone runs from a typical to a strong day for that stock, limited to what it can still reach before the close. **Exhausted** in the table means today’s range is at least 1.5 times the stock’s normal daily range. Its early sell limit steps from the bottom to the top of today's Peak Zone once price enters that range, and switches to **Above Peak Zone** if price breaks above the whole Peak Zone so it never recommends a sell limit below the current price. Use **🔔 Arm** to set an alert or **📋 Copy** to copy an order — **GEM never places broker orders**.
 
 ![Execution Ticket](images/ui-execution-ticket.png)
 
