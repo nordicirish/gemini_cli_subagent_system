@@ -86,6 +86,17 @@ def _make_batch_quote(price: float, prev_close: float = 100.0, volume: int = 1_0
     }
 
 
+OPEN_MARKET_NOW = datetime(2026, 4, 20, 11, 0, tzinfo=NY_TZ)
+
+
+class _OpenMarketClock(datetime):
+    """Freezes fetch_stocks' clock mid-session: a quote stamped before 09:30 ET is rightly STALE when OPEN."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromtimestamp(OPEN_MARKET_NOW.timestamp(), tz)
+
+
 @contextlib.contextmanager
 def _isolated_pipeline_coordinators(
     *,
@@ -207,8 +218,8 @@ class TestMarketDataPipelineIntegration(_MarketDataPipelineIntegrationTestBase):
                 self.assertTrue(hist_started.wait(timeout=2.0))
 
                 # While historical worker is blocked in flight, live market data cycle executes for AAPL
-                batch_quotes = {"AAPL": _make_batch_quote(175.50, prev_close=170.0)}
-                with patch.object(fs, "get_batch_quotes", return_value=batch_quotes):
+                batch_quotes = {"AAPL": _make_batch_quote(175.50, prev_close=170.0, ts=int(OPEN_MARKET_NOW.timestamp()))}
+                with patch.object(fs, "datetime", _OpenMarketClock), patch.object(fs, "get_batch_quotes", return_value=batch_quotes):
                     fs.coordinate_market_data_cycle(
                         symbols=["AAPL"],
                         status="OPEN",
@@ -262,8 +273,8 @@ class TestMarketDataPipelineIntegration(_MarketDataPipelineIntegrationTestBase):
                 self.assertTrue(gex_started.wait(timeout=2.0))
 
                 # Execute live market data cycle for NVDA
-                batch_quotes = {"NVDA": _make_batch_quote(880.0, prev_close=870.0)}
-                with patch.object(fs, "get_batch_quotes", return_value=batch_quotes):
+                batch_quotes = {"NVDA": _make_batch_quote(880.0, prev_close=870.0, ts=int(OPEN_MARKET_NOW.timestamp()))}
+                with patch.object(fs, "datetime", _OpenMarketClock), patch.object(fs, "get_batch_quotes", return_value=batch_quotes):
                     fs.coordinate_market_data_cycle(
                         symbols=["NVDA"],
                         status="OPEN",
