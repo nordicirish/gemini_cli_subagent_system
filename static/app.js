@@ -3506,6 +3506,13 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             ? 'Awaiting live price — auto-refreshing...'
             : null;
 
+        // Nordea's trading and currency fees; a sale that loses 1% or more to fees is flagged.
+        const afterFees = (f) => {
+            if (!f) return '';
+            const high = Number(f.fee_pct) >= 1;
+            return `<div class="${high ? 'text-yellow' : 'text-muted'}" title="Estimated Nordea trading fee plus 0.3% currency fee${high ? '. Fees take a large share of this sale' : ''}">${high ? '⚠ ' : ''}€${Number(f.net_eur).toFixed(0)} after €${Number(f.fee_eur).toFixed(2)} fees (${Number(f.fee_pct).toFixed(1)}%)</div>`;
+        };
+
         const ladderRows = ladder.length
             ? ladder.map((lvl) => {
                 const ordTxt = _escAlertHtml(lvl.order_text || '');
@@ -3518,7 +3525,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                         <td><strong>${_escAlertHtml(lvl.tier)}</strong> (${lvl.tranche_pct}%)</td>
                         <td>${lvl.sell_shares} sh</td>
                         <td>$${limF}</td>
-                        <td>${proc}</td>
+                        <td>${proc}${afterFees(lvl.after_fees)}</td>
                         <td class="exec-actions-cell">
                             <button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', '>=', ${Number(lvl.limit_usd)}, '${_escAlertHtml(lvl.tier)} Fib Limit')">🔔 Arm</button>
                             <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${ordTxt}', this)">📋 Copy</button>
@@ -3531,13 +3538,13 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         const t50 = (pos.tranches || {})['50pct'];
         const sweepLim = pos.sweep_limit_usd != null ? Number(pos.sweep_limit_usd).toFixed(2) : null;
         const sweepRows = (t25 || t50) && sweepLim
-            ? [ ['25% Defensive Trim', t25], ['50% Heavy Trim', t50] ]
+            ? [ ['25% Defensive Trim', t25, '25pct'], ['50% Heavy Trim', t50, '50pct'] ]
                 .filter(([, t]) => t && t.sell_shares)
-                .map(([lbl, t]) => {
+                .map(([lbl, t, key]) => {
                     const ordTxt = `SELL ${t.sell_shares} ${pSym} LMT $${sweepLim}`;
                     return `
                         <div class="exec-sweep-row">
-                            <span><strong>${lbl}:</strong> ${t.sell_shares} sh @ $${sweepLim} <span class="text-muted" title="Limit set 0.50% below the current price so the trim fills quickly">(0.50% below price)</span></span>
+                            <span><strong>${lbl}:</strong> ${t.sell_shares} sh @ $${sweepLim} <span class="text-muted" title="Limit set 0.50% below the current price so the trim fills quickly">(0.50% below price)</span>${afterFees((pos.trim_after_fees || {})[key])}</span>
                             <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${_escAlertHtml(ordTxt)}', this)">📋 Copy Order</button>
                         </div>`;
                 }).join('')

@@ -198,7 +198,7 @@ const API = {
                     effective_stop_price: 117.81,
                 },
                 fib_limit_ladder: [
-                    { tier: 'T1', label: '1.000 Measured Move', tranche_pct: 25, sell_shares: 2, limit_usd: 123.19, est_proceeds_usd: 246.38, est_proceeds_eur: 224.45, order_text: 'SELL 2 NVDA LMT $123.19' },
+                    { tier: 'T1', label: '1.000 Measured Move', tranche_pct: 25, sell_shares: 2, limit_usd: 123.19, est_proceeds_usd: 246.38, est_proceeds_eur: 224.45, after_fees: { fee_eur: 8.67, net_eur: 215.78, fee_pct: 3.86 }, order_text: 'SELL 2 NVDA LMT $123.19' },
                     { tier: 'T2', label: '1.618 Golden Ratio', tranche_pct: 50, sell_shares: 5, limit_usd: 125.65, est_proceeds_usd: 628.25, est_proceeds_eur: 572.33, order_text: 'SELL 5 NVDA LMT $125.65' },
                 ],
                 order_directives: [],
@@ -785,6 +785,7 @@ async function main() {
         assert(execOverlay && execOverlay.classList.contains('active'), 'Execution Ticket modal did not open');
         assert(execBody && execBody.textContent.includes('$117.81') && execBody.textContent.includes('$123.19'), 'trailing stop or T1 fib limit missing');
         assert(execBody.textContent.includes('1000.00 EUR'), 'cash reconciliation proof missing');
+        assert(execBody.textContent.includes('⚠ €216 after €8.67 fees (3.9%)'), 'proceeds after fees missing');
         assert(calls.includes('POST /api/alerts'), '1-click Arm Stop did not POST /api/alerts');
     });
     check('Design Packages 1-3: Command Strip, numeric alignment, held-row Plan button, Regime fallback & Chart-to-Ticket link', () => {

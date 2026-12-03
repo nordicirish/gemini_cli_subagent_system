@@ -28,6 +28,11 @@ except ImportError:
     from python.sec_risk_overrides import annotate_sec_nlp_tickers
     from python import bond_stress
 
+try:
+    from broker_fees import estimate_sale
+except ImportError:
+    from python.broker_fees import estimate_sale
+
 NY_TZ = ZoneInfo("America/New_York")
 
 # Canonical system thresholds mirroring gem_trading_rules/rules.md
@@ -1339,6 +1344,7 @@ class AnalyticsEngine:
                         "limit_usd": lim_f,
                         "est_proceeds_usd": float(est_usd),
                         "est_proceeds_eur": float(est_eur) if est_eur is not None else None,
+                        "after_fees": estimate_sale(est_usd, fx_rate),
                         "order_text": f"SELL {sell_sh} {sym} LMT ${lim_f:.2f}",
                     })
 
@@ -1373,6 +1379,10 @@ class AnalyticsEngine:
                 "sweep_limit_usd": pos.get("sweep_limit_usd"),
                 "front_run_limit_usd": pos.get("front_run_limit_usd"),
                 "tranches": tranches,
+                "trim_after_fees": {
+                    key: estimate_sale(Decimal(str(tranches[key]["sell_shares"])) * Decimal(str(tranches[key]["sweep_limit_usd"])), fx_rate)
+                    for key in ("25pct", "50pct") if key in tranches
+                },
                 "trailing_stop": stop_audit,
                 "fib_limit_ladder": ladder,
                 "triggered_mandates": pos.get("triggered_mandates") or [],

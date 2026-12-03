@@ -1,6 +1,7 @@
 """Unit & Integration Tests for Phase 4 Python Analytics Offload."""
 
 from datetime import datetime
+from decimal import Decimal
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 import web_server  # noqa: E402
 from analytics_engine import AnalyticsEngine  # noqa: E402
+from broker_fees import estimate_sale  # noqa: E402
 from macro_calendar import get_macro_calendar_status  # noqa: E402
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -128,6 +130,13 @@ class TestPhase4ExecutionAndRouter(unittest.TestCase):
         self.assertEqual(pos["fib_limit_ladder"][0]["tier"], "T1")
         self.assertEqual(pos["fib_limit_ladder"][0]["limit_usd"], 10.97)
         self.assertEqual(pos["fib_limit_ladder"][0]["sell_shares"], 25)
+        # 25 x $10.97 / 1.10 = EUR 249.32; the EUR 8 minimum plus 0.3% currency fee = EUR 8.75
+        self.assertEqual(pos["fib_limit_ladder"][0]["after_fees"], {"fee_eur": 8.75, "net_eur": 240.57, "fee_pct": 3.51})
+        # 25 x $9.95 / 1.10 = EUR 226.14
+        self.assertEqual(pos["trim_after_fees"]["25pct"], {"fee_eur": 8.68, "net_eur": 217.46, "fee_pct": 3.84})
+        # Above EUR 4,000 the 0.20% rate applies: 0.5% in total
+        self.assertEqual(estimate_sale(Decimal("11000"), Decimal("1.10")), {"fee_eur": 50.0, "net_eur": 9950.0, "fee_pct": 0.5})
+        self.assertIsNone(estimate_sale(Decimal("100"), None))
         self.assertEqual(plan_clear["order_directives"][0]["rule_id"], "MANDATE_54")
 
         # Inside 48h macro shield window (2026-12-08 vs 2026-12-09 FOMC) -> 50% tightened stop (1.0%)

@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Trade plans show proceeds after Nordea fees
+- Sell targets and defensive trims show the estimated trading and currency fees and the euros received. Display only: limits, stops and share counts are unchanged.
+
 ### Feature: Drag tickers into your own order
 - Drag rows in the main table or the Portfolio positions table. Both share one order, saved in the browser; holdings data is not changed.
 
