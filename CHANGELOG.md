@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Market mood flickered and changed the header height
+- The header switched between the market mood and the VIX level on every refresh. It now always shows the market mood.
+- A full data refresh turns the Updated time yellow instead of adding a label to the row.
+
 ### Feature: Trade plans refresh while open
 - An open plan updates every 15 seconds. If an update fails, the last plan stays, marked as not refreshed.
 

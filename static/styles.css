@@ -331,7 +331,7 @@ h1 {
 .system-status {
     display: flex;
     align-items: center;
-    gap: 6px 14px;
+    gap: 6px 10px;
     font-size: var(--text-xs);
     flex-wrap: wrap;
     justify-content: flex-end;

@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.05">
+    <link rel="stylesheet" href="styles.css?v=19.06">
     <link rel="stylesheet" href="modern_ui.css?v=18.68">
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
@@ -43,7 +43,7 @@
                         <span id="market-status" class="value waiting">AWAITING CONNECTION...</span>
                     </div>
                     <div class="status-item" id="regime-status-container">
-                        <span class="label">Market Mood:</span>
+                        <span class="label">Mood:</span>
                         <span id="volatility-regime-pill" class="regime-pill regime-unknown">—</span>
                     </div>
                     <div class="status-item" id="macro-calendar-container">
@@ -56,10 +56,6 @@
                         <span id="bond-stress-pill" class="macro-cal-pill bond-stress-unavailable" data-state="UNAVAILABLE"
                             title="Warns when the 10-year Treasury yield and high-yield credit spreads are both rising (FRED, daily). Informational only.">🏦 —</span>
                     </div>
-                    <div class="status-item" id="refresh-status-container" style="display: none;">
-                        <span id="refresh-status" class="value text-yellow" style="font-weight: bold;">⚡ HEAVY
-                            REFRESH</span>
-                    </div>
                     <div class="status-item">
                         <span class="label">Updated:</span>
                         <span id="last-updated" class="value">—</span>
@@ -70,7 +66,7 @@
                         title="Open Quant Terminal charts in another tab">📈 Charts</a>
                     <div class="app-settings-wrap">
                         <button id="app-settings-btn" class="glow-btn outline header-action-btn" type="button"
-                            aria-expanded="false" aria-controls="app-settings-popover" title="Settings">⚙ Settings</button>
+                            aria-expanded="false" aria-controls="app-settings-popover" title="Settings" aria-label="Settings">⚙</button>
                         <div id="app-settings-popover" class="app-settings-popover" role="dialog" aria-label="Settings" hidden>
                             <div class="app-settings-section">
                                 <div class="app-settings-title">Market overview</div>
@@ -1035,7 +1031,7 @@
     </div>
 
     <script src="portfolio.js?v=18.72"></script>
-    <script src="app.js?v=19.35"></script>
+    <script src="app.js?v=19.36"></script>
     <script src="modern_ui.js?v=18.79"></script>
 </body>
 

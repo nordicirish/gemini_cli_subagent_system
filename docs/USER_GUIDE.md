@@ -30,7 +30,7 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
 
 1. Open **`http://127.0.0.1:8000`** — you land on **Today**.
 2. Check the **alert bar** at the very top. It shows the two most serious alerts and a **+N more → Alerts** link; it disappears when nothing needs attention.
-3. Glance at **Market Mood** (e.g. `Elevated`, `Bearish · Volatile`) and the **Macro** pill, which warns before big releases (Fed decisions, jobs report, CPI) and notes when stops are tightened for them.
+3. Glance at **Mood** (e.g. `Bullish · Calm`, `Bearish · Volatile`) and the **Macro** pill, which warns before big releases (Fed decisions, jobs report, CPI) and notes when stops are tightened for them.
    Next to it, the **Bonds** pill shows whether the 10-year Treasury yield and the high-yield credit spread (the extra yield junk bonds pay over Treasuries) are **both rising**. Each is compared with its value 20 trading days earlier, using St. Louis Fed (FRED) daily data:
    - **🏦 Calm**: they are not both rising meaningfully.
    - **⚠️ Watch**: the yield is up at least 0.10 percentage points **and** the spread is up at least 0.15.

@@ -56,10 +56,8 @@ function updateVolatilityRegimePill(state) {
         (state && state.precomputed_analytics && state.precomputed_analytics.regime && state.precomputed_analytics.regime.volatility_state) ||
         (_lastQuantAnalytics && _lastQuantAnalytics.regime && _lastQuantAnalytics.regime.volatility_state) ||
         '';
-    let rawRegime = String((state && state.volatility_regime) || (regimeSample && regimeSample.volatility_regime) || '').trim();
-    if (!rawRegime || /^UNAVAILABLE$|^UNKNOWN$/i.test(rawRegime)) {
-        rawRegime = String(analyticsRegime || rawRegime).trim();
-    }
+    // The rows' volatility_regime only describes the VIX level, so it is used until the market regime has loaded.
+    const rawRegime = String(analyticsRegime || (regimeSample && regimeSample.volatility_regime) || '').trim();
     const upper = rawRegime.toUpperCase();
 
     let cls = 'regime-unknown';
@@ -1728,10 +1726,8 @@ async function pollData() {
             }
 
             // Heavy Refresh indicator
-            const refreshContainer = document.getElementById('refresh-status-container');
-            if (refreshContainer) {
-                refreshContainer.style.display = state.is_heavy_refresh ? 'flex' : 'none';
-            }
+            dUpdated.classList.toggle('text-yellow', Boolean(state.is_heavy_refresh));
+            dUpdated.title = state.is_heavy_refresh ? 'Full data refresh in progress' : '';
 
             // Render table with bifurcated sections
             renderTable(state.tickers, state);

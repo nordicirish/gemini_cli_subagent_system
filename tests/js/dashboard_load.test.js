@@ -623,8 +623,8 @@ async function main() {
     check('Package A: regime pill, ticker-first macro HUD, and collapsible tools sidebar', () => {
         const pill = window.document.getElementById('volatility-regime-pill');
         assert(pill, 'volatility-regime-pill missing');
-        assert.strictEqual(pill.textContent.trim(), 'Elevated');
-        assert.strictEqual(pill.getAttribute('data-regime'), 'ELEVATED');
+        assert.strictEqual(pill.textContent.trim(), 'Elevated volatility');
+        assert.strictEqual(pill.getAttribute('data-regime'), 'ELEVATED_VOLATILITY');
         assert(pill.classList.contains('regime-elevated'), 'expected regime-elevated class');
 
         const macroTicker = window.document.querySelector('#macro-card-SPY .macro-ticker');
@@ -804,7 +804,7 @@ async function main() {
         assert(nvdaRowPlanBtn, 'inline Execution Ticket button missing on held NVDA row');
 
         window.updateVolatilityRegimePill({
-            volatility_regime: 'UNAVAILABLE',
+            tickers: [{ ticker: 'SPY', volatility_regime: 'NORMAL' }],  // VIX level only: must not replace the mood
             precomputed_analytics: { regime: { volatility_state: 'BEAR_VOLATILE' } },
         });
         const pill = window.document.getElementById('volatility-regime-pill');
