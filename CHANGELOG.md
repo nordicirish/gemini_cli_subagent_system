@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: open Quant Terminal charts from the dashboard (`python/chart_terminal.py`, `static/open_charts.html`)
+- A Charts button in the header, and a chart icon beside each ticker, open the separate Quant Terminal app (`../quant_chart`) in its own tab, starting it when needed. Only the ticker is passed; no holdings data is sent.
+
 ### Change: Council starts on Hydrogen Medium and always states an agreement score (`python/agent_framework.py`, `python/decision_backtester.py`, `python/web_server.py`)
 - The Council's default model is now `gemini-4-hydrogen-medium` (about 52 s against 93 s for High in a two-run comparison). High remains selectable in the dashboard, and PRO / THINKING subagents stay on High. A retired model ID left in `config.json` no longer overrides the default.
 - Every Council reply must include `risk_metrics.agreement_score_sa` (amendment A-2) and `agreement_score_basis`: `debate` for subagent votes, `estimate` for the model's own judgement. The decision log records both.

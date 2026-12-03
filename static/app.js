@@ -1245,6 +1245,7 @@ function renderTable(tickers, state) {
             <tr class="chart-clickable" data-ticker="${safeSym}" tabindex="0" onclick="openChartModal('${safeSym}')" title="Open ${safeSym} chart &amp; inspector (click or Enter)">
                 <td class="ticker-cell ${row._isScout ? 'is-scout' : ''}" data-sec-ticker="${safeSym}">
                     <span class="ticker-symbol ${dayColor}">${safeSym}</span>
+                    <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
                     ${scoutIndicator}${heldPlanHtml}${secBadgeHtml}${secNlpBadgeHtml}
                 </td>
                 <td class="num-col ${pClass}">${isNum(row.price) ? `$${p}` : p}</td>

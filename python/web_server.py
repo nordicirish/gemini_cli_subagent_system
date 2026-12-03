@@ -89,6 +89,7 @@ except ImportError:
 
 import fx_rates
 import bond_stress
+import chart_terminal
 from portfolio_proposals import (
     PROPOSAL_STORE,
     ProposalConflictError,
@@ -2675,6 +2676,16 @@ def get_execution_plan_endpoint():
 def get_macro_calendar_endpoint():
     """Read-only Tier-1 Macro Economic Calendar Shield status (ENH_47 / ENH_259)."""
     return get_macro_calendar_status(now_ny=agent_framework.ny_now())
+
+
+@app.post("/api/chart_terminal/open")
+def open_chart_terminal():
+    """Starts the local Quant Terminal if needed and returns its address (static/open_charts.html)."""
+    try:
+        return {"url": chart_terminal.ensure_running()}
+    except chart_terminal.ChartTerminalError as exc:
+        framework.log(f"[System Warning] {exc}")
+        return JSONResponse({"status": "error", "detail": str(exc)}, status_code=503)
 
 
 @app.get("/api/analytics/bond_stress")

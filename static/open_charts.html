@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Opening charts…</title>
+    <style>
+        body { margin: 0; height: 100vh; display: grid; place-items: center; background: #0d1117; color: #c9d1d9; font: 15px/1.5 system-ui, sans-serif; }
+        a { color: #58a6ff; }
+    </style>
+</head>
+<body>
+    <p id="status" role="status">Opening charts…</p>
+    <script>
+        (async () => {
+            const status = document.getElementById('status');
+            try {
+                const res = await fetch('/api/chart_terminal/open', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Quant Terminal did not start');
+                const target = new URL(data.url);
+                const sym = (new URLSearchParams(location.search).get('symbol') || '').trim().toUpperCase();
+                // "US:" keeps a stock ticker from being read as a coin or a futures contract.
+                if (sym) target.searchParams.set('symbol', /^[A-Z]{1,5}$/.test(sym) ? `US:${sym}` : sym);
+                location.replace(target.href);
+            } catch (e) {
+                document.title = 'Charts unavailable';
+                status.textContent = `Couldn't open charts: ${e.message}. Reload this page to try again.`;
+            }
+        })();
+    </script>
+</body>
+</html>

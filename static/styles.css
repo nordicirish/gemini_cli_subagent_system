@@ -331,9 +331,10 @@ h1 {
 .system-status {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 6px 14px;
     font-size: var(--text-xs);
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     min-width: 0;
 }
 
@@ -720,6 +721,22 @@ tbody tr:hover td {
     align-items: center;
     gap: 8px;
     vertical-align: middle;
+}
+
+#open-charts-btn,
+.open-charts-link {
+    text-decoration: none;
+}
+
+.open-charts-link {
+    margin-left: 4px;
+    font-size: 0.75rem;
+    opacity: 0.55;
+}
+
+.open-charts-link:hover,
+.open-charts-link:focus-visible {
+    opacity: 1;
 }
 
 .ticker-cell .scout-dot {
