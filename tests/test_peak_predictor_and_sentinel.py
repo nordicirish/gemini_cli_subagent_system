@@ -22,6 +22,13 @@ from peak_predictor import compute_historical_peak_profile, compute_intraday_rhy
 NY_TZ = ZoneInfo("America/New_York")
 
 
+def setUpModule():
+    """The Owner's approved target changes must not affect these tests."""
+    settings = patch("target_tuner.SETTINGS_PATH", "missing.json")
+    settings.start()
+    unittest.addModuleCleanup(settings.stop)
+
+
 def _build_synthetic_5m_rth(num_days: int = 20) -> pd.DataFrame:
     """Builds 20 trading days where price opens at 10.00, peaks at 10:00 ET (+5%), and fades to 10.12."""
     rows = []

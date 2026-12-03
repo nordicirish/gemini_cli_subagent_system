@@ -913,6 +913,13 @@ async function main() {
         assert(impCard.textContent.includes('A-1'), 'applied card should show the amendment id');
     });
 
+    const targetCard = window.chatUI._buildImprovementCard({ id: 'imp-2', kind: 'target', ticker: 'UMAC', text: 'Raise by 10%.' });
+    check('Daily target check: a suggestion renders as its own approval card', () => {
+        assert(targetCard.textContent.includes('Suggested peak target change (UMAC): not applied yet'), targetCard.textContent);
+        assert.strictEqual(targetCard.querySelector('.proposal-apply').textContent, 'Apply new target');
+        assert(targetCard.querySelector('.improvement-text').readOnly, 'the suggested number cannot be edited');
+    });
+
     // Review Log / Chat actionable recommendation buttons & cost estimate removal check
     window.chatUI.appendMessage('ai', [
         '### 🏁 Final Council Decision',

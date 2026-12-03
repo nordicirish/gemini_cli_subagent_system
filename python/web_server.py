@@ -91,6 +91,7 @@ import fx_rates
 import bond_stress
 import broker_fees
 import chart_terminal
+import target_tuner
 from portfolio_proposals import (
     PROPOSAL_STORE,
     ProposalConflictError,
@@ -2692,6 +2693,11 @@ class NordeaLevel(BaseModel):
     level: int = Field(ge=1, le=4)
 
 
+@app.get("/api/target_check")
+def get_target_check():
+    return {"last_result": target_tuner.last_result()}
+
+
 @app.get("/api/nordea_level")
 def get_nordea_level():
     return {"level": broker_fees.get_level()}
@@ -3062,6 +3068,17 @@ def main() -> int:
 
     # Alerts that fire in Quant Terminal join the dashboard's alert feed.
     chart_terminal.start_alert_feed(ALERT_MONITOR.record_external_event, log=framework.log)
+
+    # After each close: check the peak targets and suggest better ones for the Owner to approve.
+    target_tuner.start(
+        lambda: [p["ticker"] for p in ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context())["positions"]],
+        IMPROVEMENT_STORE,
+        lambda tickers, day: ALERT_MONITOR.record_external_event(
+            source="target_tuner", dedupe_key=day.isoformat(), label="Target check",
+            message=f"New peak target suggestions for {', '.join(tickers)}. Open Ask AI Council to approve or discard them.",
+        ),
+        log=framework.log,
+    )
 
     try:
         import fetch_stocks

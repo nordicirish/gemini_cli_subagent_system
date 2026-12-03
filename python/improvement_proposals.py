@@ -21,14 +21,17 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 try:
+    import target_tuner
     from atomic_io import atomic_read_json, atomic_update_json
     from tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 except ImportError:
+    from python import target_tuner
     from python.atomic_io import atomic_read_json, atomic_update_json
     from python.tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 
 KIND_LESSON = "lesson"
 KIND_RULE = "rule"
+KIND_TARGET = "target"
 STATUS_PENDING = "pending"
 STATUS_APPLIED = "applied"
 STATUS_DISCARDED = "discarded"
@@ -267,6 +270,10 @@ class ImprovementProposalStore:
         rec["justification"] = str(justification or "").strip()[:MAX_TEXT_CHARS]
         return self._stage(rec)
 
+    def stage_target(self, ticker: str, scale: float, text: str) -> Dict[str, Any]:
+        rec = self._base_record(KIND_TARGET, text, "the daily target check", None)
+        return self._stage({**rec, "ticker": ticker, "scale": scale})
+
     # --- queries ---------------------------------------------------------------------
 
     def get(self, proposal_id: str) -> Dict[str, Any]:
@@ -298,8 +305,8 @@ class ImprovementProposalStore:
 
         return self._mutate(_fn)
 
-    def discard(self, proposal_id: str) -> Dict[str, Any]:
-        return self._resolve(proposal_id, STATUS_DISCARDED, {})
+    def discard(self, proposal_id: str, status: str = STATUS_DISCARDED) -> Dict[str, Any]:
+        return self._resolve(proposal_id, status, {})
 
     def apply(self, proposal_id: str, edited_text: Optional[str] = None) -> Dict[str, Any]:
         """Owner approval: writes the (optionally edited) lesson or rule amendment, then marks it applied."""
@@ -318,6 +325,9 @@ class ImprovementProposalStore:
                 extra = {"applied_text": text, "duplicate": result["duplicate"]}
             elif record["kind"] == KIND_RULE:
                 extra = {"applied_text": text, **self._apply_rule(record, text)}
+            elif record["kind"] == KIND_TARGET:
+                target_tuner.set_scale(record["ticker"], record["scale"])
+                extra = {}
             else:
                 raise ImprovementValidationError(f"Unknown proposal kind: {record.get('kind')}")
             return self._resolve(proposal_id, STATUS_APPLIED, extra)

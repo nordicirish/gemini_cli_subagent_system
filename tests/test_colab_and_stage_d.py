@@ -30,6 +30,13 @@ import peak_predictor
 import web_server
 
 
+def setUpModule():
+    """The Owner's approved target changes must not affect these tests."""
+    settings = patch("target_tuner.SETTINGS_PATH", "missing.json")
+    settings.start()
+    unittest.addModuleCleanup(settings.stop)
+
+
 class TestColabCalibrationAndStageD(unittest.TestCase):
     def _sample_valid_calibration(self):
         return {

@@ -2055,6 +2055,7 @@ const ModernChat = {
 
     _buildImprovementCard(p) {
         const isRule = p.kind === 'rule';
+        const isTarget = p.kind === 'target';
         const card = document.createElement('div');
         card.className = 'proposal-card improvement-card';
         card.dataset.improvementId = p.id;
@@ -2063,14 +2064,14 @@ const ModernChat = {
 
         const title = document.createElement('div');
         title.className = 'proposal-title';
-        title.textContent = isRule
+        title.textContent = isTarget ? `🎯 Suggested peak target change (${p.ticker}): not applied yet` : isRule
             ? `🧠 Proposed rule ${p.action === 'MODIFY' ? 'change' : 'addition'}: not applied yet`
             : `🧠 Proposed trade lesson${p.ticker && p.ticker !== 'PORTFOLIO' ? ` (${p.ticker})` : ''}: not saved yet`;
         card.appendChild(title);
 
         const meta = document.createElement('div');
         meta.className = 'proposal-meta';
-        meta.textContent = isRule
+        meta.textContent = isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.' : isRule
             ? `From ${p.source || 'the Review Engine'}. Applying appends it to "Owner-Approved Amendments" in rules.md. Edit the text first if needed.`
             : `From ${p.source || 'an agent'}. Applying saves it to the trade lessons registry. Edit the text first if needed.`;
         card.appendChild(meta);
@@ -2079,7 +2080,8 @@ const ModernChat = {
         text.className = 'improvement-text';
         text.rows = 3;
         text.value = p.text || '';
-        text.setAttribute('aria-label', isRule ? 'Proposed rule text' : 'Proposed lesson text');
+        text.readOnly = isTarget;
+        text.setAttribute('aria-label', isTarget ? 'Suggested change' : isRule ? 'Proposed rule text' : 'Proposed lesson text');
         card.appendChild(text);
 
         if (p.justification) {
@@ -2094,7 +2096,7 @@ const ModernChat = {
         const applyBtn = document.createElement('button');
         applyBtn.type = 'button';
         applyBtn.className = 'glow-btn proposal-apply';
-        applyBtn.textContent = isRule ? 'Apply to rules.md' : 'Save lesson';
+        applyBtn.textContent = isTarget ? 'Apply new target' : isRule ? 'Apply to rules.md' : 'Save lesson';
         const discardBtn = document.createElement('button');
         discardBtn.type = 'button';
         discardBtn.className = 'glow-btn outline proposal-discard';
@@ -2122,6 +2124,7 @@ const ModernChat = {
     async _resolveImprovement(card, action) {
         const id = card.dataset.improvementId;
         const isRule = card.dataset.kind === 'rule';
+        const isTarget = card.dataset.kind === 'target';
         const status = card.querySelector('.proposal-status');
         const textEl = card.querySelector('.improvement-text');
         const controls = card.querySelectorAll('button, textarea');
@@ -2139,8 +2142,8 @@ const ModernChat = {
                 if (action === 'apply') {
                     const p = data.proposal || {};
                     this._setImprovementCardState(card, 'applied',
-                        isRule ? `✅ Rule amendment applied${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
-                        isRule ? 'Agents will use it from their next call.' : (p.duplicate ? 'This lesson was already in the registry.' : 'Added to the trade lessons registry.'));
+                        isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule amendment applied${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
+                        isTarget ? 'Used from the next price update.' : isRule ? 'Agents will use it from their next call.' : (p.duplicate ? 'This lesson was already in the registry.' : 'Added to the trade lessons registry.'));
                 } else {
                     this._setImprovementCardState(card, 'discarded', '✖ Proposal discarded', 'Nothing was written.');
                 }

@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Daily target check
+- After each close, holdings' peak targets are backtested on a year of daily prices. Changes that hold up on unseen days are suggested for the Owner to approve; approval changes one bounded number per stock, never code or rules.
+- Trade plans show how far a stock usually drops after its morning high.
+
 ### Change: Peak targets and exhaustion tuned to each stock's normal range
 - Replayed on 26 stocks over about 8 weeks: the day's high beat the bottom of the Peak Zone 40% of the time (was 69%) and its top 22% (was 44%) for volatile stocks.
 - The daily ceiling now follows ENH_255 (open + 1.25 x ATR). "Exhausted" needs a day range of 1.5 x ATR instead of a price near today's high.

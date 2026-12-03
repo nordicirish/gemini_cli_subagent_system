@@ -301,6 +301,7 @@ function initWorkspaceNav() {
 function _initAppSettingsPopover() {
     const btn = document.getElementById('app-settings-btn');
     const pop = document.getElementById('app-settings-popover');
+    const targetCheck = document.getElementById('target-check-status');
     if (!btn || !pop || btn._gemSettingsBound) return;
     btn._gemSettingsBound = true;
     const setOpen = (open) => {
@@ -311,6 +312,11 @@ function _initAppSettingsPopover() {
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
         setOpen(pop.hidden);
+        if (!pop.hidden && targetCheck) {
+            fetch('/api/target_check').then((r) => r.json())
+                .then((d) => { targetCheck.textContent = d.last_result || ''; })
+                .catch(() => { targetCheck.textContent = 'Could not load the last result.'; });
+        }
     });
     // Opening the Indices editor (or any modal) from the popover closes the popover.
     pop.addEventListener('click', (e) => {
@@ -3509,7 +3515,9 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                         <div><span>Typical high of day</span><strong>${_escAlertHtml(prof.median_peak_time_et || '—')} ET</strong></div>
                         <div><span>Peak Window</span><strong>${_escAlertHtml(prof.peak_window_start_et || '—')}–${_escAlertHtml(prof.peak_window_end_et || '—')}</strong></div>
                         <div><span>Days peaking before 10:30</span><strong>${prof.pct_peaking_before_1030 != null ? `${prof.pct_peaking_before_1030}%` : '—'}</strong></div>
-                        <div><span>Avg drop after the high</span><strong>${prof.avg_fade_from_peak_pct != null ? `${prof.avg_fade_from_peak_pct}%` : '—'}</strong></div>
+                        ${prof.morning_drop_p50_pct != null
+                            ? `<div title="From the high before 11:30 ET to the lowest price later that day: half of days drop at least this much, and 3 in 4 days at least ${prof.morning_drop_p25_pct}%. Selling and buying back costs about 1% in Nordea fees, more on small trades."><span>Usual drop after morning high</span><strong>${prof.morning_drop_p50_pct}%</strong></div>`
+                            : `<div><span>Avg drop after the high</span><strong>${prof.avg_fade_from_peak_pct != null ? `${prof.avg_fade_from_peak_pct}%` : '—'}</strong></div>`}
                     </div>
                     <div class="exec-kv-row" style="margin-top:6px;">
                         <span>Peak Zone: <strong>${zoneTxt}</strong></span>

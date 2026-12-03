@@ -20,6 +20,11 @@ import time
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
+try:
+    from target_tuner import get_scale
+except ImportError:
+    from python.target_tuner import get_scale
+
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_PEAK_CACHE_PATH = os.path.join("cache", "peak_profiles_cache.json")
 PEAK_PROFILE_TTL_SEC = 21600  # 6 hours
@@ -152,7 +157,7 @@ def compute_historical_peak_profile(
             if (
                 isinstance(hit, dict)
                 and (ts - float(hit.get("cached_at", 0.0))) < PEAK_PROFILE_TTL_SEC
-                and isinstance((hit.get("profile") or {}).get("intraday_rhythm"), dict)
+                and "morning_drop_p50_pct" in (hit.get("profile") or {})
             ):
                 out = dict(hit["profile"])
                 out["cached"] = True
@@ -189,6 +194,7 @@ def compute_historical_peak_profile(
     upsides_pct: List[float] = []
     fades_pct: List[float] = []
     morning_fades_pct: List[float] = []
+    morning_drops_pct: List[float] = []  # from the high before 11:30 to the lowest price later that day
     gap_up_upsides: List[float] = []
     gap_up_minutes: List[float] = []
     slot_returns: Dict[int, List[float]] = {}
@@ -227,6 +233,12 @@ def compute_historical_peak_profile(
 
         up_pct = ((high_val - open_px) / open_px) * 100.0
         fade_pct = ((close_px - high_val) / high_val) * 100.0
+
+        morning = day_df[day_df.index.hour * 60 + day_df.index.minute < 11 * 60 + 30]
+        if not morning.empty:
+            later = day_df[day_df.index > morning["High"].idxmax()]
+            if not later.empty:
+                morning_drops_pct.append(max(0.0, (1.0 - float(later["Low"].min()) / float(morning["High"].max())) * 100.0))
 
         peak_minutes.append(mins_from_open)
         upsides_pct.append(up_pct)
@@ -274,6 +286,8 @@ def compute_historical_peak_profile(
         "gap_up_pct_before_1030": round((sum(1 for m in gap_up_minutes if m <= 60.0) / gap_n) * 100.0, 1) if gap_n > 0 else None,
         "avg_fade_from_peak_pct": round(sum(fades_pct) / n, 2),
         "avg_morning_fade_pct": round(sum(morning_fades_pct) / len(morning_fades_pct), 2) if morning_fades_pct else None,
+        "morning_drop_p50_pct": round(_percentile(sorted(morning_drops_pct), 50), 1) if morning_drops_pct else None,
+        "morning_drop_p25_pct": round(_percentile(sorted(morning_drops_pct), 25), 1) if morning_drops_pct else None,
         "intraday_rhythm": compute_intraday_rhythm(slot_returns),
         "cached": False,
     }
@@ -374,8 +388,9 @@ def predict_daily_peak(
 
     if profile.get("status") == "ok" and anchor and anchor > 0:
         use_gap = gap_pct > 0.5 and (profile.get("gap_up_sessions") or 0) >= 8 and profile.get("gap_up_upside_p50_pct") is not None
-        base_up = float(profile["gap_up_upside_p50_pct"] if use_gap else profile["upside_from_open_p50_pct"])
-        stretch_up = max(base_up, float(profile["upside_from_open_p75_pct"]))
+        scale = get_scale(sym)  # Owner-approved adjustment from the daily target check
+        base_up = float(profile["gap_up_upside_p50_pct"] if use_gap else profile["upside_from_open_p50_pct"]) * scale
+        stretch_up = max(base_up, float(profile["upside_from_open_p75_pct"]) * scale)
         p50_peak = round(anchor * (1.0 + base_up / 100.0), 2)
         p75_peak = round(anchor * (1.0 + stretch_up / 100.0), 2)
 
@@ -385,7 +400,7 @@ def predict_daily_peak(
         p90_up = _safe_float(profile.get("upside_from_open_p90_pct"))
         hod_now = _safe_float(fib.get("pB"))
         if p90_up is not None and hod_now and hod_now > p50_peak:
-            peak_low, peak_high = p75_peak, max(p75_peak, round(anchor * (1.0 + p90_up / 100.0), 2))
+            peak_low, peak_high = p75_peak, max(p75_peak, round(anchor * (1.0 + p90_up * scale / 100.0), 2))
 
         # Never above what is still reachable in the time left (about 1 day in 10 climbs further).
         mins_left = 390.0 - float((now_ny.hour * 60 + now_ny.minute) - (9 * 60 + 30))
