@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Buy-back checklist
+- Trade plans list the drop since the morning high, the stock's EMAs, VIX, SPY and QQQ in one place. Display only, not a buy signal.
+- The ⚡ button is on every stock in the main table, so the checklist still opens after a full sale. A stock you don't hold no longer shows another stock's plan.
+
 ### Feature: Daily target check
 - After each close, holdings' peak targets are backtested on a year of daily prices. Changes that hold up on unseen days are suggested for the Owner to approve; approval changes one bounded number per stock, never code or rules.
 - Trade plans show how far a stock usually drops after its morning high.

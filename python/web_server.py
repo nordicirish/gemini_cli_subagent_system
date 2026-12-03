@@ -90,6 +90,7 @@ except ImportError:
 import fx_rates
 import bond_stress
 import broker_fees
+import buyback_check
 import chart_terminal
 import target_tuner
 from portfolio_proposals import (
@@ -2779,6 +2780,15 @@ def get_daily_peak_prediction(ticker: str):
     )
     tracker = ANALYTICS_ENGINE._get_tracker_snapshot(sym)
     return predict_daily_peak(sym, live_row=live_row, tracker=tracker, ny_dt=ny_dt)
+
+
+@app.get("/api/analytics/buyback/{ticker}")
+def get_buyback_checklist(ticker: str):
+    """Read-only checklist for buying a sold stock back later the same day."""
+    try:
+        return buyback_check.buyback_checklist(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @app.get("/api/calibration/export")

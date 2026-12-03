@@ -1313,9 +1313,8 @@ function renderTable(tickers, state) {
         const scoutIndicator = row._isScout ? `<span class="scout-dot"></span>` : '';
         const secBadgeHtml = _buildSecBadgeHtml(sym);
         const secNlpBadgeHtml = _buildSecNlpBadgeHtml(sym);
-        const heldPlanHtml = row._isHeld
-            ? `<button type="button" class="row-plan-btn" onclick="event.stopPropagation(); openExecutionPlanModal('${_escAlertHtml(sym)}')" title="Open Execution &amp; Risk Ticket for ${_escAlertHtml(sym)}">⚡</button>`
-            : '';
+        const planTitle = `${row._isHeld ? 'Open Execution &amp; Risk Ticket' : 'Buy-back checklist'} for ${_escAlertHtml(sym)}`;
+        const heldPlanHtml = `<button type="button" class="row-plan-btn" onclick="event.stopPropagation(); openExecutionPlanModal('${_escAlertHtml(sym)}')" title="${planTitle}">⚡</button>`;
         const vwapNum = Number(row.vwap);
         const hasVwap = isNum(row.vwap) && vwapNum > 0;
         let vwapClass = 'num-col text-muted';
@@ -3421,6 +3420,26 @@ function closeExecutionPlanModal() {
     if (overlay) closeModal(overlay);
 }
 
+// Fills the buy-back section after the plan is drawn, so slow price downloads never hold the plan up.
+async function _loadBuybackCheck(sym) {
+    const box = document.getElementById('buyback-check');
+    if (!box) return;
+    try {
+        const res = await fetch(`${API_BASE}/analytics/buyback/${encodeURIComponent(sym)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rows = (data.checks || []).map((c) => {
+            const [icon, cls, word] = c.ok === true ? ['✓', 'text-green', 'Yes'] : (c.ok === false ? ['✗', 'text-red', 'No'] : ['—', 'text-muted', 'Unknown']);
+            return `<tr><td><span class="${cls}">${icon} ${word}</span></td><td><strong>${_escAlertHtml(c.label)}</strong></td><td style="white-space:normal">${_escAlertHtml(c.detail)}</td></tr>`;
+        }).join('');
+        box.innerHTML = `
+            <table class="exec-ticket-table"><tbody>${rows}</tbody></table>
+            <div class="text-muted" style="margin-top:6px;font-size:0.82rem;">${data.as_of_et ? `5-minute prices from ${_escAlertHtml(data.as_of_et)} ET or later. ` : ''}Not a buy signal.</div>`;
+    } catch (e) {
+        box.textContent = 'Buy-back checklist unavailable. Reopen the plan to try again.';
+    }
+}
+
 async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
     const overlay = document.getElementById('execution-plan-modal-overlay');
     const titleSym = document.getElementById('exec-modal-ticker');
@@ -3451,11 +3470,19 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             ? await peakRes.value.json()
             : null;
         const positions = Array.isArray(plan.positions) ? plan.positions : [];
-        const pos = positions.find((p) => String(p.ticker || '').toUpperCase() === sym) || positions[0];
+        const pos = positions.find((p) => String(p.ticker || '').toUpperCase() === sym) || (sym ? null : positions[0]);
         const cash = plan.cash_reconciliation || {};
         const macroCal = plan.macro_calendar || {};
+        const buybackHtml = `
+            <div class="exec-ticket-section">
+                <div class="quant-section-title">🔁 Buy-back checklist</div>
+                <div id="buyback-check" class="text-muted">Loading...</div>
+            </div>`;
         if (!pos) {
-            bodyEl.innerHTML = `<div class="empty-msg">No active position sizing for ${_escAlertHtml(sym)}.</div>`;
+            bodyEl.innerHTML = sym
+                ? `<div class="empty-msg">You don't hold ${_escAlertHtml(sym)}, so there is no sell plan.</div>${buybackHtml}`
+                : '<div class="empty-msg">No open positions.</div>';
+            _loadBuybackCheck(sym);
             return;
         }
 
@@ -3607,6 +3634,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             ${summaryHtml}
             ${directivesBanner}
             ${peakHtml}
+            ${buybackHtml}
             <div class="exec-ticket-section">
                 <div class="quant-section-title">🛡️ Trailing stop protection${macroCal.shield_active ? ' <span class="rule-ref-tag" title="Macro shield: stop distance cut by 50% before a major economic release">stop tightened 50%</span>' : ''}</div>
                 <div class="exec-kv-row">
@@ -3632,6 +3660,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                 <div class="quant-tranche-row">${_escAlertHtml(_stripRuleIds(cash.proof || 'Cash proof unavailable'))}</div>
             </div>
         `;
+        _loadBuybackCheck(sym || String(pos.ticker || ''));
         if (needsLivePrice && _retryAttempt < 8 && overlay.classList.contains('active') && _execModalActiveSym === sym) {
             _execModalRetryTimer = setTimeout(() => {
                 if (overlay.classList.contains('active') && _execModalActiveSym === sym) {

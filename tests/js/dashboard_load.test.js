@@ -373,6 +373,8 @@ const API = {
             avg_fade_from_peak_pct: -2.4,
         },
     },
+    '/api/analytics/buyback/NVDA': { ticker: 'NVDA', as_of_et: '12:55', checks: [{ label: 'VIX falling', ok: true, detail: '18.75, below its 20 EMA of 18.90' }] },
+    '/api/analytics/buyback/SOLD': { ticker: 'SOLD', as_of_et: null, checks: [{ label: 'SPY rising', ok: null, detail: 'No prices for today yet' }] },
     '/api/list_models': { status: 'success', models: [], current_model: 'test-model' },
     '/api/chat': { status: 'success', response: 'Boot complete.', proposals: [], turn_id: 't1' },
     '/api/review': { status: 'success', response: '### 🎯 Actionable Recommendations\n- [LESSON] PORTFOLIO — Log per-ticker decisions.', turn_id: 't-review', improvement_proposals: [{ id: 'imp-1', kind: 'rule', rule_id: 'ENH_1', action: 'ADD', text: 'Halve size before PCE.', justification: 'row 3', source: 'Review Engine', status: 'pending' }] },
@@ -950,6 +952,18 @@ async function main() {
         const execBody = window.document.getElementById('exec-modal-body');
         assert(execBody && execBody.textContent.includes('10:05 ET'), 'Median peak time missing from Execution Ticket modal');
         assert(execBody.textContent.includes('SELL_ZONE') && execBody.textContent.includes('Arm Peak Sell ($123.19)'), 'Peak exhaustion / Arm Peak Sell button missing');
+    });
+
+    await window.openExecutionPlanModal('NVDA');
+    await new Promise((r) => setTimeout(r, 50));
+    const heldPlanText = window.document.getElementById('exec-modal-body').textContent;
+    await window.openExecutionPlanModal('SOLD');
+    await new Promise((r) => setTimeout(r, 50));
+    const soldPlanText = window.document.getElementById('exec-modal-body').textContent;
+    check('Trade plan has a buy-back checklist, also for a stock that was fully sold', () => {
+        assert(heldPlanText.includes('✓ Yes') && heldPlanText.includes('VIX falling') && heldPlanText.includes('12:55 ET'), heldPlanText);
+        assert(soldPlanText.includes('— Unknown') && soldPlanText.includes('SPY rising'), soldPlanText);
+        assert(!soldPlanText.includes('NVDA'), 'another stock\'s plan must not be shown');
     });
 
     // Peak Zone Exceeded & Client-Side Below-Spot Guard
