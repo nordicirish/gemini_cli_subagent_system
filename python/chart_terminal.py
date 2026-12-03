@@ -1,4 +1,4 @@
-"""Starts the Quant Terminal (the sibling `quant_chart` repo) and returns its local address.
+"""Starts the Quant Terminal (`quant-terminal/`) and returns its local address.
 
 The terminal is a separate Node app bound to this computer. It reads GET /api/chart_holdings to show
 your holdings on its charts and never writes back.
@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-TERMINAL_DIR = Path(__file__).resolve().parents[2] / "quant_chart" / "quant-terminal"
+TERMINAL_DIR = Path(__file__).resolve().parents[1] / "quant-terminal"
 DEFAULT_PORT = 3777
 START_TIMEOUT_SECONDS = 60
 _URL_RE = re.compile(r"http://localhost:\d{2,5}\b")

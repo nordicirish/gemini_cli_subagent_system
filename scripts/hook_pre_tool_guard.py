@@ -163,6 +163,8 @@ def check_file_write_target(raw_path: str, repo_root: Path, cwd: Path) -> Tuple[
         return "ask", f"'{rel}' is a Council instruction file: each edit needs the Human Owner's consent."
     if rel_l in PROTECTED_EXACT_REL:
         return "deny", f"Protocol 06 Protected Financial Asset '{rel}' is read-only to engineering agents."
+    if rel_l.startswith(("quant-terminal/data/", "quant-terminal/public/vendor/")):
+        return "deny", f"'{rel}' is Quant Terminal saved data or a vendored library and cannot be edited by agents."
     if DB_OR_LOCK_REL_RE.match(rel_l):
         return "deny", f"Runtime database/lock artifact '{rel}' cannot be modified directly."
     if rel_l.startswith(GENERATED_REL_PREFIXES):

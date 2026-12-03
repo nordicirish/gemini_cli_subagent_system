@@ -168,6 +168,17 @@ class TestStageGateAndStopHook(unittest.TestCase):
         mods_claude, _ = stage_gate.select_test_targets(["CLAUDE.md"], mode="scoped")
         self.assertIn("tests.test_agentic_governance", mods_claude)
 
+    def test_quant_terminal_checks_and_saved_data_guard(self):
+        changed = ["quant-terminal/server.js"]
+        commands = stage_gate.terminal_check_commands(ROOT, changed, "scoped", "node")
+        self.assertIn(str(ROOT / "quant-terminal" / "test" / "server.test.js"), commands["quant-terminal tests"])
+        self.assertFalse([c for c in commands["quant-terminal tests"] if c.endswith("live.test.js")])
+        self.assertEqual(stage_gate.terminal_check_commands(ROOT, changed, "fast", "node"), {})
+        self.assertEqual(stage_gate.terminal_check_commands(ROOT, ["README.md"], "scoped", "node"), {})
+        for path, expected in (("data/state.json", "deny"), ("public/vendor/x.js", "deny"), ("server.js", "allow")):
+            decision, _ = hook_pre_tool_guard.check_file_write_target(f"quant-terminal/{path}", ROOT, ROOT)
+            self.assertEqual(decision, expected, path)
+
     def test_user_docs_parity_check_passes_clean_and_flags_stale_refs(self):
         clean = stage_gate.check_user_docs_parity(ROOT, ["README.md"])
         self.assertTrue(clean["ok"], f"Unexpected user doc parity issues: {clean}")

@@ -363,6 +363,13 @@
       ]
     },
     {
+      "name": "quant-terminal",
+      "description": "Quant Terminal invariants for quant-terminal/: protected saved data, loopback-only server, zero dependencies, reviewed outbound hosts, read-only holdings, and upstream updates.",
+      "globs": [
+        "quant-terminal/**"
+      ]
+    },
+    {
       "name": "antigravity-tooling",
       "description": "Applies when the agent uses Antigravity tools (manage_task, edit_file, run_command) on Windows: no status polling loops, serial same-file edits, PowerShell here-strings, and large-file mapping.",
       "trigger": "model_decision",

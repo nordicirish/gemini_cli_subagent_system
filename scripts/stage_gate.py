@@ -68,6 +68,7 @@ TRACKED_FORBIDDEN_PATTERNS = (
     "config.json",
     "credentials.json",
     "token.json",
+    ":(exclude)quant-terminal/examples/rust/Cargo.lock",  # a dependency list, not a runtime lock
 )
 
 UNTRACKED_FORBIDDEN_RE = re.compile(
@@ -378,6 +379,18 @@ def write_verification_receipt(repo_root: Path, payload: Dict[str, Any]) -> Opti
                 pass
 
 
+def terminal_check_commands(root: Path, changed_files: Sequence[str], mode: str, node_bin: str) -> Dict[str, List[str]]:
+    """Quant Terminal's offline tests and security audit, when its files changed (never in fast mode)."""
+    touched = any(p.startswith(("quant-terminal/", "scripts/audit_terminal.mjs")) for p in changed_files)
+    if mode == "fast" or not (touched or mode == "all"):
+        return {}
+    suites = [str(p) for p in sorted((root / "quant-terminal" / "test").glob("*.test.js")) if p.name != "live.test.js"]
+    return {
+        "quant-terminal tests": [node_bin, "--test", *suites],
+        "quant-terminal audit": [node_bin, str(root / "scripts" / "audit_terminal.mjs")],
+    }
+
+
 def run_stage_gate(
     repo_root: Optional[Path] = None,
     mode: str = "scoped",
@@ -449,6 +462,19 @@ def run_stage_gate(
             )
             if proc.returncode != 0:
                 tests_ok = False
+
+    for name, cmd in (terminal_check_commands(root, changed_files, mode, node_bin) if node_bin else {}).items():
+        proc = _run(cmd, root, timeout=300)
+        command_results.append(
+            {
+                "name": name,
+                "command": " ".join(cmd[:3]),
+                "exit_code": proc.returncode,
+                "output_tail": (proc.stdout + proc.stderr).strip()[-1500:],
+            }
+        )
+        if proc.returncode != 0:
+            tests_ok = False
 
     compile_cmd = [sys.executable, "-m", "compileall", "-q", "python", "tests", "scripts"]
     compile_proc = _run(compile_cmd, root, timeout=120)

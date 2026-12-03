@@ -53,6 +53,7 @@ Scope-proportional routing (Protocol 05) is automated by `stage_gate.py`; heavy 
 |---|---|
 | `python/` | FastAPI app (`web_server.py`, `fetch_stocks.py`), agent runtime (`agent_framework.py`), persistence (`persistence/`, `database/`) |
 | `static/` | Vanilla HTML/CSS/JS dashboard (no frameworks) |
+| `quant-terminal/` | Charting app (Node, port 3777; fork of an MIT project). `data/` holds the Owner's saved charts and keys: off limits |
 | `tests/`, `tests/js/` | `unittest` suites and Node dashboard tests |
 | `scripts/` | Stage gate, security audit, manifest sync, Stop hook, UI verifier |
 | `engine_instructions/`, `context/` | Protocol 06 assets and runtime state |

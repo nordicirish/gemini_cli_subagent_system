@@ -48,6 +48,7 @@ GEM combines fast, deterministic Python market analytics on loopback `127.0.0.1:
 ```
 
 ### Key Architectural Guarantees
+- **Charts (`quant-terminal/`):** A modified copy of [Quant Terminal](https://part-timequant.com) by Lewis Jackson ([MIT](quant-terminal/LICENSE)), opened from the dashboard on `http://localhost:3777`. It reads holdings from the dashboard and never changes them.
 - **Pure Antigravity Council Execution:** Prompts run locally through `agy.exe` (`python/agent_framework.py`) with `MAX_AGY_STDIN_BYTES = 175_000` bounded prompts (agy silently truncates stdin above ~190 KB; core `rules.md` always included, full rules via `lookup_rule`), model routing from `config.json` (e.g., `gemini-4-hydrogen-high`, `gemini-4-hydrogen-low`, `gemini-4-neon-high`, `gemini-4-carbon-high` via `/api/list_models`), and SSoT halt-veto guards (`_is_halted_execution_payload`).
 - **Deterministic Local Analytics:** Quantitative regime classification, 60-day intraday peak timing (`peak_predictor.py`), SEC 72h dilution checks (`sec_edgar.py`), Tier-1 macro shield (`macro_calendar.py`), Merton sizing (`merton_optimizer.py`), and decision backtesting (`decision_backtester.py`) run in-process without LLM round-trips.
 - **SQLite + Atomic SSoT Persistence (`python/persistence/`, `python/database/`):** Enforces 28-digit `Decimal` precision, rejects invalid holdings (`shares > 0, wac == 0` -> HTTP `422`), and projects state deterministically to `context/ssot.json`.

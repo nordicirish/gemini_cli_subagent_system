@@ -113,6 +113,7 @@ def scan_tracked_sensitive_artifacts(repo_root: Path) -> List[Dict[str, Any]]:
         "**/*.restore_lock",
         "*.cutover_lock",
         "**/*.cutover_lock",
+        ":(exclude)quant-terminal/examples/rust/Cargo.lock",  # a dependency list, not a runtime lock
     )
     proc = subprocess.run(
         ["git", "ls-files", "--", *patterns],

@@ -8,11 +8,14 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Quant Terminal moved into this repo (`quant-terminal/`)
+- The charting app and its history now live here instead of the separate `quant_chart` repo. The stage gate runs its tests and security audit when its files change, and agents cannot edit its saved data.
+
 ### Feature: holdings on Quant Terminal charts (`python/chart_terminal.py`, `python/web_server.py`)
 - New read-only `GET /api/chart_holdings` gives the local Quant Terminal each holding's shares, USD break-even (euro cost at today's rate) and current trailing stop. The terminal shows them beside its watchlist and as chart lines. It stores nothing and cannot change holdings.
 
 ### Feature: open Quant Terminal charts from the dashboard (`python/chart_terminal.py`, `static/open_charts.html`)
-- A Charts button in the header, and a chart icon beside each ticker, open the separate Quant Terminal app (`../quant_chart`) in its own tab, starting it when needed. Only the ticker is passed; no holdings data is sent.
+- A Charts button in the header, and a chart icon beside each ticker, open the Quant Terminal app in its own tab, starting it when needed. Only the ticker is passed; no holdings data is sent.
 
 ### Change: Council starts on Hydrogen Medium and always states an agreement score (`python/agent_framework.py`, `python/decision_backtester.py`, `python/web_server.py`)
 - The Council's default model is now `gemini-4-hydrogen-medium` (about 52 s against 93 s for High in a two-run comparison). High remains selectable in the dashboard, and PRO / THINKING subagents stay on High. A retired model ID left in `config.json` no longer overrides the default.
