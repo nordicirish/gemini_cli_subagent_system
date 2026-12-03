@@ -8,6 +8,17 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Commit and push rule changes from the dashboard
+- The AI Council panel shows rule changes that are not on GitHub yet. **Commit and push** publishes exactly the changes shown, and nothing else.
+
+### Change: Amendment A-4 is enforced
+- Council replies without an agreement score are no longer logged as decisions, and each stock gets one decision per reply.
+- A portfolio update is no longer logged as a decision about the first holding.
+- Reviews skip older decisions that have no agreement score.
+
+### Fix: New amendments landed in the wrong section
+- Applied rules now go under Owner-Approved Amendments in `rules.md`.
+
 ### Change: Signal and score share one box
 - The main table's Signal column shows the label and its score together.
 

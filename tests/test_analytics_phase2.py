@@ -101,6 +101,10 @@ class TestMandateAutoAlerting(unittest.TestCase):
             tmp.cleanup()
 
 
+def _scored(rows):
+    return [{"agreement_score_sa": 0.8, **row} for row in rows]
+
+
 class TestBacktesterAndSecEdgar(unittest.TestCase):
     def test_decision_backtester_computes_forward_returns_and_hit_rate(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
@@ -117,7 +121,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0},
             {"date": "2026-11-02", "ticker": "UMAC", "action": "TRIM", "price": 10.0},
         ]
-        res = backtest_decision_log(log, history_provider=lambda s: hist if s == "UMAC" else None)
+        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None)
         self.assertEqual(res["evaluated_count"], 2)
         self.assertAlmostEqual(res["hit_rate_pct"], 50.0, places=1)
         self.assertAlmostEqual(res["entries"][0]["ret_1d_pct"], 5.0, places=2)
@@ -159,7 +163,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             # A different action from a separate turn the same day is a real change of mind -> kept.
             {"session_id": "turn-E", "ticker": "UMAC", "action_proposed": "TRIM", "timestamp": "2026-11-27T20:30:00+00:00", "price": 9.6},
         ]
-        res = backtest_decision_log(log, history_provider=lambda s: hist if s == "UMAC" else None)
+        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None)
         self.assertEqual(res["total_logged"], 6)
         self.assertEqual(res["conflicts_excluded"], 1)
         self.assertEqual(res["conflicting_sessions"][0]["actions"], ["HOLD", "TRIM"])
@@ -204,32 +208,28 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             with self.subTest(payload=bad_payload, text=text):
                 self.assertIsNone(extract_agreement_score(bad_payload, text))
 
-    def test_amendment_a2_backtest_counts_missing_agreement_scores(self):
+    def test_amendment_a4_backtest_skips_rows_without_an_agreement_score(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04"], utc=True)
         hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0]}, index=idx)
         log = [
+            {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 9.0, "votes": {}},
             {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0, "votes": {"agreement_score_sa": 0.8}},
-            {"date": "2026-11-02", "ticker": "UMAC", "action": "HOLD", "price": 10.0, "votes": {}},
         ]
         res = backtest_decision_log(log, history_provider=lambda s: hist)
-        self.assertEqual(res["evaluated_count"], 2)
-        self.assertEqual(res["missing_agreement_score"], 1)
+        self.assertEqual([e["entry_price"] for e in res["entries"]], [10.0])
 
-    def test_chat_logging_records_agreement_score_or_flags_it_missing(self):
-        reply = "### 🎯 Actionable Recommendations\n- [TRIM] UMAC — sell 25% at $9.90\n- [HOLD] AKAM — hold"
+    def test_amendment_a4_logs_one_scored_row_per_ticker(self):
+        reply = "### 🎯 Actionable Recommendations\n- [TRIM] UMAC — sell 25% at $9.90\n- [SELL] UMAC — exit\n- [HOLD] AKAM — hold"
         logged = []
         fake_service = type("S", (), {"append_decision_log": lambda self, row: logged.append(row)})()
         with patch.object(web_server, "get_persistence_service", return_value=fake_service), \
                 patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 9.6}):
             web_server._log_chat_recommendations(
                 reply, "turn-x", None, raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71, "agreement_score_basis": "estimate"}}))
-            web_server._log_chat_recommendations(reply, "turn-y", None)
-        with_sa, without_sa = logged[:2], logged[2:]
-        self.assertEqual([r["votes"]["agreement_score_sa"] for r in with_sa], [0.71, 0.71])
-        self.assertEqual([r["votes"]["agreement_score_missing"] for r in with_sa], [False, False])
-        self.assertEqual([r["votes"]["agreement_score_basis"] for r in with_sa + without_sa], ["estimate", "estimate", None, None])
-        self.assertEqual([r["votes"]["agreement_score_sa"] for r in without_sa], [None, None])
-        self.assertEqual([r["votes"]["agreement_score_missing"] for r in without_sa], [True, True])
+            self.assertEqual(web_server._log_chat_recommendations(reply, "turn-y", None), 0)
+        self.assertEqual([(r["session_id"], r["ticker"], r["action_proposed"]) for r in logged], [("turn-x", "UMAC", "TRIM"), ("turn-x", "AKAM", "HOLD")])
+        self.assertEqual([r["votes"]["agreement_score_sa"] for r in logged], [0.71, 0.71])
+        self.assertEqual([r["votes"]["agreement_score_basis"] for r in logged], ["estimate", "estimate"])
 
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
@@ -240,7 +240,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             {"ticker": "SESSION", "action_proposed": "HOLD", "votes": {}, "timestamp": "2026-11-03T14:00:00+00:00"},
             {"ticker": "UMAC", "action_proposed": "BUY", "votes": {"price": 10.0}, "timestamp": "2026-11-02T15:00:00+00:00"},
         ]
-        res = backtest_decision_log(log, history_provider=lambda s: hist if s == "UMAC" else None, max_entries=1)
+        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None, max_entries=1)
         self.assertEqual(res["evaluated_count"], 1)
         self.assertEqual(res["entries"][0]["action"], "TRIM")  # the most recent decision, not the oldest
         self.assertAlmostEqual(res["entries"][0]["entry_price"], 10.5, places=4)
@@ -254,7 +254,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             {"ticker": None, "action_proposed": "TRIM RCAT", "timestamp": "2026-11-02T00:00:00Z"},
         ]
         seen = []
-        res = backtest_decision_log(log, history_provider=lambda s: seen.append(s) or hist)
+        res = backtest_decision_log(_scored(log), history_provider=lambda s: seen.append(s) or hist)
         self.assertEqual(seen, ["RCAT"])  # the blob never yields a pseudo-ticker like "HOLD"
         self.assertEqual(res["entries"][0]["action"], "TRIM")
 
@@ -286,7 +286,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             def append_decision_log(self, entry, prepend=False, caller_role=None):
                 appended.append(entry)
 
-        text = "### 🎯 Actionable Recommendations\n- **[TRIM] UMAC** — Sell 465 shares at $8.67."
+        text = "Agreement Score: 0.8\n### 🎯 Actionable Recommendations\n- **[TRIM] UMAC** — Sell 465 shares at $8.67."
         with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()),                 patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 8.82}):
             n = web_server._log_chat_recommendations(text, "turn-x", {"UMAC"})
         self.assertEqual(n, 1)

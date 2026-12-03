@@ -97,7 +97,7 @@ class TestImprovementStore(unittest.TestCase):
 
     def test_amendment_gets_anchor_and_amendment_registry_entry(self):
         text = (
-            f"# R\n\n{ip.AMENDMENT_REGISTRY_HEADING}\nintro\n- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n\n"
+            f"# R\n\n{ip.AMENDMENT_REGISTRY_HEADING}\nFull text under `{ip.AMENDMENTS_HEADING}`.\n- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n\n"
             f"## Engine Registry\ntable\n\n{ip.AMENDMENTS_HEADING}\nintro\n\n"
             '<a name="amendment_a_1"></a>\n### [AMENDMENT A-1] OLD (ADD) — owner-approved 2026-01-01\n- **Rule:** old\n'
         )
@@ -108,7 +108,9 @@ class TestImprovementStore(unittest.TestCase):
             "- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n- [A-2](#amendment_a_2): MANDATE_52 (MODIFY, 2026-12-03)\n\n## Engine Registry",
             out,
         )
-        new_rule = ip.build_rules_with_amendment(out, {"id": "imp-3", "source": "Review Engine"}, "x" * 120, "2026-12-04T00:00:00Z")
+        # The text goes in the amendments section, not after the registry intro that mentions it.
+        self.assertGreater(out.index("### [AMENDMENT A-2]"), out.index("### [AMENDMENT A-1]"))
+        new_rule =ip.build_rules_with_amendment(out, {"id": "imp-3", "source": "Review Engine"}, "x" * 120, "2026-12-04T00:00:00Z")
         self.assertIn("- [A-3](#amendment_a_3): " + "x" * 90 + "… (ADD, 2026-12-04)", new_rule)
 
     def test_agents_cannot_apply_and_discard_writes_nothing(self):

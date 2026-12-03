@@ -328,6 +328,7 @@
     line-height: 1.45;
 }
 .improvement-text:disabled { opacity: 0.8; }
+.rule-changes-diff { max-height: 320px; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .improvement-justification { color: var(--text-secondary); font-size: var(--text-sm); margin-top: 6px; }
 
 /* ─── Top-Loaded AI Verdict, Alerts & Recommendations Callouts ─── */

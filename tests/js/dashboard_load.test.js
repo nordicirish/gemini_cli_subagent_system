@@ -915,6 +915,27 @@ async function main() {
         assert(impCard.textContent.includes('A-1'), 'applied card should show the amendment id');
     });
 
+    const ruleCard = window.chatUI._buildRuleChangesCard({ diff: '+<b>rule</b>', fingerprint: 'f1', blocked: null });
+    let publishBody = null;
+    window.fetch = async (url, opts = {}) => {
+        assert.strictEqual(url, '/api/rule_changes/publish');
+        publishBody = opts.body;
+        return { ok: true, status: 200, json: async () => ({ commit: 'abc1234' }) };
+    };
+    const diffText = ruleCard.querySelector('.rule-changes-diff').textContent;
+    const publishedBeforeClick = publishBody;
+    ruleCard.querySelector('.proposal-apply').click();
+    await new Promise((r) => setTimeout(r, 20));
+    window.fetch = origFetch;
+    check('Rule changes: the diff is shown as text and only a click commits and pushes it', () => {
+        assert.strictEqual(diffText, '+<b>rule</b>');
+        assert.strictEqual(publishedBeforeClick, null);
+        assert.strictEqual(JSON.parse(publishBody).fingerprint, 'f1');
+        assert(ruleCard.textContent.includes('Commit abc1234'), ruleCard.textContent);
+        const blocked = window.chatUI._buildRuleChangesCard({ diff: '+x', fingerprint: 'f2', blocked: 'Push those first.' });
+        assert(blocked.querySelector('.proposal-apply').disabled && blocked.textContent.includes('Push those first.'));
+    });
+
     const targetCard = window.chatUI._buildImprovementCard({ id: 'imp-2', kind: 'target', ticker: 'UMAC', text: 'Raise by 10%.' });
     check('Daily target check: a suggestion renders as its own approval card', () => {
         assert(targetCard.textContent.includes('Suggested peak target change (UMAC): not applied yet'), targetCard.textContent);

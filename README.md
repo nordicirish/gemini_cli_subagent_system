@@ -177,6 +177,8 @@ Heavy cross-sectional and NLP computations can run on Colab GPUs via **Model Con
 | `/api/cancel_chat` | `POST` | Cancel active Council generation turn |
 | `/api/reset_chat` | `POST` | Reset active chat session history |
 | `/api/review` | `POST` | Read-only Post-Trade Review audit against decision log |
+| `/api/rule_changes` | `GET` | Trading rule changes not on GitHub yet |
+| `/api/rule_changes/publish` | `POST` | Owner-approved commit and push of exactly those changes |
 | `/api/prompts/boot` · `snapshot` · `news_scan` | `GET` | Generate structured boot, snapshot, or news scan prompts |
 | `/api/list_models` | `GET` | List configured Antigravity models |
 | `/api/set_model` · `/api/set_cache_policy` | `POST` | Switch active orchestrator model or context policy |

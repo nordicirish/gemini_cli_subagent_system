@@ -149,7 +149,9 @@ def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: st
     block = "\n".join(lines) + "\n"
 
     body = _add_amendment_registry_entry(rules_text.rstrip("\n") + "\n", next_n, rule_id, action, text, approved_at)
-    if AMENDMENTS_HEADING not in body:
+    # Match the heading line itself: the registry intro also mentions it in prose.
+    heading = re.search(rf"^{re.escape(AMENDMENTS_HEADING)}\s*$", body, re.MULTILINE)
+    if heading is None:
         intro = (
             f"\n{AMENDMENTS_HEADING}\n"
             "Rules approved by the owner from Review Engine proposals. Where an amendment conflicts with "
@@ -158,9 +160,8 @@ def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: st
         return body + intro + "\n" + block
 
     # Insert at the end of the amendments section (before the next '## ' heading, if any).
-    start = body.index(AMENDMENTS_HEADING)
-    nxt = re.search(r"^## ", body[start + len(AMENDMENTS_HEADING):], re.MULTILINE)
-    insert_at = len(body) if nxt is None else start + len(AMENDMENTS_HEADING) + nxt.start()
+    nxt = re.search(r"^## ", body[heading.end():], re.MULTILINE)
+    insert_at = len(body) if nxt is None else heading.end() + nxt.start()
     head, tail = body[:insert_at].rstrip("\n") + "\n\n", body[insert_at:]
     return head + block + ("\n" + tail if tail else "")
 

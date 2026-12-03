@@ -100,11 +100,12 @@ class TestRulesRegistry(unittest.TestCase):
         registry = core[core.index("## Amendment Registry"):core.index("## Engine Registry")]
         amendments = re.findall(r"^### \[AMENDMENT (A-\d+)\]", core, re.MULTILINE)
         self.assertGreaterEqual(len(amendments), 3)
+        section = core[core.index("\n## Owner-Approved Amendments\n"):]
         for aid in amendments:
             n = aid[2:]
             with self.subTest(amendment=aid):
                 self.assertIn(f"- [{aid}](#amendment_a_{n}):", registry)
-                self.assertIn(f'<a name="amendment_a_{n}"></a>\n### [AMENDMENT {aid}]', core)
+                self.assertIn(f'<a name="amendment_a_{n}"></a>\n### [AMENDMENT {aid}]', section)
 
     def test_registry_ids_are_unique(self):
         core = _read(CORE)

@@ -93,6 +93,7 @@ import broker_fees
 import borrow_fees
 import buyback_check
 import chart_terminal
+import rules_publisher
 import target_tuner
 from portfolio_proposals import (
     PROPOSAL_STORE,
@@ -564,8 +565,8 @@ def _log_chat_recommendations(
 ) -> int:
     """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply.
 
-    Amendment A-2: each row carries the reply's agreement score (S_A) when the Council states one;
-    rows without it are still logged but flagged `agreement_score_missing` and a warning is logged.
+    Amendment A-4: a reply without an agreement score (S_A) is not logged, and each ticker gets one
+    row per reply (its first action).
     """
     conflicts: List[Dict[str, Any]] = []
     try:
@@ -588,8 +589,10 @@ def _log_chat_recommendations(
     if agreement_sa is None:
         framework.log(
             "[System Warning] Council reply states no agreement score (S_A); its "
-            f"{len(recos)} recommendation(s) are logged as unverified (amendment A-2)."
+            f"{len(recos)} recommendation(s) are not logged (amendment A-4)."
         )
+        return 0
+    recos = list({r["ticker"]: r for r in reversed(recos)}.values())[::-1]
     from datetime import datetime as _dt, timezone as _tz
     ts = _dt.now(_tz.utc).isoformat()
     spot_by_ticker = _live_spot_prices()
@@ -609,8 +612,7 @@ def _log_chat_recommendations(
                     "price": spot,
                     "level": reco["level"],
                     "agreement_score_sa": agreement_sa,
-                    "agreement_score_missing": agreement_sa is None,
-                    "agreement_score_basis": extract_agreement_basis(raw_payload_json) if agreement_sa is not None else None,
+                    "agreement_score_basis": extract_agreement_basis(raw_payload_json),
                 },
                 "transcript_text": reco["text"],
                 "timestamp": ts,
@@ -2288,6 +2290,26 @@ def discard_improvement_proposal(proposal_id: str):
         return JSONResponse({"status": "error", "detail": str(se)}, status_code=409)
     framework.log(f"[System] Owner discarded improvement proposal {proposal_id}.")
     return {"status": "success", "proposal": discarded}
+
+
+@app.get("/api/rule_changes")
+def get_rule_changes():
+    """Trading rule changes that are not on GitHub yet."""
+    try:
+        return rules_publisher.pending_changes()
+    except rules_publisher.RulesPublishError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
+@app.post("/api/rule_changes/publish")
+def publish_rule_changes(fingerprint: str = Body(..., embed=True)):
+    """Owner approval: commits and pushes exactly the rule changes the Owner was shown."""
+    try:
+        commit = rules_publisher.publish(fingerprint)
+    except rules_publisher.RulesPublishError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    framework.log(f"[System] Owner committed and pushed rule changes ({commit}).")
+    return {"commit": commit}
 
 
 @app.get("/api/alerts")

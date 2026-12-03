@@ -993,6 +993,7 @@ const ModernChat = {
         // Pending proposals live server-side and survive a page reload.
         this.loadPendingProposals();
         this.loadPendingImprovements();
+        this.loadRuleChanges();
     },
 
     async runUpdateAnalysis() {
@@ -2140,6 +2141,7 @@ const ModernChat = {
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.status === 'success') {
                 if (action === 'apply') {
+                    if (isRule) this.loadRuleChanges();
                     const p = data.proposal || {};
                     this._setImprovementCardState(card, 'applied',
                         isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule amendment applied${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
@@ -2157,6 +2159,64 @@ const ModernChat = {
             controls.forEach(el => { el.disabled = false; });
             if (status) status.textContent = 'Connection failed. Nothing was written.';
         }
+    },
+
+    // Rule changes that are not on GitHub yet: the Owner reads the diff, then commits and pushes exactly that.
+    async loadRuleChanges() {
+        try {
+            const res = await fetch('/api/rule_changes');
+            if (!res.ok) return;
+            const changes = await res.json();
+            this.messages.querySelector('.rule-changes-card[data-state="pending"]')?.remove();
+            if (!changes.diff) return;
+            this.messages.appendChild(this._buildRuleChangesCard(changes));
+            this.messages.scrollTop = this.messages.scrollHeight;
+        } catch (e) {
+            console.warn('[Rules] Failed to load rule changes:', e);
+        }
+    },
+
+    _buildRuleChangesCard(changes) {
+        const add = (parent, tag, className, text) => {
+            const el = document.createElement(tag);
+            el.className = className;
+            el.textContent = text;
+            parent.appendChild(el);
+            return el;
+        };
+        const card = document.createElement('div');
+        card.className = 'proposal-card rule-changes-card';
+        card.dataset.state = 'pending';
+        const title = add(card, 'div', 'proposal-title', 'Rule changes not on GitHub yet');
+        add(card, 'pre', 'rule-changes-diff', changes.diff);
+        const actions = add(card, 'div', 'proposal-actions', '');
+        const button = add(actions, 'button', 'glow-btn proposal-apply', 'Commit and push');
+        button.type = 'button';
+        button.disabled = Boolean(changes.blocked);
+        const status = add(actions, 'span', 'proposal-status', changes.blocked || '');
+        status.setAttribute('role', 'status');
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            status.textContent = 'Pushing…';
+            try {
+                const res = await fetch('/api/rule_changes/publish', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fingerprint: changes.fingerprint })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    card.dataset.state = 'applied';
+                    title.textContent = 'Rule changes pushed to GitHub';
+                    status.textContent = `Commit ${data.commit}`;
+                } else {
+                    status.textContent = typeof data.detail === 'string' ? data.detail : `Failed (HTTP ${res.status}).`;
+                }
+            } catch (e) {
+                status.textContent = 'Connection lost. Reload the page to see whether the changes were pushed.';
+            }
+        });
+        return card;
     },
 
     async autoSaveDecisionLog(responseText) {

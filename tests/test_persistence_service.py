@@ -1072,6 +1072,11 @@ class TestStage37FinancialPrecisionAndCompositeAtomicity(unittest.TestCase):
             self.assertEqual(len(self.sqlite_adapter.get_trade_lessons()), 1)
             self.assertEqual(self.sqlite_adapter.get_trade_lessons()[0]["rule_code"], "L-777")
 
+            # 4. A whole-portfolio payload is logged for the session, never as a decision on its first holding
+            del composite_payload["decision_log_entry"]
+            self.sqlite_adapter.update_ssot_payload({**composite_payload, "action": "HOLD"})
+            self.assertEqual(sorted(str(r["ticker"]) for r in self.sqlite_adapter.get_decision_log()), ["NVDA", "SESSION"])
+
     def test_json_composite_ssot_update_rolls_back_earlier_files_on_failure(self):
         """Failure in decision_log or trade_lessons during JSON update_ssot_payload restores all prior file bytes."""
         initial_ssot = {

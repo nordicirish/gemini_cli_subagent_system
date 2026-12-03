@@ -422,12 +422,8 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
                     break
 
         session_id = entry.get("session_id") or data.get("session_id") or uuid.uuid4().hex
-        ticker = (
-            entry.get("ticker")
-            or (first_decision_item.get("ticker") if first_decision_item else None)
-            or data.get("ticker")
-            or "SESSION"
-        )
+        # A whole-portfolio payload is a session record, not a decision about its first holding (amendment A-4).
+        ticker = entry.get("ticker") or "SESSION"
         action_proposed = (
             entry.get("action_proposed")
             or entry.get("outcome")

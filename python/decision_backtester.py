@@ -344,6 +344,14 @@ def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
         return None
 
 
+def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
+    for source in (entry.get("scrutiny_audit"), entry, entry.get("votes")):
+        score = _safe_float(source.get("agreement_score_sa")) if isinstance(source, dict) else None
+        if score is not None:
+            return score
+    return None
+
+
 def backtest_decision_log(
     decision_log: List[Dict[str, Any]],
     history_provider: Optional[Callable[[str], Any]] = None,
@@ -351,7 +359,9 @@ def backtest_decision_log(
 ) -> Dict[str, Any]:
     """Evaluates decision_log entries against forward historical OHLCV bars."""
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
-    entries_list = _flatten_decision_entries(raw_list)
+    # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
+    # deduping, so they cannot replace a scored row for the same ticker and day.
+    entries_list = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
     # Adapters differ in order (SQLite lists newest-first); sort oldest-first so the
     # max_entries tail below is always the most recent decisions.
     entries_list.sort(
@@ -438,16 +448,12 @@ def backtest_decision_log(
         else:
             hit = ret_5d > 0.0
 
-        audit = item.get("scrutiny_audit") if isinstance(item.get("scrutiny_audit"), dict) else {}
-        sa_score = _safe_float(
-            audit.get("agreement_score_sa") or item.get("agreement_score_sa") or votes.get("agreement_score_sa")
-        )
         row_res = {
             "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
             "ticker": ticker,
             "action": action,
             "entry_price": round(entry_price, 4),
-            "agreement_score_sa": round(sa_score, 4) if sa_score is not None else None,
+            "agreement_score_sa": round(_entry_agreement_score(item), 4),
             "bars_evaluated": len(closes),
             "ret_1d_pct": ret_1d,
             "ret_3d_pct": ret_3d,
@@ -481,8 +487,6 @@ def backtest_decision_log(
         "duplicates_removed": duplicates_removed,
         "conflicting_sessions": conflicting_sessions,
         "conflicts_excluded": sum(1 for _ in conflicting_sessions),
-        # Amendment A-2: scored decisions logged without the Council's agreement score (S_A).
-        "missing_agreement_score": sum(1 for e in evaluated if e.get("agreement_score_sa") is None),
         "evaluated_count": n,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
