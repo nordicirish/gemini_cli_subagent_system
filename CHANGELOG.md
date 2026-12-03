@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Signal and score share one box
+- The main table's Signal column shows the label and its score together.
+
 ### Feature: Daily record of stock borrowing costs
 - While the dashboard runs, it saves Interactive Brokers' public list of borrowing costs once per trading day, for the new Cost to short warning.
 

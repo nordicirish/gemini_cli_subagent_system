@@ -1159,10 +1159,6 @@ function renderTable(tickers, state) {
 
         const hasScore = isNum(row.score);
         let scoreStr = !hasScore ? '—' : (row.score > 0 ? `+${row.score}` : `${row.score}`);
-        let scoreBadge = 'neutral';
-        if (row.score >= 5) scoreBadge = 'positive';
-        else if (row.score <= -5) scoreBadge = 'negative';
-        
         const noteHtml = row.note ? `<span class="note-tag">${_escAlertHtml(row.note)}</span>` : '';
         
         const isMacroInv = ['^VIX', 'UUP', 'IEF'].includes(sym);
@@ -1413,7 +1409,7 @@ function renderTable(tickers, state) {
                     return `<span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span>${vsTagHtml}`;
                 })()}</td>
                 <td class="score-col">
-                    <span class="signal-plain-pill ${plainSig.cls}" title="Composite Signal Score: ${scoreStr} (scale -6 to +6)">${plainSig.text}</span><span class="score-badge ${scoreBadge}" title="Composite Signal Score (-6 to +6)">${scoreStr}</span>${noteHtml}
+                    <span class="signal-plain-pill ${plainSig.cls}" title="Composite Signal Score: ${scoreStr} (scale -6 to +6)">${plainSig.text}${hasScore ? ` <span class="signal-score">${scoreStr}</span>` : ''}</span>${noteHtml}
                 </td>
             </tr>
         `;

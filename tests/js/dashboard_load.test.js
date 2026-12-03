@@ -1562,7 +1562,7 @@ async function main() {
         assert(!zzz.textContent.includes('42.00'), 'EUR WAC leaked into a USD column');
         assert(!zzz.textContent.includes('50.0'), 'fabricated neutral RSI 50.0 rendered');
         assert(zzz.textContent.includes('Pending live quote'), 'missing pending-quote note');
-        assert.strictEqual(zzz.querySelector('.score-badge').textContent.trim(), '—', 'score should be — when unscored');
+        assert.strictEqual(zzz.querySelector('.score-col .signal-plain-pill').textContent.trim(), 'Pending', 'an unscored row must not show a score');
         assert(amdRow && amdRow.cells[12].textContent.trim() === '—', 'scanned row without GEX must not show 0.000');
         const pltrRow = s1Rows.find((r) => !r.matches('tr[data-section-row]') && s1SymOf(r) === 'PLTR');
         assert(pltrRow && pltrRow.cells[12].textContent.trim() === '—', `backend 0.0 GEX placeholder must render —, got ${pltrRow && pltrRow.cells[12].textContent.trim()}`);
@@ -2465,6 +2465,10 @@ async function main() {
     const nvdaDealerTd = window.document.querySelector('tr[data-ticker="NVDA"] td:nth-child(13)');
     const amdDealerTd = window.document.querySelector('tr[data-ticker="AMD"] td:nth-child(13)');
     const proCss = read(path.join(staticDir, 'styles.css'));
+    const nvdaSignal = window.document.querySelector('tr[data-ticker="NVDA"] .signal-plain-pill').textContent.trim();
+    check('Signal column shows the label and score in one box', () => {
+        assert.strictEqual(nvdaSignal, '↗ Favorable +3');
+    });
     check('Dealer GEX: fresh live GEX suppresses stale Colab badge, fallback keeps STALE, desktop Pro padding tightened', () => {
         assert(nvdaDealerTd && !nvdaDealerTd.querySelector('.vol-surface-tag.is-stale'),
             `fresh live GEX should not show STALE badge: ${nvdaDealerTd && nvdaDealerTd.innerHTML}`);
