@@ -35,6 +35,12 @@ export const api = {
   search: (q) => req("GET", `/api/search?q=${encodeURIComponent(q)}`),
 };
 
+// The symbol in a link such as http://localhost:3777/?symbol=US:AAPL, or null.
+export function linkedSymbol(search) {
+  const s = (new URLSearchParams(search).get("symbol") || "").trim().toUpperCase();
+  return /^[A-Z0-9^][A-Z0-9:._^=-]{0,39}$/.test(s) ? s : null;
+}
+
 export function download(name, content, type = "text/csv") {
   const blob =
     content instanceof Blob ? content : new Blob([content], { type });

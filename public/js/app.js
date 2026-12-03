@@ -1,4 +1,4 @@
-import { api, download, esc, ticker, exchange } from "./api.js";
+import { api, download, esc, ticker, exchange, linkedSymbol } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
 import {
@@ -81,6 +81,11 @@ class App {
     this.buildDrawbar();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    const linked = linkedSymbol(location.search);
+    if (linked) {
+      history.replaceState(null, "", location.pathname); // a reload keeps the chart you moved on to
+      this.setSymbol(linked);
+    }
     this.bindKeys();
     this.listenAlerts();
     this.checkHealth();
