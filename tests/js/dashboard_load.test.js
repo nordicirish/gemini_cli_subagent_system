@@ -936,6 +936,30 @@ async function main() {
         assert(blocked.querySelector('.proposal-apply').disabled && blocked.textContent.includes('Push those first.'));
     });
 
+    const applyRule = async (id, waitingDiff) => {
+        const published = [];
+        let diff = waitingDiff;
+        window.fetch = async (url, opts = {}) => {
+            let body = {};
+            if (url === '/api/rule_changes') body = { diff, fingerprint: `fp:${diff}`, blocked: null };
+            if (url.endsWith('/apply')) { diff += '+new rule'; body = { status: 'success', proposal: {} }; }
+            if (url.endsWith('/publish')) { published.push(JSON.parse(opts.body).fingerprint); body = { commit: 'abc1234' }; }
+            return { ok: true, status: 200, json: async () => body };
+        };
+        window.chatUI._buildImprovementCard({ id, kind: 'rule', text: 'New rule' }).querySelector('.proposal-apply').click();
+        await new Promise((r) => setTimeout(r, 60));
+        window.fetch = origFetch;
+        return published;
+    };
+    const pushedAlone = await applyRule('imp-3', '');
+    const pushedWithOthers = await applyRule('imp-4', '+unreviewed');
+    const waitingCard = window.document.querySelector('.rule-changes-card[data-state="pending"]');
+    check('Applying a rule pushes it, unless other rule changes are waiting for review', () => {
+        assert.deepStrictEqual(pushedAlone, ['fp:+new rule']);
+        assert.deepStrictEqual(pushedWithOthers, []);
+        assert(waitingCard && waitingCard.textContent.includes('+unreviewed'), 'the whole diff waits for review');
+    });
+
     const targetCard = window.chatUI._buildImprovementCard({ id: 'imp-2', kind: 'target', ticker: 'UMAC', text: 'Raise by 10%.' });
     check('Daily target check: a suggestion renders as its own approval card', () => {
         assert(targetCard.textContent.includes('Suggested peak target change (UMAC): not applied yet'), targetCard.textContent);

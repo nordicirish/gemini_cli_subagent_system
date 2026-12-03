@@ -2073,7 +2073,7 @@ const ModernChat = {
         const meta = document.createElement('div');
         meta.className = 'proposal-meta';
         meta.textContent = isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.' : isRule
-            ? `From ${p.source || 'the Review Engine'}. Applying appends it to "Owner-Approved Amendments" in rules.md. Edit the text first if needed.`
+            ? `From ${p.source || 'the Review Engine'}. Applying adds it to "Owner-Approved Amendments" in rules.md and pushes it to GitHub. Edit the text first if needed.`
             : `From ${p.source || 'an agent'}. Applying saves it to the trade lessons registry. Edit the text first if needed.`;
         card.appendChild(meta);
 
@@ -2097,7 +2097,7 @@ const ModernChat = {
         const applyBtn = document.createElement('button');
         applyBtn.type = 'button';
         applyBtn.className = 'glow-btn proposal-apply';
-        applyBtn.textContent = isTarget ? 'Apply new target' : isRule ? 'Apply to rules.md' : 'Save lesson';
+        applyBtn.textContent = isTarget ? 'Apply new target' : isRule ? 'Apply and push' : 'Save lesson';
         const discardBtn = document.createElement('button');
         discardBtn.type = 'button';
         discardBtn.className = 'glow-btn outline proposal-discard';
@@ -2132,6 +2132,8 @@ const ModernChat = {
         controls.forEach(el => { el.disabled = true; });
         if (status) status.textContent = action === 'apply' ? 'Applying…' : 'Discarding…';
         try {
+            // Apply pushes the rule only when nothing else is waiting; otherwise the Owner reviews the whole diff.
+            const before = isRule && action === 'apply' ? await this._fetchRuleChanges() : null;
             const opts = { method: 'POST' };
             if (action === 'apply') {
                 opts.headers = { 'Content-Type': 'application/json' };
@@ -2141,7 +2143,7 @@ const ModernChat = {
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.status === 'success') {
                 if (action === 'apply') {
-                    if (isRule) this.loadRuleChanges();
+                    if (isRule) this.loadRuleChanges(Boolean(before) && !before.diff);
                     const p = data.proposal || {};
                     this._setImprovementCardState(card, 'applied',
                         isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule amendment applied${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
@@ -2162,18 +2164,25 @@ const ModernChat = {
     },
 
     // Rule changes that are not on GitHub yet: the Owner reads the diff, then commits and pushes exactly that.
-    async loadRuleChanges() {
+    async _fetchRuleChanges() {
         try {
             const res = await fetch('/api/rule_changes');
-            if (!res.ok) return;
-            const changes = await res.json();
-            this.messages.querySelector('.rule-changes-card[data-state="pending"]')?.remove();
-            if (!changes.diff) return;
-            this.messages.appendChild(this._buildRuleChangesCard(changes));
-            this.messages.scrollTop = this.messages.scrollHeight;
+            return res.ok ? await res.json() : null;
         } catch (e) {
             console.warn('[Rules] Failed to load rule changes:', e);
+            return null;
         }
+    },
+
+    async loadRuleChanges(publish = false) {
+        const changes = await this._fetchRuleChanges();
+        if (!changes) return;
+        this.messages.querySelector('.rule-changes-card[data-state="pending"]')?.remove();
+        if (!changes.diff) return;
+        const card = this._buildRuleChangesCard(changes);
+        this.messages.appendChild(card);
+        this.messages.scrollTop = this.messages.scrollHeight;
+        if (publish) card.querySelector('.proposal-apply').click();
     },
 
     _buildRuleChangesCard(changes) {
