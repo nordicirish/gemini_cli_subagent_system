@@ -46,6 +46,12 @@ class TestBorrowFees(unittest.TestCase):
                 bf.record(NOW, lambda: bad)
         self.assertFalse(os.path.exists(bf.FOLDER))
 
+    def test_latest_fee(self):
+        bf.record(NOW, listing)
+        self.assertEqual(bf.latest("AAA", NOW.date()), {"fee_pct": 0.6673, "day": "2026-12-03"})
+        self.assertIsNone(bf.latest("ZZZ", NOW.date()))
+        self.assertIsNone(bf.latest("AAA", NOW.replace(day=20).date()))  # too old
+
     def test_waits_for_the_trading_day(self):
         for when in (NOW.replace(hour=8), NOW.replace(day=5)):
             self.assertFalse(bf.record(when, lambda: self.fail("must not download")))

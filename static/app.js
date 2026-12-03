@@ -3431,11 +3431,18 @@ async function _loadBuybackCheck(sym) {
             const [icon, cls, word] = c.ok === true ? ['✓', 'text-green', 'Yes'] : (c.ok === false ? ['✗', 'text-red', 'No'] : ['—', 'text-muted', 'Unknown']);
             return `<tr><td><span class="${cls}">${icon} ${word}</span></td><td><strong>${_escAlertHtml(c.label)}</strong></td><td style="white-space:normal">${_escAlertHtml(c.detail)}</td></tr>`;
         }).join('');
+        const borrowBox = document.getElementById('borrow-cost');
+        if (borrowBox && data.borrow) {
+            borrowBox.className = data.borrow.warn ? 'text-yellow' : 'text-muted';
+            borrowBox.textContent = `${data.borrow.warn ? '⚠ ' : ''}${data.borrow.text}`;
+        }
         box.innerHTML = `
             <table class="exec-ticket-table"><tbody>${rows}</tbody></table>
             <div class="text-muted" style="margin-top:6px;font-size:0.82rem;">${data.as_of_et ? `5-minute prices from ${_escAlertHtml(data.as_of_et)} ET or later. ` : ''}Not a buy signal.</div>`;
     } catch (e) {
         box.textContent = 'Buy-back checklist unavailable. Trying again shortly.';
+        const borrowBox = document.getElementById('borrow-cost');
+        if (borrowBox && borrowBox.textContent === 'Loading...') borrowBox.textContent = 'Unavailable. Trying again shortly.';
     }
 }
 
@@ -3478,7 +3485,12 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         const macroCal = plan.macro_calendar || {};
         // Keep the last checklist on screen until the new one arrives.
         const oldBuyback = document.getElementById('buyback-check');
+        const oldBorrow = document.getElementById('borrow-cost');
         const buybackHtml = `
+            <div class="exec-ticket-section">
+                <div class="quant-section-title" title="What short sellers pay to borrow the shares (Interactive Brokers)">📉 Cost to short</div>
+                <div id="borrow-cost" class="${oldBorrow ? oldBorrow.className : 'text-muted'}">${oldBorrow ? _escAlertHtml(oldBorrow.textContent) : 'Loading...'}</div>
+            </div>
             <div class="exec-ticket-section">
                 <div class="quant-section-title">🔁 Buy-back checklist</div>
                 <div id="buyback-check" class="text-muted">${oldBuyback ? oldBuyback.innerHTML : 'Loading...'}</div>

@@ -30,8 +30,9 @@ DIP = [100.0] * 10 + [90.0] * 22 + [90 + i * 0.3 for i in range(10)]  # falls 10
 
 
 class TestBuybackCheck(unittest.TestCase):
-    def run_check(self, data, usual=3.6):
-        with patch.object(bc, "_fetch_bars", side_effect=data.get), \
+    def run_check(self, data, usual=3.6, fee=None):
+        with patch.object(bc, "_fetch_bars", side_effect=lambda s, *daily: data.get(f"{s} daily" if daily else s)), \
+                patch.object(bc.borrow_fees, "latest", return_value=fee and {"fee_pct": fee, "day": "2026-12-03"}), \
                 patch.object(bc, "round_trip_costs", return_value={"us_round_trip_pct": 1.13}), \
                 patch.object(bc, "compute_historical_peak_profile", return_value={"morning_drop_p25_pct": usual}):
             out = bc.buyback_checklist("umac", now=NOW)
@@ -57,6 +58,23 @@ class TestBuybackCheck(unittest.TestCase):
         out, ok = self.run_check({"UMAC": bars(DIP, day="2026-12-02"), "SPY": bars([], day="2026-12-03")})
         self.assertEqual(ok, [None] * 5)
         self.assertIsNone(out["as_of_et"])
+
+    def test_borrow_cost_warnings(self):
+        for fee, warn, word in ((None, False, "Unknown"), (0.7, False, "Normal"), (19.7, True, "High"), (45.0, True, "Very high")):
+            out, ok = self.run_check({}, fee=fee)
+            self.assertEqual(out["borrow"]["warn"], warn)
+            self.assertIn(word, out["borrow"]["text"])
+            self.assertEqual(len(ok), 6 if fee == 45.0 else 5)
+
+    def test_recent_surge_counts_against_a_costly_stock(self):
+        quiet = pd.DataFrame({"High": [101.0] * 40, "Low": [99.0] * 40, "Close": [100.0] * 40, "Volume": [1000] * 40})
+        surge = quiet.copy()
+        surge.loc[37] = [112.0, 100.0, 110.0, 5000]
+        old = quiet.copy()
+        old.loc[30] = [112.0, 100.0, 110.0, 5000]
+        for daily, expected in ((quiet, True), (surge, False), (old, True), (quiet.head(10), None)):
+            _, ok = self.run_check({"UMAC daily": daily}, fee=45.0)
+            self.assertIs(ok[-1], expected)
 
     def test_endpoint(self):
         client = TestClient(web_server.app)

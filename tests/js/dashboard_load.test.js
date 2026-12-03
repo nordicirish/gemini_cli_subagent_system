@@ -373,7 +373,7 @@ const API = {
             avg_fade_from_peak_pct: -2.4,
         },
     },
-    '/api/analytics/buyback/NVDA': { ticker: 'NVDA', as_of_et: '12:55', checks: [{ label: 'VIX falling', ok: true, detail: '18.75, below its 20 EMA of 18.90' }] },
+    '/api/analytics/buyback/NVDA': { ticker: 'NVDA', as_of_et: '12:55', borrow: { warn: true, text: '25.0% a year (2026-12-03). Very high.' }, checks: [{ label: 'VIX falling', ok: true, detail: '18.75, below its 20 EMA of 18.90' }] },
     '/api/analytics/buyback/SOLD': { ticker: 'SOLD', as_of_et: null, checks: [{ label: 'SPY rising', ok: null, detail: 'No prices for today yet' }] },
     '/api/list_models': { status: 'success', models: [], current_model: 'test-model' },
     '/api/chat': { status: 'success', response: 'Boot complete.', proposals: [], turn_id: 't1' },
@@ -961,7 +961,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 50));
     const soldPlanText = window.document.getElementById('exec-modal-body').textContent;
     check('Trade plan has a buy-back checklist, also for a stock that was fully sold', () => {
-        assert(heldPlanText.includes('✓ Yes') && heldPlanText.includes('VIX falling') && heldPlanText.includes('12:55 ET'), heldPlanText);
+        assert(heldPlanText.includes('✓ Yes') && heldPlanText.includes('VIX falling') && heldPlanText.includes('⚠ 25.0% a year') && heldPlanText.includes('12:55 ET'), heldPlanText);
         assert(soldPlanText.includes('— Unknown') && soldPlanText.includes('SPY rising'), soldPlanText);
         assert(!soldPlanText.includes('NVDA'), 'another stock\'s plan must not be shown');
     });

@@ -9,7 +9,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
 ### Feature: Daily record of stock borrowing costs
-- While the dashboard runs, it saves Interactive Brokers' public list of borrowing costs once per trading day, to test short squeeze signals later. Nothing in the trading plan uses it yet.
+- While the dashboard runs, it saves Interactive Brokers' public list of borrowing costs once per trading day, for the new Cost to short warning.
+
+### Feature: Cost to short in trade plans
+- Plans warn when a stock is costly to short (from 5% and 20% a year), and the buy-back checklist warns about a recent surge from 20%. Targets and stops are unchanged.
+- Based on a 2018-2026 test of 972 stocks (`scripts/quantconnect_borrow_test.py`): rises in such stocks faded more, and no sign of squeezes was found.
 
 ### Fix: Market mood flickered and changed the header height
 - The header switched between the market mood and the VIX level on every refresh. It now always shows the market mood.

@@ -1,16 +1,18 @@
-"""Records what it costs to borrow each US stock, once per trading day, so squeeze signals can be tested later.
+"""Records what it costs to borrow each US stock, once per trading day, for the warning in trade plans.
 
-Interactive Brokers publishes the current list only, so a missed day cannot be recovered. Nothing in the
-trading plan reads these files.
+Interactive Brokers publishes the current list only, so a missed day cannot be recovered. Targets, stops and
+the Council do not use these files.
 """
 
 import ftplib
+import glob
 import gzip
 import os
 import re
 import threading
-from datetime import datetime
-from typing import Any, Callable, List
+from datetime import date, datetime
+from functools import lru_cache
+from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -18,6 +20,7 @@ FOLDER = os.path.join("cache", "borrow_fees")
 HOST = "ftp2.interactivebrokers.com"
 CHECK_SECONDS = 900
 START_HOUR = 9  # New York, shortly before the open
+MAX_AGE_DAYS = 7
 
 
 def download() -> str:
@@ -60,6 +63,31 @@ def record(now: datetime, fetch: Callable[[], str] = download) -> bool:
         f.write(data)
     os.replace(tmp, path)
     return True
+
+
+@lru_cache(maxsize=1)
+def _load(path: str) -> Dict[str, float]:
+    fees = {}
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            parts = line.strip().split(",")
+            try:
+                fees[parts[0]] = float(parts[1])
+            except (IndexError, ValueError):
+                continue  # headings, and stocks without a fee
+    return fees
+
+
+def latest(ticker: str, today: date) -> Optional[Dict[str, Any]]:
+    """The newest saved yearly fee in % and its date, or None if there is no recent one."""
+    files = sorted(glob.glob(os.path.join(FOLDER, "*.csv.gz")))
+    if not files:
+        return None
+    day = os.path.basename(files[-1])[:10]
+    if (today - date.fromisoformat(day)).days > MAX_AGE_DAYS:
+        return None
+    fee = _load(files[-1]).get(re.sub(r"[.\-]", " ", ticker))
+    return None if fee is None else {"fee_pct": fee, "day": day}
 
 
 def start(log: Callable[[str], Any]) -> threading.Thread:
