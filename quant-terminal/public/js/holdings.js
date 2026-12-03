@@ -1,7 +1,9 @@
 // "My holdings" above the watchlist, plus break-even and stop lines on the charts. Read-only: the
 // data comes from the GEM dashboard (lib/holdings.js) and is never saved with your layout.
+// "To dashboard" on a paper trade opens the dashboard's trade form filled in; you record it there.
 import { api, esc, fmtPct, fmtPrice, ticker } from "./api.js";
 
+const DASHBOARD = "http://127.0.0.1:8000/";
 const DASHED = 2; // LightweightCharts.LineStyle.Dashed
 
 export class Holdings {
@@ -11,6 +13,10 @@ export class Holdings {
   }
 
   start() {
+    document.addEventListener("click", (e) => {
+      const trade = e.target.closest("[data-to-dashboard]")?.dataset.toDashboard;
+      if (trade) this.toDashboard(trade);
+    });
     this.refresh();
     setInterval(() => this.refresh(), 30000);
   }
@@ -45,6 +51,20 @@ export class Holdings {
       const sym = e.target.closest(".wl-row")?.dataset.sym;
       if (sym) this.app.setSymbol(sym);
     };
+  }
+
+  // US stocks only (the dashboard's trades are in USD), and never replay practice trades.
+  tradeButton(t) {
+    if (this.app.active?.replay || !t.symbol.startsWith("US:")) return "";
+    const num = (v) => String(Number(v.toFixed(4)));
+    const trade = new URLSearchParams({ side: t.side.toUpperCase(), ticker: ticker(t.symbol), shares: num(t.qty), price: num(t.price) });
+    return `<button class="btn small" data-to-dashboard="${esc(trade)}" title="Fill in the dashboard's trade form. Nothing is recorded until you confirm it there.">To dashboard</button>`;
+  }
+
+  toDashboard(trade) {
+    // Reuses the dashboard tab that opened this one. Only the part after # changes, so it doesn't reload.
+    window.open(`${DASHBOARD}#trade?${trade}`, "gem-dashboard");
+    this.app.toast("Trade form filled in on the dashboard tab. Check it there, then record it.");
   }
 
   drawLines(pane) {

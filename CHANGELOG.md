@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Quant Terminal alerts and paper trades reach the dashboard
+- Alerts that fire in Quant Terminal join the dashboard's alert feed. The dashboard reads the terminal's alert log every 15 seconds, including the last 24 hours at startup.
+- "To dashboard" on a paper trade opens the Trade journal form filled in. It never submits: the Owner checks the real fill and records it.
+- Fixed: messages under the Trade journal form (errors and confirmations) were never visible.
+
 ### Change: Quant Terminal moved into this repo (`quant-terminal/`)
 - The charting app and its history now live here instead of the separate `quant_chart` repo. The stage gate runs its tests and security audit when its files change, and agents cannot edit its saved data.
 

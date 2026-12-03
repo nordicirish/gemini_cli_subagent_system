@@ -26,6 +26,16 @@ test('no dashboard, or a broken reply, means no holdings', async () => {
   assert.deepEqual(await holdings('http://127.0.0.1:1/'), none);
 });
 
+test('only live US paper trades can be sent to the dashboard form', () => {
+  const app = { panes: [], prices: {}, active: {} };
+  const h = new Holdings(app);
+  const t = { symbol: 'US:AAPL', side: 'buy', qty: 10.123456, price: 98.5 };
+  assert.match(h.tradeButton(t), /side=BUY&amp;ticker=AAPL&amp;shares=10.1235&amp;price=98.5"/);
+  assert.equal(h.tradeButton({ ...t, symbol: 'BINANCE:BTCUSDT' }), '');
+  app.active.replay = {};
+  assert.equal(h.tradeButton(t), '');
+});
+
 test('lines follow the chart symbol and are replaced, not stacked', () => {
   const live = new Set();
   const series = () => ({ createPriceLine: (o) => { live.add(o); return o; }, removePriceLine: (o) => live.delete(o) });

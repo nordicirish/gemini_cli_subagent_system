@@ -1,7 +1,7 @@
 """Starts the Quant Terminal (`quant-terminal/`) and returns its local address.
 
 The terminal is a separate Node app bound to this computer. It reads GET /api/chart_holdings to show
-your holdings on its charts and never writes back.
+your holdings on its charts and never writes back. Alerts that fire there are read from its log.
 """
 
 import json
@@ -10,14 +10,17 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 TERMINAL_DIR = Path(__file__).resolve().parents[1] / "quant-terminal"
 DEFAULT_PORT = 3777
 START_TIMEOUT_SECONDS = 60
+ALERT_POLL_SECONDS = 15
 _URL_RE = re.compile(r"http://localhost:\d{2,5}\b")
 _start_lock = threading.Lock()
 
@@ -56,6 +59,48 @@ def _running_url() -> Optional[str]:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return f"http://localhost:{DEFAULT_PORT}" if same_copy and health.get("app") == "quant-terminal" else None
+
+
+def import_alerts(record: Callable[..., Any], after: datetime) -> datetime:
+    """Records alerts that fired in the terminal since `after`, oldest first; returns the newest time seen."""
+    if not _running_url():
+        return after
+    with urllib.request.urlopen(f"http://127.0.0.1:{DEFAULT_PORT}/api/alerts/log", timeout=5) as resp:
+        log = json.loads(resp.read())
+    fired = sorted(((datetime.fromisoformat(a["at"].replace("Z", "+00:00")), a) for a in log), key=lambda item: item[0])
+    fired = [item for item in fired if item[0] > after]
+    for at, alert in fired:
+        symbol = alert["symbol"]
+        text = alert["text"].removeprefix("Alert: ").replace("US:", "")
+        record(
+            source="chart_terminal",
+            dedupe_key=alert["id"],
+            ticker=symbol[3:] if symbol.startswith("US:") else "",
+            severity="warning",
+            label="Chart alert",
+            message=f"Chart alert: {text}",
+            now_ts=at.timestamp(),
+        )
+    return fired[-1][0] if fired else after
+
+
+def start_alert_feed(record: Callable[..., Any], log: Callable[[str], Any]) -> threading.Thread:
+    def _loop() -> None:
+        after = datetime.now(timezone.utc) - timedelta(hours=24)  # includes alerts missed while this app was off
+        failing = False
+        while True:
+            try:
+                after = import_alerts(record, after)
+                failing = False
+            except Exception as exc:
+                if not failing:
+                    log(f"[System Warning] Quant Terminal alerts could not be read: {type(exc).__name__}")
+                failing = True
+            time.sleep(ALERT_POLL_SECONDS)
+
+    thread = threading.Thread(target=_loop, name="chart-alert-feed", daemon=True)
+    thread.start()
+    return thread
 
 
 def ensure_running() -> str:

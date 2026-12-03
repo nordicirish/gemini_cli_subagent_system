@@ -69,7 +69,7 @@ Click any row (or Tab to it and press **Enter**) to open the 1-minute chart. The
 - **Half-hour rhythm** checks whether the stock moves the same way at the same time of day, using its last 60 days of 5-minute prices. A time is named only if the pattern passes a strict test, e.g. *"AKAM tends to fall 10:00–10:30 ET (avg −0.21%, 69% of days)"*. Most stocks show *"no reliable time-of-day pattern"*. That is normal: popular rules such as "stocks dip at 10:00 and 11:30" don't hold up consistently. The figures include whole-market moves, and a pattern can stop working.
 - **⚡ Execution Ticket** (held stocks) and **📋 Copy Image** sit at the bottom.
 
-**📈 Charts** (top bar) and the 📈 icon beside each ticker open **Quant Terminal**, a full charting app, in its own tab. It lists your holdings and marks your break-even price and current stop on the chart. It only reads your holdings and cannot change them. It needs Node.js 18 or newer.
+**📈 Charts** (top bar) and the 📈 icon beside each ticker open **Quant Terminal**, a full charting app, in its own tab. It lists your holdings and marks your break-even price and current stop on the chart. It only reads your holdings and cannot change them. Alerts that fire there also appear in the dashboard while both apps are running, including any from the last 24 hours. **To dashboard**, beside a trade in its paper trading history, fills in the Trade journal form; nothing is recorded until you check it and press **Record trade**. It needs Node.js 18 or newer.
 
 ![Chart with Stock Inspector (illustrative)](images/ui-chart-inspector.png)
 

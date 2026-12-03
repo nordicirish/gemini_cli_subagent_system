@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -71,6 +72,30 @@ class TestChartTerminal(unittest.TestCase):
             {"symbol": "US:AKAM", "shares": Decimal("71"), "break_even_usd": Decimal("100.4854"), "stop_usd": Decimal("97.71")},
             {"symbol": "BRK-B", "shares": Decimal("2"), "break_even_usd": None, "stop_usd": None},
         ])
+
+    def test_terminal_alerts_join_the_alert_feed_once(self):
+        monitor = web_server.ALERT_MONITOR.__class__(state_path=str(self.dir / "alerts.json"))
+        log = [  # newest first, as the terminal stores it
+            {"id": "a-3", "symbol": "BINANCE:BTCUSDT", "text": "Alert: BTC", "at": "2026-12-03T15:00:00.000Z"},
+            {"id": "a-2", "symbol": "US:AKAM", "text": "Alert: US:AKAM 1D: close below 95 (price 94.9)", "at": "2026-12-03T14:00:00.000Z"},
+            {"id": "a-1", "symbol": "US:OLD", "text": "Alert: old", "at": "2026-12-01T14:00:00.000Z"},
+        ]
+        start = datetime(2026, 12, 2, 15, tzinfo=timezone.utc)
+        with patch.object(ct, "_running_url", return_value="http://localhost:3777"), \
+                patch.object(ct.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(log).encode())):
+            newest = ct.import_alerts(monitor.record_external_event, start)
+            ct.import_alerts(monitor.record_external_event, start)  # a restart reads the same day again
+        self.assertEqual(newest, datetime(2026, 12, 3, 15, tzinfo=timezone.utc))
+        crypto, stock = monitor.get_dashboard_payload()["events"]
+        self.assertEqual((stock["ticker"], stock["source"], stock["severity"]), ("AKAM", "chart_terminal", "warning"))
+        self.assertEqual(stock["message"], "Chart alert: AKAM 1D: close below 95 (price 94.9)")
+        self.assertEqual(stock["triggered_at_utc"], "2026-12-03T14:00:00Z")
+        self.assertEqual(crypto["ticker"], "")
+
+    def test_closed_terminal_has_no_alerts(self):
+        start = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        with patch.object(ct, "_running_url", return_value=None):
+            self.assertEqual(ct.import_alerts(self.fail, start), start)
 
     def test_endpoint(self):
         with patch.object(web_server.chart_terminal, "ensure_running", return_value="http://localhost:3777"):

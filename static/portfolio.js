@@ -600,7 +600,7 @@ function _tradeNum(v) {
 
 function _setTradeFeedback(message, cls) {
     if (!dTradeFeedback) return;
-    dTradeFeedback.className = `status-message inline-feedback ${cls || ''}`.trim();
+    dTradeFeedback.className = `status-message inline-feedback ${message ? 'active' : ''} ${cls || ''}`.trim();
     dTradeFeedback.textContent = message || '';
 }
 
@@ -635,6 +635,24 @@ function buildTradePayload() {
     const note = String((document.getElementById('trade-note') || {}).value || '').trim();
     if (note) payload.note = note;
     return { payload };
+}
+
+// A link such as #trade?side=BUY&ticker=AAPL&shares=10&price=98.5 (Quant Terminal's "To dashboard")
+// fills in the form and opens the Portfolio view. It never submits: the owner checks and records it.
+function openTradeDraft() {
+    const hash = String(window.location.hash || '');
+    if (!dTradeForm || !hash.startsWith('#trade?')) return;
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#portfolio`);
+    const draft = new URLSearchParams(hash.slice(7));
+    const isAmount = (v) => /^[0-9]{1,9}([.][0-9]{1,4})?$/.test(v || '');
+    const [side, ticker, shares, price] = ['side', 'ticker', 'shares', 'price'].map((k) => draft.get(k) || '');
+    if (!['BUY', 'SELL'].includes(side) || !/^[A-Z0-9.-]{1,12}$/.test(ticker) || !isAmount(shares) || !isAmount(price)) {
+        _setTradeFeedback('That trade link was not valid. Enter the trade by hand.', 'text-red');
+        return;
+    }
+    Object.entries({ side, ticker, shares, price }).forEach(([k, v]) => { document.getElementById(`trade-${k}`).value = v; });
+    _setTradeFeedback('From a paper trade in Quant Terminal. Not recorded yet: change the shares and price to your real fill, then press Record trade.', 'text-yellow');
+    setTimeout(() => dTradeForm.scrollIntoView && dTradeForm.scrollIntoView({ block: 'center' }), 0);
 }
 
 function renderTrades(trades) {

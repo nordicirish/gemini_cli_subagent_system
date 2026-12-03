@@ -3044,6 +3044,9 @@ def main() -> int:
     # Rates + Credit Stress (FRED 10Y yield vs HY spread; refreshes every 6 hours, dashboard-only)
     bond_stress.start_background_refresher(log=framework.log)
 
+    # Alerts that fire in Quant Terminal join the dashboard's alert feed.
+    chart_terminal.start_alert_feed(ALERT_MONITOR.record_external_event, log=framework.log)
+
     try:
         import fetch_stocks
         fetch_stocks.compile_master_document()

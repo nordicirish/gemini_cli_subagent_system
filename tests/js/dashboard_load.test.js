@@ -2039,6 +2039,25 @@ async function main() {
         }
     });
 
+    // Quant Terminal's "To dashboard": the link fills in the trade form and never submits it.
+    const draftForm = () => ['side', 'ticker', 'shares', 'price'].map((k) => window.document.getElementById(`trade-${k}`).value);
+    window.history.replaceState(null, '', '#trade?side=BUY&ticker=AAPL&shares=10.5&price=98.25');
+    window.openTradeDraft();
+    const draftFilled = draftForm();
+    const draftHash = window.location.hash;
+    window.history.replaceState(null, '', '#trade?side=BUY&ticker=%3Cb%3E&shares=-1&price=x');
+    window.openTradeDraft();
+    const draftAfterBad = draftForm();
+    const draftBadMsg = window.document.getElementById('trade-feedback').textContent;
+    window.history.replaceState(null, '', window.location.pathname);
+    check('Trade links fill in the trade form, reject bad values and open the Portfolio view', () => {
+        assert.strictEqual(draftFilled.join('|'), 'BUY|AAPL|10.5|98.25');
+        assert.strictEqual(draftHash, '#portfolio');
+        assert.strictEqual(draftAfterBad.join('|'), 'BUY|AAPL|10.5|98.25', 'a bad link changes nothing');
+        assert(/not valid/.test(draftBadMsg), draftBadMsg);
+        assert(window.document.getElementById('trade-feedback').classList.contains('active'), 'messages must be visible');
+    });
+
     // Trade journal: history renders from /api/trades; the form sends exact strings.
     const tjRows = [...window.document.querySelectorAll('#trades-body tr')];
     const tjCells = tjRows.length ? [...tjRows[0].cells].map((c) => c.textContent.trim()) : [];

@@ -273,11 +273,14 @@ function initWorkspaceNav() {
             setWorkspaceView(next, { focusTab: true });
         });
     }
+    window.name = 'gem-dashboard';  // lets Quant Terminal's "To dashboard" come back to this tab
+    if (typeof openTradeDraft === 'function') openTradeDraft();  // may turn the hash into #portfolio
     const fromHash = String(window.location.hash || '').replace('#', '').toLowerCase();
     setWorkspaceView(WORKSPACE_VIEWS.includes(fromHash) ? fromHash : 'today', { updateHash: false });
     if (!window._gemHashBound) {
         window._gemHashBound = true;
         window.addEventListener('hashchange', () => {
+            if (typeof openTradeDraft === 'function') openTradeDraft();
             const v = String(window.location.hash || '').replace('#', '').toLowerCase();
             setWorkspaceView(WORKSPACE_VIEWS.includes(v) ? v : 'today', { updateHash: false });
         });
