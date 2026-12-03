@@ -467,6 +467,30 @@ class TestPreToolGuardHook(unittest.TestCase):
         self.assertEqual(self._ag("run_command", {"CommandLine": "Set-Content engine_instructions/terminal.md x"})["decision"],
                          "deny")
 
+    def test_shell_writes_to_council_instructions_are_refused(self):
+        target = "engine_instructions/terminal.md"
+
+        def decide(tool, cmd):
+            out = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
+                "hook_event_name": "PreToolUse", "cwd": str(ROOT), "tool_name": tool, "tool_input": {"command": cmd},
+            }), repo_root=ROOT)
+            return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+        for cmd in (f"Set-Content {target} x", f"'x' | Out-File {target}", f"echo x >> {target}", f"sed -i 's/a/b/' {target}",
+                    f"cp other.md {target}", f"$p='{target}'; Set-Content $p x", f"git checkout -- {target}",
+                    f"python -c \"open('{target}', 'w').write('x')\"",
+                    f"@'\nfrom pathlib import Path\nPath('{target}').write_text('x')\n'@ | python -"):
+            for tool in ("Bash", "PowerShell"):
+                self.assertEqual(decide(tool, cmd), "deny", (tool, cmd))
+        for cmd in (f"sed -n 1,20p {target}", f"git diff -U0 {target}", f"Get-Content {target}", f"grep -n Math {target}",
+                    f"git add {target}", f"git commit -m @'\nSet-Content note about {target}\n'@", "Set-Content notes.txt x"):
+            self.assertEqual(decide("PowerShell", cmd), "allow", cmd)
+        self.assertEqual(decide("PowerShell", "git push origin main"), "allow")
+
+    def test_claude_settings_route_powershell_through_the_guard(self):
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        self.assertIn("PowerShell", settings["hooks"]["PreToolUse"][0]["matcher"].split("|"))
+
     def test_shell_commands_deny_destructive_ask_writes_allow_reads(self):
         for cmd in ("git push --force origin main", "git reset --hard HEAD", "git commit --amend",
                     "git -C C:\\repo push -f origin main", "git clean -fd"):

@@ -9,7 +9,7 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
 ### Governance: Council instructions editable with consent (Owner decision 2026-12-03)
-- The PreToolUse hook now asks for consent on each file edit under `engine_instructions/` instead of refusing it. Shell writes there are not allowed, and the stage gate still flags the change until it is committed. `context/*.json` is unchanged.
+- The PreToolUse hook now asks for consent on each file edit under `engine_instructions/` instead of refusing it. Bash and PowerShell commands that write there are refused, and the stage gate still flags the change until it is committed. `context/*.json` is unchanged.
 
 ### Rules: sell-level report scope and MANDATE_07 heading (`gem_trading_rules/`)
 - The two rules requiring the full printed sell-level list now print only holdings near a trigger (or all on request). Levels are still calculated for every holding. The matching `engine_instructions/terminal.md` edit is the Owner's to apply.

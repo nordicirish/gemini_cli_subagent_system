@@ -67,9 +67,20 @@ DENY_CMD_PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = (
      "`git clean -f` is prohibited by GEM Git Policy."),
     (re.compile(GIT_PREFIX + r"commit\b[^\n;|]*--amend\b", re.IGNORECASE),
      "`git commit --amend` is prohibited by GEM Git Policy."),
-    (re.compile(r"\b(?:Set-Content|Add-Content|Out-File|Remove-Item)\b[^\n;|]*"
-                r"engine_instructions[/\\]", re.IGNORECASE),
-     "Shell mutation of Protocol 06 Protected Financial Assets is prohibited."),
+)
+# Council instructions may only change through the file edit tools, which prompt the Owner. A shell command
+# that names the folder and contains any write operation is refused; reads, diffs and git add/commit pass.
+INSTRUCTION_DIR_RE = re.compile(r"engine_instructions", re.IGNORECASE)
+COMMIT_MSG_HERESTRING_RE = re.compile(r"(?:-m|--message)\s+@(['\"])[\s\S]*?\n\1@")
+SHELL_WRITE_RE = re.compile(
+    r"\b(?:Set-Content|Add-Content|Clear-Content|Out-File|Tee-Object|Remove-Item|Move-Item|Copy-Item|Rename-Item|New-Item)\b"
+    r"|(?:^|[;|&(\n{])\s*(?:sudo\s+)?(?:rm|mv|cp|tee|truncate|dd|install|patch|del|erase|move|copy|ren|sc|ac|ri|mi|ci|ni)\s"
+    r"|\b(?:sed|perl)\b[^\n;|]*\s-[a-z]*i"
+    r"|>>?\s*['\"]?[^\s'\"|;&>]*engine_instructions"
+    r"|\bgit\b[^\n;|]*\s(?:checkout|restore|apply|stash|rm|mv)\b"
+    r"|\.(?:write|write_text|write_bytes|writelines|unlink|rename|replace_file)\s*\(|\bopen\([^)]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]"
+    r"|\bWriteAll(?:Text|Lines|Bytes)\b|\bAppendAll(?:Text|Lines)\b|\bshutil\.|\bos\.(?:remove|rename|replace|unlink)\b",
+    re.IGNORECASE,
 )
 ASK_CMD_PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = (
     (re.compile(GIT_PREFIX + r"(?:commit|push|merge|pull|rebase|checkout|switch|cherry-pick|tag)\b", re.IGNORECASE),
@@ -162,9 +173,22 @@ def check_file_write_target(raw_path: str, repo_root: Path, cwd: Path) -> Tuple[
     return "allow", ""
 
 
+def check_instruction_shell_write(raw_cmd: str) -> Tuple[str, str]:
+    """Refuses shell writes to engine_instructions/; commit-message text is ignored."""
+    cmd = COMMIT_MSG_HERESTRING_RE.sub("", raw_cmd or "")
+    cmd = COMMIT_MSG_SQ_RE.sub("", COMMIT_MSG_DQ_RE.sub("", cmd))
+    if INSTRUCTION_DIR_RE.search(cmd) and SHELL_WRITE_RE.search(cmd):
+        return "deny", ("Council instruction files cannot be changed from a shell command. "
+                        "Use the file edit tools, which ask the Human Owner for consent.")
+    return "allow", ""
+
+
 def check_shell_command(raw_cmd: str) -> Tuple[str, str]:
     if not raw_cmd or not raw_cmd.strip():
         return "allow", ""
+    decision, why = check_instruction_shell_write(raw_cmd)
+    if decision != "allow":
+        return decision, why
     sanitized = HERESTRING_RE.sub("''", raw_cmd)
     sanitized = COMMIT_MSG_DQ_RE.sub('-m ""', sanitized)
     sanitized = COMMIT_MSG_SQ_RE.sub("-m ''", sanitized)
@@ -192,6 +216,9 @@ def evaluate_pre_tool_guard(raw_stdin: str = "", repo_root: Optional[Path] = Non
         return format_pre_tool_decision(is_claude, decision, reason)
     if tool_name in SHELL_TOOL_NAMES:
         decision, reason = check_shell_command(str(args.get("CommandLine") or args.get("command") or ""))
+        return format_pre_tool_decision(is_claude, decision, reason)
+    if tool_name == "PowerShell":  # only the Council-instruction check applies here
+        decision, reason = check_instruction_shell_write(str(args.get("command") or ""))
         return format_pre_tool_decision(is_claude, decision, reason)
     return format_pre_tool_decision(is_claude, "allow")
 
