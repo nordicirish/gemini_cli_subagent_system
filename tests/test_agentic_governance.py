@@ -448,7 +448,6 @@ class TestPreToolGuardHook(unittest.TestCase):
 
     def test_file_writes_deny_protected_and_allow_lane_files(self):
         for rel in (
-            "engine_instructions/terminal.md",
             "context/ssot.json",
             ".env",
             "context/gem.db",
@@ -458,6 +457,8 @@ class TestPreToolGuardHook(unittest.TestCase):
             for tool in ("edit_file", "write_file"):
                 self.assertEqual(self._ag(tool, {"Path": str(ROOT / rel)})["decision"], "deny", (tool, rel))
         self.assertEqual(self._ag("edit_file", {"Path": "context/config.json"})["decision"], "deny")
+        for tool in ("edit_file", "write_file"):  # Council instructions: consent prompt, never silent
+            self.assertEqual(self._ag(tool, {"Path": str(ROOT / "engine_instructions" / "terminal.md")})["decision"], "ask")
         for rel in ("python/web_server.py", "static/app.js", "AGENTS.md", ".agents/hooks.json",
                     "gem_trading_rules/rules.md"):  # rules.md unprotected by Owner decision 2026-12-02
             self.assertEqual(self._ag("edit_file", {"Path": str(ROOT / rel)}), {"decision": "allow"}, rel)
@@ -483,9 +484,14 @@ class TestPreToolGuardHook(unittest.TestCase):
     def test_claude_code_payload_contract(self):
         blocked = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
             "hook_event_name": "PreToolUse", "cwd": str(ROOT),
-            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "engine_instructions" / "terminal.md")},
+            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "context" / "ssot.json")},
         }), repo_root=ROOT)
         self.assertEqual(blocked["hookSpecificOutput"]["permissionDecision"], "deny")
+        consent = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
+            "hook_event_name": "PreToolUse", "cwd": str(ROOT),
+            "tool_name": "Edit", "tool_input": {"file_path": str(ROOT / "engine_instructions" / "terminal.md")},
+        }), repo_root=ROOT)
+        self.assertEqual(consent["hookSpecificOutput"]["permissionDecision"], "ask")
         self.assertEqual(blocked["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         allowed = hook_pre_tool_guard.evaluate_pre_tool_guard(json.dumps({
             "hook_event_name": "PreToolUse", "cwd": str(ROOT),

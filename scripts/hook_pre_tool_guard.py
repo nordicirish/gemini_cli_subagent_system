@@ -7,7 +7,7 @@ Enforces hard safety boundaries before file-write or shell-execution tools run:
     DBs/locks, generated `.agents`/`.claude` manifests, and `docs/engineering/STAGE_*.md` reports.
   - DENY destructive shell commands (`git push --force`, `git reset --hard`, `git clean -f`,
     `git commit --amend`, shell writes to Protocol 06 files).
-  - ASK before Git history/remote/branch writes and dependency mutations (pip/npm installs).
+  - ASK before edits to Council instructions (`engine_instructions/`), Git history/remote/branch writes and dependency mutations (pip/npm installs).
 
 Runtime contracts (auto-detected from stdin JSON):
   - Antigravity (.agents/hooks.json): {"decision": "allow"|"deny"|"ask", "reason": "..."}
@@ -148,7 +148,9 @@ def check_file_write_target(raw_path: str, repo_root: Path, cwd: Path) -> Tuple[
     if rel is None:
         return "allow", ""
     rel_l = rel.lower()
-    if rel_l in PROTECTED_EXACT_REL or rel_l.startswith("engine_instructions/"):
+    if rel_l.startswith("engine_instructions/"):  # Owner decision 2026-12-03: editable with per-edit consent
+        return "ask", f"'{rel}' is a Council instruction file: each edit needs the Human Owner's consent."
+    if rel_l in PROTECTED_EXACT_REL:
         return "deny", f"Protocol 06 Protected Financial Asset '{rel}' is read-only to engineering agents."
     if DB_OR_LOCK_REL_RE.match(rel_l):
         return "deny", f"Runtime database/lock artifact '{rel}' cannot be modified directly."

@@ -17,7 +17,7 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 - **Branch lifecycle:** delete branches (and remove their worktrees, if any) once merged into `main` — include cleanup commands in merge closeout instructions or execute on explicit Human Owner request.
 
 ## 3. Protected Financial Assets (Protocol 06) — read-only to engineering agents
-- `engine_instructions/*.md`
+- `engine_instructions/*.md` (exception: the main agent may make an edit the Owner asked for in chat; use the file edit tools so the hook prompts for consent each time, never a shell command)
 - `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`
 
 `gem_trading_rules/rules.md` (the always-loaded core: registries, guardrail and threshold sections, Risk & Liquidity, Execution Protocols, Owner-Approved Amendments) and `gem_trading_rules/rules_reference.md` (full text of every other rule, read by the Council through `lookup_rule`) are **not** protected (Owner decision 2026-12-02). Agents may edit them only when the Human Owner asks in chat. When adding, renaming, moving or retiring a rule, keep its entry in the `Enh Xx Registry` / `Mandate Registry` / `Amendment Registry` in `rules.md` in sync, linking `rules_reference.md#id` for rules that live there. `tests/test_rules_registry.py` enforces this. The Owner reviews every rule change in the git diff.
