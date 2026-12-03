@@ -507,6 +507,7 @@ export class ChartPane {
         },
       });
     this.main.setData(this.shown.map((b) => this.pointFor(b)));
+    this.app.holdings?.drawLines(this);
     this.volume?.setData(this.shown.map((b) => this.volPoint(b)));
     this.chart.applyOptions({
       timeScale: {

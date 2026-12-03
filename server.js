@@ -16,6 +16,7 @@ import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
+import { holdings } from "./lib/holdings.js";
 import { registerIndicator, INDICATORS } from "./public/lib/indicators.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
@@ -260,6 +261,7 @@ async function handle(req, res) {
           (q.symbols || "").split(",").filter(Boolean).slice(0, 200),
         ),
       );
+    if (p === "/api/holdings") return send(res, 200, await holdings());
     if (p === "/api/calendar")
       return send(res, 200, await data.economicCalendar());
     if (p === "/api/earnings") return send(res, 200, await info.earnings(Number(q.days) || 5));

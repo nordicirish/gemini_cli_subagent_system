@@ -278,7 +278,7 @@ export function initPanels(app) {
   const showAll = () => !!app.state.watchlistShowAll;
   function renderWatchlist() {
     const names = Object.keys(app.state.watchlists);
-    side.innerHTML = `<div class="wl-head"><select class="in" id="wlSel"><option value="" ${showAll() ? "selected" : ""}>All lists</option>${names.map((n) => `<option ${!showAll() && n === app.state.activeWatchlist ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><button class="btn small" id="wlNew" title="New list">+ List</button><button class="btn small" id="wlDel" title="Delete this list">Delete</button></div>
+    side.innerHTML = `<div id="holdRows"></div><div class="wl-head"><select class="in" id="wlSel"><option value="" ${showAll() ? "selected" : ""}>All lists</option>${names.map((n) => `<option ${!showAll() && n === app.state.activeWatchlist ? "selected" : ""}>${esc(n)}</option>`).join("")}</select><button class="btn small" id="wlNew" title="New list">+ List</button><button class="btn small" id="wlDel" title="Delete this list">Delete</button></div>
       <div style="padding:8px"><input class="in" id="wlAdd" placeholder="Add symbol to ${esc(app.state.activeWatchlist)} (Enter)" style="width:100%"></div><div id="wlRows"></div>`;
     $("#wlSel").onchange = (e) => {
       app.state.watchlistShowAll = !e.target.value;
@@ -383,6 +383,7 @@ export function initPanels(app) {
   function drawRows() {
     const box = $("#wlRows");
     if (!box) return;
+    app.holdings?.drawList($("#holdRows"));
     const cur = app.active?.cfg.symbol;
     const row = (s, l) => {
       const q = quotes[s] || {};
@@ -400,7 +401,7 @@ export function initPanels(app) {
   }
   async function refreshQuotes() {
     const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => app.state.watchlists[l]);
-    const syms = [...new Set([...shown, ...paperSymbols()])];
+    const syms = [...new Set([...shown, ...paperSymbols(), ...(app.holdings?.symbols() || [])])];
     if (!syms.length) return;
     try {
       const q = await api.quotes(syms);

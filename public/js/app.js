@@ -10,6 +10,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
+import { Holdings } from "./holdings.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
@@ -81,6 +82,8 @@ class App {
     this.buildDrawbar();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    this.holdings = new Holdings(this);
+    this.holdings.start();
     const linked = linkedSymbol(location.search);
     if (linked) {
       history.replaceState(null, "", location.pathname); // a reload keeps the chart you moved on to
