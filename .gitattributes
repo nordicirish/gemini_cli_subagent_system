@@ -1,0 +1,3 @@
+# Quant Terminal keeps its upstream line endings, so upstream updates merge cleanly.
+quant-terminal/** text=auto eol=lf
+quant-terminal/**/*.bat text eol=crlf
