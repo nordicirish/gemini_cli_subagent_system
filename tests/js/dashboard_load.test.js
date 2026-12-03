@@ -566,6 +566,37 @@ async function main() {
         const fenced = '```json\n{"rule_id": "x (ENH_47)"}\n```';
         assert.strictEqual(strip(fenced), fenced, 'fenced code untouched');
     });
+    check('Arm buttons read the trigger price, with thousands separators', () => {
+        const px = (s) => { const m = window.extractTriggerPrice(s); return m ? Number(m[1].replace(/,/g, '')) : null; };
+        assert.strictEqual(px('HOLD AVEX — Hold 110 shares ($1,741.54 / €1,606.29); AVOID adding at $15.83. If price breaches $15.69 VWAP, sell 27 shares'), 15.69);
+        assert.strictEqual(px('[STOP] DFTX — If price breaks below $33.83 VWAP, sell 59 shares (25%) limit $33.75'), 33.83);
+        assert.strictEqual(px('WATCH REGN — Avoid entry at $998.86 (-0.53% below $1,004.20 VWAP)'), 998.86);
+        assert.strictEqual(px('Re-evaluate on a VWAP reclaim above $1,004.27 with rVol'), 1004.27);
+        assert.strictEqual(px('TRIM AVEX — Limit sell 16 shares (15%) at $15.89 (staggered $15.89–$16.01)'), 15.89);
+        assert.strictEqual(px('Stop at $12.43, then trail'), 12.43, 'a comma after the price must not truncate it');
+        assert.strictEqual(px('no price here'), null);
+    });
+    check('Council report: Stage 0 audit collapsed, compute-tier line dropped, brief and telemetry kept', () => {
+        const chat = window.chatUI;
+        const md = [
+            '### 🚨 Alerts & Risk Warnings', '- [WARNING] Pre-Payrolls Macro Shield Active', '',
+            '### 🎯 Actionable Recommendations', '- **HOLD UMAC** — If price breaches $12.43 VWAP, sell 357 sh', '',
+            '🖥️ **Active Compute Tier:** Gemini 4 Hydrogen (High)', '',
+            '### 🏁 Final Council Decision', 'HOLD', '',
+            '### 🔍 Stage 0 Boot Sequence Audit', '**Baseline Sync:** UMAC $12.72 (Proof: (12.72 - 10.98) / 10.98 = +15.80%)', '',
+            '### 📊 Active Telemetry & Suggested Sell Quantities', 'UMAC (Holding: 1431 shares): T1 $13.56',
+        ].join('\n');
+        chat.appendMessage('ai', md, false);
+        const msg = chat.messages.lastElementChild;
+        const audit = msg.querySelector('details.chat-audit-details');
+        assert(audit && !audit.open, 'audit should be a closed details block');
+        assert(audit.textContent.includes('Proof: (12.72 - 10.98)'), 'audit content kept inside the panel');
+        assert(!Array.from(msg.querySelectorAll('h1,h2,h3,h4')).some((h) => /stage\s*0/i.test(h.textContent)), 'no open Stage 0 heading');
+        assert(!msg.textContent.includes('Active Compute Tier'), 'compute tier line removed');
+        assert(msg.textContent.includes('Active Telemetry & Suggested Sell Quantities'), 'telemetry kept');
+        assert(msg.textContent.includes('Pre-Payrolls Macro Shield'), 'alerts kept');
+        msg.remove();
+    });
     check('Council chat: no live draft stream is opened (removed)', () => {
         const chat = window.chatUI;
         assert(chat && typeof chat._openTurnStream === 'undefined', 'draft stream code should be gone');

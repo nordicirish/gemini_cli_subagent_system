@@ -1049,11 +1049,14 @@ def extract_triggers_from_chat(
     else:
         sym_pat = r"[A-Z]{2,5}"
 
+    # Prices may carry thousands separators ("$1,004.27"); without them the match stopped at the comma
+    # and armed a trigger at $1.00.
+    price_pat = r"(?P<price>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)"
     up_re = re.compile(
-        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:reclaim|breakout(?:\s+above)?|above|resistance(?:\s+near|\s+at)?|trim[^\n]{{0,20}}?near)\s*(?i:>=|>|at|near)?\s*\$(?P<price>\d+(?:\.\d{{1,2}})?)",
+        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:reclaim|breakout(?:\s+above)?|above|resistance(?:\s+near|\s+at)?|trim[^\n]{{0,20}}?near)\s*(?i:>=|>|at|near)?\s*\${price_pat}",
     )
     down_re = re.compile(
-        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:below|stop(?:\s+at|\s+loss|\s+below)?|support(?:\s+near|\s+at)?|breakdown(?:\s+below)?)\s*(?i:<=|<|at|below)?\s*\$(?P<price>\d+(?:\.\d{{1,2}})?)",
+        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:below|stop(?:\s+at|\s+loss|\s+below)?|support(?:\s+near|\s+at)?|breakdown(?:\s+below)?)\s*(?i:<=|<|at|below)?\s*\${price_pat}",
     )
 
     for line in response_text.splitlines():
@@ -1068,7 +1071,7 @@ def extract_triggers_from_chat(
                     continue
                 if allowed_tickers is not None and sym not in allowed_tickers:
                     continue
-                price_val = _safe_float(m.group("price"))
+                price_val = _safe_float(m.group("price").replace(",", ""))
                 if price_val is None or price_val <= 0:
                     continue
                 sig = (sym, op, round(price_val, 2))

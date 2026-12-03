@@ -49,6 +49,21 @@ function stripRuleReferences(text) {
 }
 window.stripRuleReferences = stripRuleReferences;
 
+// Price for a recommendation's 🔔 Arm button. Prefers an explicit trigger phrase ("if price breaches $15.69",
+// "breaks below $33.83", "reclaim above $1,004.27") over the first $ amount, which is often a position value
+// ("$1,741.54"); accepts thousands separators. Returns a match whose [1] is the price text (commas kept).
+const _PRICE_SRC = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)`;
+const _TRIGGER_PRICE_RE = new RegExp(
+    String.raw`\b(?:breach(?:es|ed)?|breaks?\s+(?:below|above)|(?:drops?|falls?|closes?)\s+below|rises?\s+above|reclaim(?:s|ed)?(?:\s+above)?|loses?)\s+(?:of\s+|the\s+)?`
+    + _PRICE_SRC,
+    'i'
+);
+function extractTriggerPrice(text) {
+    const s = String(text ?? '');
+    return s.match(_TRIGGER_PRICE_RE) || s.match(new RegExp(_PRICE_SRC));
+}
+window.extractTriggerPrice = extractTriggerPrice;
+
 function renderSanitizedMarkdown(el, text) {
     if (typeof DOMPurify === 'undefined' || typeof DOMPurify.sanitize !== 'function' || typeof marked === 'undefined') {
         el.textContent = text;
@@ -1275,7 +1290,7 @@ const ModernChat = {
             }
 
             const sym = extractTicker(fullText);
-            const priceMatch = fullText.match(/\$([0-9]+(?:\.[0-9]{1,2})?)/);
+            const priceMatch = extractTriggerPrice(fullText);
             const cleanBodyText = fullText.replace(tokenRe, '').replace(/^[\s:\-—]+/, '').trim();
 
             if (action === 'LESSON' && cleanBodyText) {
@@ -1320,7 +1335,7 @@ const ModernChat = {
             }
 
             if (sym && priceMatch) {
-                const targetPrice = Number(priceMatch[1]);
+                const targetPrice = Number(String(priceMatch[1]).replace(/,/g, ''));
                 if (Number.isFinite(targetPrice) && targetPrice > 0) {
                     const isDownside = /\b(stop|support|below|breach|downside|trim|sell|floor|tripwire)\b/i.test(fullText);
                     const op = isDownside ? '<=' : '>=';
@@ -1358,6 +1373,13 @@ const ModernChat = {
 
     enhanceAiMessageStructure(msgDiv, model = null) {
         if (!msgDiv || msgDiv.classList.contains('thinking-msg')) return;
+
+        // 0. The model name is already shown in the header; drop the redundant "Active Compute Tier" line
+        // first, before section extraction can carry it into the top brief.
+        msgDiv.querySelectorAll('p').forEach((p) => {
+            const t = (p.textContent || '').trim();
+            if (t.length < 160 && /Active Compute Tier\s*:/i.test(t)) p.remove();
+        });
 
         // 1. Detect verdict under "Final Council Decision" if present
         let verdict = null;
@@ -1407,6 +1429,28 @@ const ModernChat = {
             const body = document.createElement('div');
             body.className = 'chat-sources-details-body';
             sourcesSection.nodes.forEach((n) => body.appendChild(n));
+            details.appendChild(body);
+            msgDiv.appendChild(details);
+        }
+
+        // 3b. The Stage 0 boot / baseline / portfolio audit (price & FX proofs, cash reconciliation, regime
+        // read-out) is kept for auditing but collapsed by default: the brief above already carries the outcome.
+        const auditSection = this._extractHeadingSection(msgDiv, /stage\s*0|boot\s+sequence|baseline\s+sync|portfolio\s+audit/i);
+        if (auditSection) {
+            const details = document.createElement('details');
+            details.className = 'chat-sources-details chat-audit-details';
+            details.open = false;
+            const summary = document.createElement('summary');
+            summary.textContent = '🧮 Calculation audit — price & FX proofs, cash, regime (hidden)';
+            details.appendChild(summary);
+            details.addEventListener('toggle', () => {
+                summary.textContent = details.open
+                    ? '🧮 Calculation audit — price & FX proofs, cash, regime'
+                    : '🧮 Calculation audit — price & FX proofs, cash, regime (hidden)';
+            });
+            const body = document.createElement('div');
+            body.className = 'chat-sources-details-body';
+            auditSection.nodes.forEach((n) => body.appendChild(n));
             details.appendChild(body);
             msgDiv.appendChild(details);
         }

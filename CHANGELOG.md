@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: alert prices with thousands separators; Council boot audit collapsed (`python/alert_monitor.py`, `static/modern_ui.js`)
+- `extract_triggers_from_chat` read "$1,004.20" as $1 and auto-armed a REGN stop at $1.00. Both price patterns now accept thousands separators. Alerts already armed at a wrong price are not changed.
+- The dashboard's Arm button had the same fault and also took the first `$` amount in the line, which could be a position value. It now prefers the price after an explicit trigger phrase ("breaches", "breaks below", "reclaim above").
+- The Stage 0 boot / baseline / portfolio audit section of a Council reply is collapsed into a "Calculation audit" panel, and the "Active Compute Tier" line is hidden. Display only: the Council still writes both.
+
 ### Fix: test log isolation, plain-English rule references, live draft removed (`python/agent_framework.py`, `python/web_server.py`, `python/main.py`, `python/fetch_stocks.py`, `static/modern_ui.js`, `static/modern_ui.css`)
 - **Test log isolation:** importing `agent_framework` no longer attaches the rolling `logs/gem_handshakes.log` handler; the logger gets a `NullHandler` instead. Runtime entry points call `enable_handshake_file_logging()` at startup (`web_server.main`, `main.main`, `fetch_stocks` `__main__`; idempotent, replaces the `NullHandler`). Unit tests, which import but never run those entry points, no longer write to the real log, which had skewed the `[PromptBudget]` statistics. This is a startup step, not a test switch. Verified: a 254-test run left the real log byte-for-byte unchanged.
 - **No rule IDs in Council replies:** the orchestrator's app-controlled framing and resume reminder now carry `USER_FACING_RULE_ID_INSTRUCTION`. Replies describe rules in plain English, and internal IDs (ENH_47, MANDATE_06, L-244, A-3, GATE_REG_01…) stay only in the EXECUTION_PAYLOAD JSON. Subagents and the protected `engine_instructions/` are unchanged. As a display-only safety net, `stripRuleReferences()` hides parenthetical groups made only of rule IDs (for example "(ENH_47 / ENH_259)", "(A-3)") outside fenced code; the stored reply keeps them.

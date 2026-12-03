@@ -158,6 +158,20 @@ class TestAlertMonitor(unittest.TestCase):
         )
         self.assertEqual(inferred_no_whitelist, [])
 
+    def test_prose_extraction_reads_thousands_separators(self):
+        """Regression: "$1,004.27" was read as $1 and armed a REGN stop at $1.00 (2026-12-02)."""
+        prose = (
+            "- WATCH REGN — Avoid entry at $998.86 (-0.53% below $1,004.20 VWAP).\n"
+            "- REGN reclaim above $1,004.27 to re-enter.\n"
+            "- HOLD BRK — stop below $12,345.67 on a close.\n"
+        )
+        triggers = extract_triggers_from_chat(prose, known_tickers={"REGN", "BRK"})
+        targets = {(t["ticker"], t["op"], t["target"]) for t in triggers}
+        self.assertIn(("REGN", "<=", 1004.2), targets)
+        self.assertIn(("REGN", ">=", 1004.27), targets)
+        self.assertIn(("BRK", "<=", 12345.67), targets)
+        self.assertFalse(any(t["target"] < 10 for t in triggers), targets)
+
     def test_dedupes_unacknowledged_alerts_one_per_ticker_and_acknowledges_group(self):
         self.monitor.add_rule(
             {"ticker": "UMAC", "metric": "price", "op": ">=", "target": 9.0, "label": "UMAC Info", "severity": "info", "one_shot": True},

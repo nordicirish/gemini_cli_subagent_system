@@ -149,6 +149,7 @@ Click **💬 Ask AI Council** (or press `C`). The Council opens as a **side pane
 - The Council can look up the exact wording of any trading rule by its ID when it needs it, but its replies describe rules in plain English rather than quoting internal codes such as ENH_47 or MANDATE_06.
 - Within one chat, the Council remembers the conversation, so follow-up questions and tool steps only send what's new. That makes them cheaper, and usually quicker. **New Chat** (or switching model) starts it fresh. The Council's AI engine (agy) saves a copy of each conversation on your computer; GEM deletes those copies when they're no longer needed, so your holdings don't pile up there.
 - The Council can also search your past trade lessons and Council decisions by meaning (a local, private search — nothing leaves your computer). It works out of the box; for better matching, optionally run `pip install fastembed`.
+- The price proofs, cash reconciliation and regime read-out are folded into a closed **🧮 Calculation audit** panel at the end of the reply. Click it if you want to check the numbers.
 - Every verdict is labelled **AI Advisory** (e.g. *AI Advisory: Hold*) with *"Advisory only — no order placed"*.
 - Suggested portfolio or rule changes appear as **Proposal Cards** you can inspect, edit, **Apply**, or **Discard** — nothing changes automatically.
 - Reloading the page keeps your current conversation; opening a new browser session archives it under **SESSIONS** and starts fresh.
