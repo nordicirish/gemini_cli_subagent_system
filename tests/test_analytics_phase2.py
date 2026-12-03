@@ -222,11 +222,12 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         with patch.object(web_server, "get_persistence_service", return_value=fake_service), \
                 patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 9.6}):
             web_server._log_chat_recommendations(
-                reply, "turn-x", None, raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71}}))
+                reply, "turn-x", None, raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71, "agreement_score_basis": "estimate"}}))
             web_server._log_chat_recommendations(reply, "turn-y", None)
         with_sa, without_sa = logged[:2], logged[2:]
         self.assertEqual([r["votes"]["agreement_score_sa"] for r in with_sa], [0.71, 0.71])
         self.assertEqual([r["votes"]["agreement_score_missing"] for r in with_sa], [False, False])
+        self.assertEqual([r["votes"]["agreement_score_basis"] for r in with_sa + without_sa], ["estimate", "estimate", None, None])
         self.assertEqual([r["votes"]["agreement_score_sa"] for r in without_sa], [None, None])
         self.assertEqual([r["votes"]["agreement_score_missing"] for r in without_sa], [True, True])
 

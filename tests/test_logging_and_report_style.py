@@ -94,11 +94,15 @@ class TestOrchestratorReportStyle(unittest.TestCase):
         self.assertEqual(calls[1]["system"], "")
         self.assertIn(af.USER_FACING_RULE_ID_INSTRUCTION, calls[1]["prompt"])
         self.assertIn("EXECUTION_PAYLOAD", af.USER_FACING_RULE_ID_INSTRUCTION)
+        self.assertIn(af.AGREEMENT_SCORE_INSTRUCTION, calls[0]["system"])
+        self.assertIn(af.AGREEMENT_SCORE_INSTRUCTION, calls[1]["prompt"])
+        self.assertIn("risk_metrics.agreement_score_sa", af.AGREEMENT_SCORE_INSTRUCTION)
 
     def test_subagents_do_not_get_the_report_instruction(self):
         s, calls = self._capture(is_subagent=True)
         s.send_message("task")
         self.assertNotIn(af.USER_FACING_RULE_ID_INSTRUCTION, calls[0]["system"])
+        self.assertNotIn(af.AGREEMENT_SCORE_INSTRUCTION, calls[0]["system"])
 
 
 if __name__ == "__main__":

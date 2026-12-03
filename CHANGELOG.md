@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Council starts on Hydrogen Medium and always states an agreement score (`python/agent_framework.py`, `python/decision_backtester.py`, `python/web_server.py`)
+- The Council's default model is now `gemini-4-hydrogen-medium` (about 52 s against 93 s for High in a two-run comparison). High remains selectable in the dashboard, and PRO / THINKING subagents stay on High. A retired model ID left in `config.json` no longer overrides the default.
+- Every Council reply must include `risk_metrics.agreement_score_sa` (amendment A-2) and `agreement_score_basis`: `debate` for subagent votes, `estimate` for the model's own judgement. The decision log records both.
+
 ### Governance: Council instructions editable with consent (Owner decision 2026-12-03)
 - The PreToolUse hook now asks for consent on each file edit under `engine_instructions/` instead of refusing it. Bash and PowerShell commands that write there are refused, and the stage gate still flags the change until it is committed. `context/*.json` is unchanged.
 

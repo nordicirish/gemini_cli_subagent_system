@@ -257,6 +257,14 @@ def extract_agreement_score(raw_payload_json: Optional[str], response_text: str 
     return None
 
 
+def extract_agreement_basis(raw_payload_json: Optional[str]) -> Optional[str]:
+    """Where the reply says its agreement score came from: "debate", "estimate", or None if unstated."""
+    if not isinstance(raw_payload_json, str):
+        return None
+    m = re.search(r'"agreement_score_basis"\s*:\s*"(debate|estimate)"', raw_payload_json, re.IGNORECASE)
+    return m.group(1).lower() if m else None
+
+
 def dedupe_decision_entries(
     entries: List[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], int, List[Dict[str, Any]]]:

@@ -563,7 +563,7 @@ const ModernChat = {
             if (data.status === 'success') {
                 this.showModelWarning(data.warning);
                 const currentModel = this.modelSelector.value;
-                const activeModel = data.current_model || currentModel || 'gemini-4-hydrogen-high';
+                const activeModel = data.current_model || currentModel || 'gemini-4-hydrogen-medium';
                 this.modelSelector.innerHTML = '';
                 
                 const includePaidToggle = this.paidTiersToggle ? this.paidTiersToggle.checked : false;

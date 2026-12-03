@@ -418,6 +418,8 @@ types = SimpleNamespace(Part=Part)
 # ---------------------------------------------------------------------------
 # Antigravity App Agent Runtime (Local agy CLI integration)
 # ---------------------------------------------------------------------------
+# The Council orchestrator; PRO / THINKING subagents keep DEFAULT_MODEL_PRO / DEFAULT_MODEL_THINKING.
+DEFAULT_MODEL_ORCHESTRATOR = "gemini-4-hydrogen-medium"
 DEFAULT_MODEL_PRO = "gemini-4-hydrogen-high"
 DEFAULT_MODEL_FLASH = "gemini-4-hydrogen-low"
 DEFAULT_MODEL_GEMMA = "gemini-4-hydrogen-low"
@@ -1753,6 +1755,13 @@ USER_FACING_RULE_ID_INSTRUCTION = (
     "Rule IDs belong only inside the EXECUTION_PAYLOAD JSON."
 )
 
+# Amendment A-2: every reply states an agreement score, labelled so an estimate is not read as a vote.
+AGREEMENT_SCORE_INSTRUCTION = (
+    "The EXECUTION_PAYLOAD must always include risk_metrics.agreement_score_sa, a number from 0 to 1 (never null), "
+    'and risk_metrics.agreement_score_basis: "debate" if the score comes from subagent votes in this turn, '
+    'otherwise "estimate" for your own judgement of how strongly the evidence agrees. Never default the score to 1.0.'
+)
+
 # S5b: start a fresh orchestrator conversation beyond these limits (context growth / stale context).
 CONVERSATION_MAX_INPUT_TOKENS = 300_000
 CONVERSATION_MAX_AGE_SECONDS = 2 * 3600
@@ -1901,7 +1910,7 @@ class AntigravityChatSession:
             "Otherwise, output your synthesized text analysis directly."
             if self.is_subagent
             else "Otherwise, output the complete single-pass Markdown analysis followed by the single valid ```json EXECUTION_PAYLOAD ``` block.\n"
-            + USER_FACING_RULE_ID_INSTRUCTION
+            + USER_FACING_RULE_ID_INSTRUCTION + "\n" + AGREEMENT_SCORE_INSTRUCTION
         )
 
         full_sys = (
@@ -1942,7 +1951,7 @@ class AntigravityChatSession:
                 + "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
                 + ("or your synthesized analysis.]" if self.is_subagent else
                    "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
-                   + USER_FACING_RULE_ID_INSTRUCTION + "]")
+                   + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
             )
         resp = self._call_agy(user_input, full_sys, delta_input, extra)
 
@@ -2221,9 +2230,14 @@ class AgentFramework:
         return chart_parts
 
     def _resolve_orchestrator(self) -> str:
-        """Returns the primary Antigravity Orchestrator model, upgrading retired Flash IDs."""
-        configured = normalize_antigravity_model(self._local_config.get("ANTIGRAVITY_MODEL_PRO"))
-        return configured or DEFAULT_MODEL_PRO
+        """The starting Council model: a current ANTIGRAVITY_MODEL_PRO from config, else the default.
+
+        A retired model ID in config is a leftover, not a choice of effort level, so it is ignored."""
+        configured = self._local_config.get("ANTIGRAVITY_MODEL_PRO")
+        resolved = normalize_antigravity_model(configured)
+        if not resolved or resolved != configured.strip():
+            return DEFAULT_MODEL_ORCHESTRATOR
+        return resolved
 
     def _minify_payload(self, text: str) -> str:
         # Strip HTML/Markdown comments

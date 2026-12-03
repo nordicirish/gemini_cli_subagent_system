@@ -946,10 +946,18 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
             ],
         )
 
+        # The Council starts on medium; a retired ID in config is ignored, a current one is honoured.
+        for configured, expected in (
+            (None, "gemini-4-hydrogen-medium"),
+            ("", "gemini-4-hydrogen-medium"),
+            ("gemini-3.8-flash-high", "gemini-4-hydrogen-medium"),
+            ("gemini-4-hydrogen-high", "gemini-4-hydrogen-high"),
+            (" gemini-4-neon-high ", "gemini-4-neon-high"),
+        ):
+            self.framework._local_config = {"ANTIGRAVITY_MODEL_PRO": configured}
+            self.assertEqual(self.framework._resolve_orchestrator(), expected, configured)
         self.framework._local_config = {}
-        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-high")
-        self.framework._local_config = {"ANTIGRAVITY_MODEL_PRO": "gemini-3.8-flash-high"}
-        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-high")
+        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-medium")
 
     def test_stage_a_bounded_prompt_hard_cap_and_orchestrator_telemetry(self):
         """Stage A: _build_bounded_prompt enforces <= max_bytes on huge prompts and create_chat_session records usage + Instruct Len."""

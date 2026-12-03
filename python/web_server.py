@@ -100,7 +100,7 @@ try:
     from alert_sentinel import ALERT_SENTINEL
     from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
-    from decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score
+    from decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
     from improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -117,7 +117,7 @@ except ImportError:
     from python.alert_sentinel import ALERT_SENTINEL
     from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
-    from python.decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score
+    from python.decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
     from python.improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -605,6 +605,7 @@ def _log_chat_recommendations(
                     "level": reco["level"],
                     "agreement_score_sa": agreement_sa,
                     "agreement_score_missing": agreement_sa is None,
+                    "agreement_score_basis": extract_agreement_basis(raw_payload_json) if agreement_sa is not None else None,
                 },
                 "transcript_text": reco["text"],
                 "timestamp": ts,
