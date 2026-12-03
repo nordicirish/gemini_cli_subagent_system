@@ -2026,6 +2026,40 @@ async function main() {
         assert(s3PortfolioBadge && !s3PortfolioBadge.hidden && s3PortfolioBadge.textContent === '2', 'Portfolio nav badge should count holdings');
     });
 
+    // Drag to reorder: main table and positions share one saved order; sections never mix.
+    const dragBody = window.document.getElementById('table-body') || window.document.querySelector('#data-table tbody');
+    const dragOrder = (body) => [...body.querySelectorAll('tr[data-ticker]')].map((r) => r.dataset.ticker).join(' ');
+    const dragRow = (body, from, to) => {
+        const row = (sym) => body.querySelector(`tr[data-ticker="${sym}"]`);
+        const fire = (el, type) => {
+            const ev = new window.Event(type, { bubbles: true, cancelable: true });
+            ev.dataTransfer = { setData() {} };
+            ev.clientY = 0;
+            el.dispatchEvent(ev);
+        };
+        fire(row(from), 'dragstart');
+        fire(row(to), 'drop');
+        fire(row(from), 'dragend');
+    };
+    const dragState = { local_storage_state: { mutable_state: {
+        portfolio_snapshot: [{ ticker: 'AAA' }, { ticker: 'BBB' }, { ticker: 'CCC' }], watched_tickers: ['WWW'] } } };
+    window.renderTable(['AAA', 'BBB', 'CCC', 'WWW'].map((ticker) => ({ ticker, price: 1 })), dragState);
+    const dragStart = dragOrder(dragBody);
+    dragRow(dragBody, 'CCC', 'AAA');
+    const dragMoved = dragOrder(dragBody);
+    dragRow(dragBody, 'WWW', 'AAA');
+    const dragCross = dragOrder(dragBody);
+    window.renderPositionsTable(['AAA', 'BBB', 'CCC'].map((ticker) => ({ ticker, shares: 1 })));
+    const dragPositions = dragOrder(window.document.getElementById('portfolio-positions-body'));
+    const dragHidden = window._moveTicker(['A', 'HIDDEN', 'B', 'C'], ['A', 'B', 'C'], 'C', 'A', false).join(' ');
+    check('Rows drag into a shared, saved order within their own section', () => {
+        assert.strictEqual(dragStart, 'AAA BBB CCC WWW');
+        assert.strictEqual(dragMoved, 'CCC AAA BBB WWW');
+        assert.strictEqual(dragCross, dragMoved, 'a watchlist row cannot be dropped among holdings');
+        assert.strictEqual(dragPositions, 'CCC AAA BBB');
+        assert.strictEqual(dragHidden, 'C HIDDEN A B', 'filtered-out tickers keep their places');
+    });
+
     // Quick-prompt chips wrap instead of scrolling: a no-wrap row with a hidden scrollbar left
     // Risk Regime / Deep Dive / Review Log unreachable off the right edge of the 560px panel.
     const qpBar = window.document.getElementById('quick-prompt-bar');

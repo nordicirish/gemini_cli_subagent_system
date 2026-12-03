@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Drag tickers into your own order
+- Drag rows in the main table or the Portfolio positions table. Both share one order, saved in the browser; holdings data is not changed.
+
 ### Feature: Quant Terminal alerts and paper trades reach the dashboard
 - Alerts that fire in Quant Terminal join the dashboard's alert feed. The dashboard reads the terminal's alert log every 15 seconds, including the last 24 hours at startup.
 - "To dashboard" on a paper trade opens the Trade journal form filled in. It never submits: the Owner checks the real fill and records it.

@@ -51,7 +51,7 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
 - **Simple** view shows 6 columns: Ticker, Price, Day %, Trend, Target, and **Signal** (`▲ Strong Setup`, `↗ Favorable`, `— Steady`, `↘ Weakening`, `▼ High Risk`, or `🔥 Overheated` plus a score from −6 to +6).
 - **Pro (14)** adds Gap %, Volume, rVol, ATR %, RSI, VWAP, MACD and **Dealer (GEX)**. Thin dividers group the columns into *Price & Session · Activity · Technicals · Options & Signal*.
 - Not sure what a column means? Click **? Metric guide** for a one-sentence explanation of each.
-- Filter with the search box (`/`) or the **All / Held / Watchlist / Strong Signals** pills. Click a column header (or Tab to it and press Enter) to sort — MACD, Target (by distance) and Dealer (GEX) sort too.
+- Filter with the search box (`/`) or the **All / Held / Watchlist / Strong Signals** pills. Click a column header (or Tab to it and press Enter) to sort — MACD, Target (by distance) and Dealer (GEX) sort too. Drag a row up or down to set your own ticker order; the Portfolio positions table uses the same order, and this browser remembers it.
 - **`—` means "no data yet"** (still scanning, or no source). GEM never fills gaps with made-up numbers, and it never shows your EUR cost as a USD price.
 
 ![Metric guide](images/ui-metric-guide.png)

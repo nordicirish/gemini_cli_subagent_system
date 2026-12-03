@@ -550,6 +550,83 @@ function _rerenderCurrentTable() {
     }
 }
 
+// Drag a row to reorder tickers. One order, saved in this browser, is shared by the main table and
+// the Portfolio positions table. Display only: holdings data is never changed.
+let _tickerOrder = [];
+let _allTableTickers = [];  // every ticker in the main table, including rows a filter hides
+let _draggedRow = null;     // tables are not redrawn while a row is being dragged
+let _lastPositions = null;
+try {
+    const saved = JSON.parse(localStorage.getItem('gem_ticker_order') || '[]');
+    if (Array.isArray(saved)) _tickerOrder = saved;
+} catch (_) {}
+
+function _inTickerOrder(rows) {
+    const rank = new Map(_tickerOrder.map((sym, i) => [sym, i]));
+    const at = (row) => rank.get(String(row.ticker || '').toUpperCase()) ?? _tickerOrder.length;
+    return [...rows].sort((a, b) => at(a) - at(b));
+}
+
+function _moveTicker(all, shown, sym, target, after) {
+    const moved = shown.filter((s) => s !== sym);
+    moved.splice(moved.indexOf(target) + (after ? 1 : 0), 0, sym);
+    const visible = new Set(shown);
+    let i = 0;  // hidden tickers keep their places
+    return [...new Set([...all, ...shown])].map((s) => (visible.has(s) ? moved[i++] : s));
+}
+
+function _initRowDragging(body) {
+    if (!body) return;
+    const section = (row) => {
+        let el = row;
+        while (el && !el.hasAttribute('data-section-row')) el = el.previousElementSibling;
+        return el;
+    };
+    const clearMarks = () => body.querySelectorAll('.drop-before, .drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+    const dropTarget = (e) => {
+        const row = e.target.closest('tr[data-ticker]');
+        if (!_draggedRow || !row || row === _draggedRow || !body.contains(_draggedRow) || section(row) !== section(_draggedRow)) return null;
+        const r = row.getBoundingClientRect();
+        return { row, after: e.clientY > r.top + r.height / 2 };
+    };
+    body.addEventListener('dragstart', (e) => {
+        if (!e.target.matches || !e.target.matches('tr[data-ticker]')) return;  // a link inside the row
+        _draggedRow = e.target;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', _draggedRow.dataset.ticker);
+        _draggedRow.classList.add('dragging');
+    });
+    body.addEventListener('dragover', (e) => {
+        clearMarks();
+        const t = dropTarget(e);
+        if (!t) return;
+        e.preventDefault();
+        t.row.classList.add(t.after ? 'drop-after' : 'drop-before');
+    });
+    body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) clearMarks(); });
+    body.addEventListener('drop', (e) => {
+        const t = dropTarget(e);
+        if (!t) return;
+        e.preventDefault();
+        const shown = [...body.querySelectorAll('tr[data-ticker]')].map((tr) => tr.dataset.ticker.toUpperCase());
+        _tickerOrder = _moveTicker(_allTableTickers, shown, _draggedRow.dataset.ticker.toUpperCase(), t.row.dataset.ticker.toUpperCase(), t.after);
+        try { localStorage.setItem('gem_ticker_order', JSON.stringify(_tickerOrder)); } catch (_) {}
+        if (body === dTableBody) {  // a column sort would hide the new order
+            _tableSortKey = null;
+            _tableSortDir = null;
+            _syncSortHeadersUi();
+        }
+    });
+    body.addEventListener('dragend', () => {
+        if (!_draggedRow) return;
+        _draggedRow.classList.remove('dragging');
+        _draggedRow = null;
+        clearMarks();
+        _rerenderCurrentTable();
+        if (_lastPositions) renderPositionsTable(_lastPositions);
+    });
+}
+
 function _syncSortHeadersUi() {
     document.querySelectorAll('#data-table thead th[data-sort-key]').forEach((th) => {
         const key = th.getAttribute('data-sort-key');
@@ -1019,6 +1096,9 @@ function renderTable(tickers, state) {
         }
     });
 
+    Object.keys(groups).forEach((k) => { groups[k] = _inTickerOrder(groups[k]); });
+    _allTableTickers = [...groups.held, ...groups.watchlist, ...groups.scouts].map((t) => t.ticker.toUpperCase());
+
     let html = '';
 
     // Numbers can be null while the background scan warms up (or for pending watchlist rows);
@@ -1245,7 +1325,7 @@ function renderTable(tickers, state) {
         const safeSym = _escAlertHtml(sym);
         const plainSig = _plainSignalFor(row);
         return `
-            <tr class="chart-clickable" data-ticker="${safeSym}" tabindex="0" onclick="openChartModal('${safeSym}')" title="Open ${safeSym} chart &amp; inspector (click or Enter)">
+            <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" onclick="openChartModal('${safeSym}')" title="Open ${safeSym} chart &amp; inspector (click or Enter) · drag to reorder">
                 <td class="ticker-cell ${row._isScout ? 'is-scout' : ''}" data-sec-ticker="${safeSym}">
                     <span class="ticker-symbol ${dayColor}">${safeSym}</span>
                     <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
@@ -1424,7 +1504,7 @@ function _focusKeyFor(el, row) {
 }
 
 function _writeTableBody(html) {
-    if (!dTableBody) return;
+    if (!dTableBody || _draggedRow) return;
     if (html === _lastTableBodyHtml && dTableBody.childElementCount > 0) return;
     const active = document.activeElement;
     let restore = null;
@@ -1443,6 +1523,9 @@ function _writeTableBody(html) {
         }
     }
 }
+
+_initRowDragging(dTableBody);
+_initRowDragging(document.getElementById('portfolio-positions-body'));
 
 // Enter / Space on a focused row opens that ticker's chart & inspector.
 if (dTableBody && !dTableBody._gemRowKeysBound) {
@@ -3100,9 +3183,10 @@ function _priceBasisTag(p) {
 
 function renderPositionsTable(positions) {
     const body = document.getElementById('portfolio-positions-body');
-    const list = Array.isArray(positions) ? positions : [];
+    const list = _inTickerOrder(Array.isArray(positions) ? positions : []);
+    _lastPositions = list;
     _setNavBadge('portfolio', list.length, `${list.length} holding${list.length === 1 ? '' : 's'}`);
-    if (!body) return;
+    if (!body || _draggedRow) return;
     if (!list.length) {
         body.innerHTML = '<tr><td colspan="8" class="empty-msg">No holdings yet — add them under “Edit holdings &amp; cash”.</td></tr>';
         return;
@@ -3128,7 +3212,7 @@ function renderPositionsTable(positions) {
         const rowAttrs = unsaved ? ` class="positions-row-unsaved" title="${unsavedTitle}"` : '';
         const unsavedTag = unsaved ? `<span class="positions-unsaved-tag">${p._new ? 'new' : 'unsaved'}</span>` : '';
         return `
-            <tr${rowAttrs}>
+            <tr draggable="true" data-ticker="${sym}"${rowAttrs}>
                 <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
                 <td class="num">${shares === null ? '—' : shares.toLocaleString('en-US')}</td>
                 <td class="num">${money(num(p.wac), '€')}</td>
