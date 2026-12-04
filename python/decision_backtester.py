@@ -350,6 +350,10 @@ def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
         return None
 
 
+def _entry_timestamp(entry: Dict[str, Any]) -> Any:
+    return entry.get("date") or entry.get("timestamp") or entry.get("timestamp_utc")
+
+
 def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
     for source in (entry.get("scrutiny_audit"), entry, entry.get("votes")):
         score = _safe_float(source.get("agreement_score_sa")) if isinstance(source, dict) else None
@@ -383,6 +387,25 @@ def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, e
     return (last / first - 1.0) * 100.0
 
 
+def scored_decisions(decision_log: Any) -> Tuple[List[Dict[str, Any]], int, int, List[Dict[str, Any]]]:
+    """Decisions that count for scoring, oldest first: (entries, total_logged, duplicates_removed, conflicts)."""
+    raw_list = list(decision_log) if isinstance(decision_log, list) else []
+    # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
+    # deduping, so they cannot replace a scored row for the same ticker and day.
+    entries = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
+    # Adapters differ in order (SQLite lists newest-first); sort oldest-first, as deduping expects.
+    entries.sort(key=lambda e: _parse_entry_date(_entry_timestamp(e)) or datetime.min)
+    # Amendment A-1: drop repeats and simultaneous HOLD/TRIM conflicts, so repeats do not inflate the sample.
+    kept, duplicates, conflicts = dedupe_decision_entries(entries)
+    return kept, len(entries), duplicates, conflicts
+
+
+def decision_key(entry: Dict[str, Any]) -> Tuple[str, str, str]:
+    """(date, ticker, action): what identifies a decision once deduped."""
+    dt = _parse_entry_date(_entry_timestamp(entry))
+    return dt.strftime("%Y-%m-%d") if dt else "", _extract_ticker_from_entry(entry), _extract_action_from_entry(entry)
+
+
 def backtest_decision_log(
     decision_log: List[Dict[str, Any]],
     history_provider: Optional[Callable[[str], Any]] = None,
@@ -393,18 +416,7 @@ def backtest_decision_log(
     ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
     prices for those sessions, are not complete.
     """
-    raw_list = list(decision_log) if isinstance(decision_log, list) else []
-    # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
-    # deduping, so they cannot replace a scored row for the same ticker and day.
-    entries_list = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
-    # Adapters differ in order (SQLite lists newest-first); sort oldest-first, as deduping expects.
-    entries_list.sort(
-        key=lambda e: _parse_entry_date(e.get("date") or e.get("timestamp") or e.get("timestamp_utc")) or datetime.min
-    )
-    total_logged = len(entries_list)
-    # Amendment A-1: dedupe and drop simultaneous HOLD/TRIM conflicts BEFORE taking the recent
-    # tail, so repeats neither inflate the sample nor crowd distinct decisions out of the window.
-    entries_list, duplicates_removed, conflicting_sessions = dedupe_decision_entries(entries_list)
+    entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(decision_log)
     provider = history_provider or _default_history_provider
 
     bars_by_symbol: Dict[str, Optional[Tuple[Any, List[date]]]] = {}

@@ -3336,6 +3336,19 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
            </div>`
         : '<div class="empty-msg">Backtest awaiting logged trades</div>';
 
+    const risk = data.portfolio_risk && typeof data.portfolio_risk === 'object' ? data.portfolio_risk : null;
+    let riskHtml = `<div class="empty-msg">${_escAlertHtml((risk && risk.reason) || 'Portfolio risk not loaded yet')}</div>`;
+    if (risk && risk.available) {
+        const rows = risk.holdings.map((h) =>
+            `<div class="quant-setup-row"><strong>${_escAlertHtml(h.ticker)}</strong><span>${Number(h.weight_pct).toFixed(0)}% of value · ${Number(h.risk_share_pct).toFixed(0)}% of risk</span></div>`
+        ).join('');
+        const top = risk.most_correlated[0];
+        const missing = risk.not_measured.length
+            ? `<div class="empty-msg">Not measured: ${_escAlertHtml(risk.not_measured.join(', '))}</div>`
+            : '';
+        riskHtml = `${rows}<div class="quant-ok-line">Most alike: ${_escAlertHtml(top.tickers.join(' and '))} (correlation ${Number(top.correlation).toFixed(2)})</div>${missing}`;
+    }
+
     panel.innerHTML = `
         <div class="quant-section">
             <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
@@ -3350,6 +3363,10 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         <div class="quant-section">
             <div class="quant-section-title">Position Trim &amp; Execution</div>
             ${tranchesHtml}
+        </div>
+        <div class="quant-section" id="quant-portfolio-risk">
+            <div class="quant-section-title">Where Your Risk Is</div>
+            ${riskHtml}
         </div>
         <div class="quant-section">
             <div class="quant-section-title">Watchlist Setups</div>

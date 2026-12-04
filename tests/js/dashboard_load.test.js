@@ -103,6 +103,12 @@ const API = {
     '/api/alert_sentinel': { enabled: false, provider: 'gemini_free', interval_sec: 600, model_chain: ['gemini-2.5-flash-lite'], api_key_configured: true, last_run: { model_used: 'gemini-2.0-flash-lite', fallback_count: 1 } },
     '/api/proposals': { status: 'success', proposals: [] },
     '/api/analytics': {
+        portfolio_risk: {
+            available: true,
+            holdings: [{ ticker: 'NVDA', weight_pct: 40, risk_share_pct: 70 }, { ticker: 'AMD', weight_pct: 60, risk_share_pct: 30 }],
+            most_correlated: [{ tickers: ['NVDA', 'AMD'], correlation: 0.81 }],
+            not_measured: [],
+        },
         regime: {
             volatility_state: 'ELEVATED_VOLATILITY',
             strategy_permissibility: {
@@ -760,6 +766,8 @@ async function main() {
         assert(quantPanel.textContent.includes('VIX >= 20 new-risk long veto') && !quantPanel.textContent.includes('ENH_72'), 'global veto should show its reason without the rule ID');
         assert(quantPanel.textContent.includes('NVDA') && quantPanel.textContent.includes('2sh'), 'NVDA trim sizing missing from quant panel');
         assert(quantPanel.textContent.includes('60.0%'), 'backtest hit rate missing from quant panel');
+        const riskText = window.document.getElementById('quant-portfolio-risk').textContent;
+        assert(riskText.includes('40% of value · 70% of risk') && riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
 
         const nvdaBadge = window.document.querySelector('td.ticker-cell[data-sec-ticker="NVDA"] .sec-dilution-badge');
         assert(nvdaBadge, 'SEC 72h dilution badge missing on NVDA row');

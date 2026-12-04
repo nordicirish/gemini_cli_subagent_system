@@ -106,6 +106,7 @@ try:
     from alert_sentinel import ALERT_SENTINEL
     from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
+    from portfolio_risk import compute_portfolio_risk
     from decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
     from improvement_proposals import (
         IMPROVEMENT_STORE,
@@ -123,6 +124,7 @@ except ImportError:
     from python.alert_sentinel import ALERT_SENTINEL
     from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
+    from python.portfolio_risk import compute_portfolio_risk
     from python.decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
     from python.improvement_proposals import (
         IMPROVEMENT_STORE,
@@ -409,6 +411,17 @@ def _load_live_analytics_context() -> tuple:
     except ImportError:
         from python.agent_factory import load_live_analytics_context
     return load_live_analytics_context()
+
+
+def _with_portfolio_risk(analytics: Dict[str, Any]) -> Dict[str, Any]:
+    """Adds how the holdings move together, measured over the cached daily history."""
+    try:
+        import fetch_stocks
+        risk = compute_portfolio_risk(analytics.get("positions"), fetch_stocks.cache.history)
+    except Exception as e:
+        framework.log(f"[System Warning] Portfolio risk failed: {redact_secrets(str(e))}")
+        risk = {"available": False, "reason": "Calculation failed."}
+    return {**analytics, "portfolio_risk": risk}
 
 
 try:
@@ -1062,6 +1075,7 @@ def chat_endpoint(req: ChatRequest):
                         fx_info=fx_snapshot,
                         ny_dt=agent_framework.ny_now(),
                     )
+                    precomputed_analytics = _with_portfolio_risk(precomputed_analytics)
                 except Exception as ae:
                     framework.log(f"[System Warning] Optional precomputed analytics failed: {redact_secrets(str(ae))}")
 
@@ -2491,7 +2505,7 @@ def run_news_alerts_now():
 @app.get("/api/analytics")
 def get_precomputed_analytics():
     """Read-only deterministic Regime, Veto, Mandate, and Trim Sizer analytics."""
-    return ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context())
+    return _with_portfolio_risk(ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context()))
 
 
 @app.get("/api/analytics/backtest")

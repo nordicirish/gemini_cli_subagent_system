@@ -8,6 +8,18 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: Past decisions come back with their results
+- Trade memory now includes the Council's per-stock decisions, which were missing from it, and says how each turned out against SPY after five trading days.
+
+### Feature: Where your risk is
+- **Portfolio health & trim plan** shows each holding's share of the portfolio's risk and the two holdings that move most alike. The Council sees the same numbers.
+
+### Feature: Prediction-market odds
+- The Council can look up live Polymarket odds for events such as Fed decisions. Only the event searched for is sent.
+
+### Fix: The Council sees its latest decisions
+- Each new chat gave the Council its five oldest recorded decisions instead of its five latest. Its decision-log tool had the same problem.
+
 ### Fix: Decision scores wait five full days and compare with SPY
 - A decision is scored only after five full trading days. Newer ones were scored on as little as one day and labelled as five-day results.
 - A hold or buy now counts as a hit when the stock beats SPY, and a trim or sell when it lags SPY.

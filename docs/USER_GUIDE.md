@@ -93,7 +93,7 @@ If a buy costs more than the cash the app has recorded, the trade is still saved
 
 - **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
-- **Portfolio health & trim plan:** which strategies suit the current market, active risk guards, trim sizes, and your decision backtest hit rate.
+- **Portfolio health & trim plan:** which strategies suit the current market, active risk guards, trim sizes, how much of your risk each holding carries and which two move most alike, and your decision backtest hit rate (how often past calls were right against SPY after five trading days).
 
 ![Portfolio view](images/ui-portfolio.png)
 

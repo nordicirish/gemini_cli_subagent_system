@@ -19,6 +19,9 @@ Persistence: `cache/lesson_memory_index.json` (atomic writes), docs keyed by
 (fingerprinted by sha256 of their canonical JSON, plus an mtime fast path for raw files).
 The sources (`context/trade_lessons.json`, `context/decision_log.json` or the SQLite-backed
 `PersistenceService` that now owns them) are only ever READ.
+
+Past per-ticker decisions come back with how they turned out: the five-session return against SPY,
+looked up at search time because it only becomes known after the decision is indexed.
 """
 
 from __future__ import annotations
@@ -36,8 +39,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 try:
     from atomic_io import atomic_write_json
+    from decision_backtester import backtest_decision_log, decision_key, scored_decisions
 except ImportError:  # pragma: no cover - package-mode import
     from python.atomic_io import atomic_write_json
+    from python.decision_backtester import backtest_decision_log, decision_key, scored_decisions
 
 INDEX_VERSION = 1
 DEFAULT_INDEX_PATH = os.path.join("cache", "lesson_memory_index.json")
@@ -192,6 +197,28 @@ def _debate_text(debate: Any) -> str:
     return str(debate or "")
 
 
+def _ticker_decision_docs(entries: Sequence[Any]) -> List[Dict[str, Any]]:
+    """One document per scored recommendation logged from a Council reply (the SQLite row shape)."""
+    docs: List[Dict[str, Any]] = []
+    for entry in scored_decisions(list(entries))[0]:
+        text = _clean_decision_text(entry.get("transcript_text"))
+        if not entry.get("action_proposed") or not text:
+            continue
+        date, ticker, action = decision_key(entry)
+        docs.append({
+            "source": DECISIONS_FILE,
+            "item_hash": f"{_canonical_sha(entry)[:16]}-r",
+            "kind": "decision",
+            "rule_codes": _extract_rule_codes(text),
+            "date": date,
+            "tickers": [ticker],
+            "text": text,
+            "trade_state": action,
+            "scored": True,
+        })
+    return docs
+
+
 def _clean_decision_text(raw: Any) -> str:
     return redact_balances(_clean_text(raw))
 
@@ -287,7 +314,7 @@ def _decision_docs(entries: Sequence[Any]) -> List[Dict[str, Any]]:
 
 def build_documents(lessons: Sequence[Any], decisions: Sequence[Any]) -> List[Dict[str, Any]]:
     """Normalize both source shapes into flat searchable documents (pure function)."""
-    return _lesson_docs(lessons) + _decision_docs(decisions)
+    return _lesson_docs(lessons) + _decision_docs(decisions) + _ticker_decision_docs(decisions)
 
 
 # ─── Embedding backends ──────────────────────────────────────────────────────────────────
@@ -407,6 +434,29 @@ def _persistence_loader() -> Tuple[List[Any], List[Any]]:
     return list(service.get_trade_lessons() or []), list(service.get_decision_log() or [])
 
 
+_OUTCOMES_TTL_SEC = 3600
+_outcomes_lock = threading.Lock()
+_outcomes_cache: Tuple[float, Dict[Tuple[str, str, str], str]] = (0.0, {})
+
+
+def decision_outcomes() -> Dict[Tuple[str, str, str], str]:
+    """How each finished decision turned out, by `decision_key`. Recomputed at most hourly."""
+    global _outcomes_cache
+    with _outcomes_lock:
+        loaded_at, outcomes = _outcomes_cache
+        if not loaded_at or time.monotonic() - loaded_at > _OUTCOMES_TTL_SEC:
+            entries = backtest_decision_log(_persistence_loader()[1], max_entries=300)["entries"]
+            outcomes = {
+                (e["date"], e["ticker"], e["action"]): (
+                    f"{'RIGHT' if e['hit'] else 'WRONG'}: {e['ret_5d_pct']:+.1f}% in 5 sessions, "
+                    f"{e['vs_spy_5d_pct']:+.1f} pts vs SPY"
+                )
+                for e in entries
+            }
+            _outcomes_cache = (time.monotonic(), outcomes)
+        return outcomes
+
+
 class LessonMemory:
     """Thread-safe incremental local semantic index over lessons + decisions."""
 
@@ -418,8 +468,10 @@ class LessonMemory:
         source_loader: Optional[Callable[[], Tuple[List[Any], List[Any]]]] = None,
         embedder: Optional[Any] = None,
         use_dense: Optional[bool] = None,
+        outcome_loader: Optional[Callable[[], Dict[Tuple[str, str, str], str]]] = None,
     ) -> None:
         self.index_path = index_path
+        self._outcome_loader = outcome_loader
         self.context_dir = context_dir
         self._source_loader = source_loader
         if use_dense is None:
@@ -626,7 +678,21 @@ class LessonMemory:
             scored.sort(key=lambda t: (-t[0], t[1]))
             picked = [(s, docs[i]) for s, i in scored[:k]]
 
-        return self._bounded_response(q, sym, backend, len(docs), picked)
+        return self._bounded_response(q, sym, backend, len(docs), self._with_outcomes(picked))
+
+    def _with_outcomes(self, picked: List[Tuple[float, Dict[str, Any]]]) -> List[Tuple[float, Dict[str, Any]]]:
+        if self._outcome_loader is None or not any(d.get("scored") for _, d in picked):
+            return picked
+        try:
+            outcomes = self._outcome_loader()
+        except Exception as exc:
+            self._last_error = f"decision outcomes unavailable: {str(exc)[:160]}"
+            return picked
+        return [
+            (s, {**d, "outcome": outcomes.get((d["date"], d["tickers"][0], d["trade_state"]), "not known yet")})
+            if d.get("scored") else (s, d)
+            for s, d in picked
+        ]
 
     @staticmethod
     def _render_result(score: float, d: Dict[str, Any], snippet_len: int) -> Dict[str, Any]:
@@ -686,7 +752,7 @@ class LessonMemory:
             }
 
 
-LESSON_MEMORY = LessonMemory()
+LESSON_MEMORY = LessonMemory(outcome_loader=decision_outcomes)
 
 
 def search_trade_memory(

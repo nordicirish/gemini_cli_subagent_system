@@ -226,7 +226,8 @@ def search_trade_memory(query: str, ticker: str = "", top_k: int = 5) -> str:
     """
     Local semantic search over trade lessons and past Council decisions (e.g. "last time NVDA was
     overheated near HOD"). Returns at most ~3,000 chars of the best-matching lessons/decisions with
-    rule codes, dates and tickers. Strictly read-only and 100% local (nothing leaves this machine).
+    rule codes, dates and tickers. A past decision's `outcome` says whether it was right against SPY
+    over the next five sessions. Strictly read-only and 100% local (nothing leaves this machine).
     """
     try:
         try:
@@ -722,6 +723,33 @@ def fetch_sec_filings(ticker: str, limit: int = 6) -> str:
     res = fetch_recent_sec_filings(ticker=ticker, limit=max(1, min(20, int(limit or 6))))
     return json.dumps(res, indent=2, default=str)
 
+
+def get_prediction_odds(topic: str) -> str:
+    """
+    Live Polymarket odds for a scheduled or possible event, e.g. "Fed decision December" or "US recession".
+    Best for macro, policy and geopolitical events; most single stocks have no market. Odds are what
+    traders are pricing, not a forecast to treat as certain, and thin volume makes them unreliable.
+    Send only the event: never holdings, share counts or cash.
+    """
+    try:
+        from prediction_markets import fetch_prediction_odds
+    except ImportError:
+        from python.prediction_markets import fetch_prediction_odds
+    return json.dumps(fetch_prediction_odds(topic), separators=(",", ":"))
+
+
+GLOBAL_TOOL_REGISTRY.register(
+    name="get_prediction_odds",
+    func=get_prediction_odds,
+    description="Live Polymarket odds for macro, policy and geopolitical events (read-only).",
+    classification="READ",
+    required_permission="search_web",
+    requires_human_approval=False,
+    allowed_roles=ALL_VALID_ROLES,
+    affects_financial_state=False,
+    parameters={"topic": str},
+    target_resource="polymarket",
+)
 
 GLOBAL_TOOL_REGISTRY.register(
     name="run_decision_backtest",
