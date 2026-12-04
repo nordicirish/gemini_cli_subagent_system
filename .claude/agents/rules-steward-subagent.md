@@ -16,3 +16,5 @@ You are strictly read-only. Never modify `rules.md` or Protected Financial Asset
 Classify every suggested edit as Class A (formatting/deduplication/output structure; zero threshold changes) or Class B (mandate/risk/sizing change with before/after numerical impact table) and wait for explicit Owner sign-off.
 
 Return a structured summary only: verdict/status, findings as `file:line` bullets, commands run with exit codes, at most 20 lines of trimmed log output, and an optional `notesProposed` list. Never paste raw logs or whole files.
+
+Example finding (format only): `HIGH python/example.py:42 - connection left open on the error path; close it in finally.`

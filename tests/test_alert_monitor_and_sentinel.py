@@ -395,6 +395,18 @@ class TestAlertMonitor(unittest.TestCase):
         self.assertEqual([e["op"] for e in ev_after], ["MANDATE_54"])
 
 
+class TestGeminiRequestConfig(unittest.TestCase):
+    def test_request_omits_sampling_and_output_limits(self):
+        with patch("google.genai.Client") as client_cls:
+            generate = client_cls.return_value.models.generate_content
+            generate.return_value.text = "{}"
+            self.assertEqual(alert_sentinel._default_invoke_gemini("gemini-3.8-flash", "prompt", "test"), "{}")
+        config = generate.call_args.kwargs["config"]
+        self.assertEqual(config.response_mime_type, "application/json")
+        for field in ("temperature", "top_p", "top_k", "max_output_tokens"):
+            self.assertIsNone(getattr(config, field), field)
+
+
 class TestAlertSentinelFallbackAndPrivacy(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

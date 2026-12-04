@@ -504,9 +504,8 @@ def _default_invoke_gemini(model_name: str, prompt: str, api_key: str) -> str:
         model=model_name,
         contents=prompt,
         config=types.GenerateContentConfig(
+            # No temperature (newer Gemini models reject it) and no max_output_tokens (it also caps thinking).
             response_mime_type="application/json",
-            temperature=0.1,
-            max_output_tokens=2048,
         ),
     )
     return getattr(resp, "text", "") or ""

@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Agent instructions follow Google's Gemini guidance
+- `AGENTS.md` now covers when to ask or act, how to handle failures, and which Gemini thinking level to use.
+- `antigravity.md` is retired. `AGENTS.md` and `gem_trading_rules/` replace it.
+
+### Fix: Alert sentinel requests to Gemini
+- Requests no longer set a temperature, which newer Gemini models will reject, or a short output limit that could cut replies off.
+
 ### Feature: Commit and push rule changes from the dashboard
 - Applying a proposed rule also commits it and pushes it to GitHub.
 - If other rule changes are waiting, the AI Council panel shows them all first. **Commit and push** publishes exactly the changes shown, and nothing else.

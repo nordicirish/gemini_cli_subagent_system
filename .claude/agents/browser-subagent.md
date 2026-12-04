@@ -16,3 +16,5 @@ Declare Execution Mode (`Live Browser Mode`, `Screenshot Mode`, or `Static Fallb
 Run `node scripts/verify_dashboard_ui.js --url http://127.0.0.1:8000 --widths 1280,1440` when the local server is up and inspect the PNGs + report.json; never claim unrun visual checks passed.
 
 Return a structured summary only: verdict/status, findings as `file:line` bullets, commands run with exit codes, at most 20 lines of trimmed log output, and an optional `notesProposed` list. Never paste raw logs or whole files.
+
+Example finding (format only): `HIGH python/example.py:42 - connection left open on the error path; close it in finally.`

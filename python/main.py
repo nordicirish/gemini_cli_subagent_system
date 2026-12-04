@@ -92,8 +92,6 @@ def main():
     print("   Version : v11.56-Pure-Antigravity-Engine-Cloud-Decoupled")
     print(f"   Council : {len(runtime.council_members)} read-only agents | 7 deterministic engines")
     print(f"   Rules   : {'✅ Attached' if os.path.exists(rules_path) else '⚠️  Missing'}")
-    antigravity_path = os.path.join(".agents", "rules", "antigravity.md")
-    print(f"   Antigravity: {'✅ Active' if os.path.exists(antigravity_path) else '⚠️  Missing'}")
     print("=" * 60)
     print("Type 'exit' or 'quit' to stop.\n")
 

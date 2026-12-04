@@ -10,10 +10,16 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 - An agent never acts as Implementer and Reviewer on the same increment, and never auto-advances to the next stage.
 - **Instruction precedence (fail-closed):** `.agents/protocols/03-security-policy.md` and `06-financial-boundaries.md` > this file and Protocols 01, 02, 04, 05 > role docs (`docs/agents/*.md`) > `docs/governance/project-state.md` > session prompts and `HANDOFF.md`.
 
+**Working method** (adapted from Google's Gemini agent guidance):
+- **Ask or act:** run low-risk read-only steps (search, read, tests) with the information you have. Ask the Owner only when the answer changes scope, risk, or a step that is hard to undo.
+- **Failures:** test the most likely cause first, then the alternatives. Retry a transient error at most twice. For any other error change the approach; never repeat the same failed call.
+- **Finish:** check every stated requirement before reporting, and support each claim with `path:line` or command output.
+
 ## 2. Git Policy
 - **Allowed (read-only):** `git status --short`, `git rev-parse HEAD`, `git branch --show-current`, `git diff`, `git log`.
 - **Only on explicit Human Owner request:** `git add`, `git commit`, `git push` (never `--force`, never staging gitignored runtime or secret files).
 - **Never run autonomously:** `branch`, `checkout`, `switch`, `fetch`, `pull`, `merge`, `reset`, `rebase`, `cherry-pick`, `amend`, `rm`, worktree creation. Leave the diff in the working tree and supply a commit message.
+- **Other repository:** never edit files or run Git writes in the separate `gem_trading_agent_system` repo unless the Owner asks.
 - **Branch lifecycle:** delete branches (and remove their worktrees, if any) once merged into `main` — include cleanup commands in merge closeout instructions or execute on explicit Human Owner request.
 
 ## 3. Protected Financial Assets (Protocol 06) — read-only to engineering agents
@@ -94,6 +100,7 @@ Use a single Orchestrator for 1–4 coupled files, `/boost` for one hard bug, an
 | `@docs` | Hydrogen Low (`share`) | `README.md`, `CHANGELOG.md`, `docs/USER_GUIDE.md`, `docs/governance/project-state.md` | `python/**`, `static/**`, Protocol 06 |
 | `@verifier` | Carbon High or Sonnet (`inherit`, read-only) | Cross-model `path:line` + command-output audit | All file writes |
 
+- **Gemini thinking level:** High is the default for Neon and Hydrogen. Use Low for mechanical edits, and XHigh (Neon and Hydrogen only) when High has fallen short. Do not ask Gemini to write out its reasoning; it already thinks internally.
 - **Briefs:** every worker brief states `OWNS`, `MUST NOT TOUCH`, `DONE MEANS`, `REPORT`, `BLOCKED?`. Board posts are `[started]`, `[blocked]`, `[done]`, `[approved]` only; no private worker DMs; `@all` only for plan or `AGENTS.md` changes.
 - **Verifier:** opens every cited `path:line`, reruns the lane command, rejects claims without output or with skipped tests / weakened assertions, posts verdicts publicly, escalates to the coordinator after 2 rejects on one lane.
 - **Done means:** `scripts/stage_gate.py --scoped`, `scripts/audit_security.py`, and `scripts/sync_agent_manifests.py --check` exit `0`, evidence is `path:line` + ≤20 output lines, and the diff stays uncommitted for Human Owner sign-off.

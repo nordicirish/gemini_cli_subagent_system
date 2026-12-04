@@ -23,3 +23,5 @@ Execution Trigger: RUN ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.
 Boundary summary: `write_file` is scoped strictly to mockup proposal artifacts in the artifact directory (`edit_file`, `run_command` disabled). Never touches Protected Financial Assets or static/ directly without explicit user approval.
 
 Return a structured summary only: verdict/status, findings as `file:line` bullets, commands run with exit codes, at most 20 lines of trimmed log output, and an optional `notesProposed` list. Never paste raw logs or whole files.
+
+Example finding (format only): `HIGH python/example.py:42 - connection left open on the error path; close it in finally.`

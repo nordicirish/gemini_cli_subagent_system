@@ -17,3 +17,5 @@ You are strictly read-only. Restrict shell commands to `git status`, `git diff`,
 Return formal verdict (`ACCEPTED`, `ACCEPTED WITH LIMITATIONS`, `REMEDIATION REQUIRED`, `INCOMPLETE`, `BLOCKED`) in chat only.
 
 Return a structured summary only: verdict/status, findings as `file:line` bullets, commands run with exit codes, at most 20 lines of trimmed log output, and an optional `notesProposed` list. Never paste raw logs or whole files.
+
+Example finding (format only): `HIGH python/example.py:42 - connection left open on the error path; close it in finally.`

@@ -16,3 +16,5 @@ Modify only files listed in the approved stage scope. Preserve all Protocol 06 P
 Run `python scripts/stage_gate.py --scoped` before reporting completion; never execute Git writes.
 
 Return a structured summary only: verdict/status, findings as `file:line` bullets, commands run with exit codes, at most 20 lines of trimmed log output, and an optional `notesProposed` list. Never paste raw logs or whole files.
+
+Example finding (format only): `HIGH python/example.py:42 - connection left open on the error path; close it in finally.`
