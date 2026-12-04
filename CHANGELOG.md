@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Approved rule changes go into the rules themselves
+- **Apply and push** now writes a change into the rule it names, in either rules file. It adds a new rule only when no existing rule fits.
+- Amendments A-1, A-2 and A-4 are merged into the rules they affect, and A-3 is now a rule under Risk & Liquidity. The separate amendments section is gone.
+
 ### Change: Agent instructions follow Google's Gemini guidance
 - `AGENTS.md` now covers when to ask or act, how to handle failures, and which Gemini thinking level to use.
 - `antigravity.md` is retired. `AGENTS.md` and `gem_trading_rules/` replace it.

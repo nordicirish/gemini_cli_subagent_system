@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import agent_framework as af  # noqa: E402
 
 AOI = "ANALYTICAL OUTPUT INSTRUCTION"
-RULES = "## Owner-Approved Amendments\n- A-1 rule\n" + "\n".join(f"## Section {i}\n" + "x" * 400 for i in range(40))
+RULES = "## Risk & Liquidity Parameters\n- A-3 rule\n" + "\n".join(f"## Section {i}\n" + "x" * 400 for i in range(40))
 
 
 def _sys_instruction(rules: str = RULES) -> str:
@@ -83,7 +83,7 @@ class TestS3CoreRulesReservation(unittest.TestCase):
         final = af._build_bounded_prompt_unlogged(AOI, self.si, prompt)
         b = af.describe_prompt_budget(self.si, prompt, final, af.MAX_AGY_STDIN_BYTES)
         self.assertEqual(b["rules_mode"], "full")
-        self.assertIn("## Owner-Approved Amendments", final)
+        self.assertIn("RATES_CREDIT_STRESS_GATE", final)
         self.assertTrue(final.rstrip().endswith("[USER_QUERY]: review my portfolio"))
 
     def test_oversized_prompt_is_clipped_not_the_core_rules(self):
@@ -92,7 +92,7 @@ class TestS3CoreRulesReservation(unittest.TestCase):
             final = af._build_bounded_prompt_unlogged(AOI, self.si, prompt)
         self.assertLessEqual(len(final.encode("utf-8")), af.MAX_AGY_STDIN_BYTES)
         self.assertIn(self.core_rules.strip()[:2000], final)        # core rules intact, not compacted
-        self.assertIn("## Owner-Approved Amendments", final)
+        self.assertIn("RATES_CREDIT_STRESS_GATE", final)
         self.assertIn("[TRUNCATED TO FIT CLI STDIN BUDGET]", final)
         self.assertTrue(final.rstrip().endswith("[USER_QUERY]: what now?"))
         self.assertTrue(final.split("Task / User Prompt:\n", 1)[1].startswith("[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]"))

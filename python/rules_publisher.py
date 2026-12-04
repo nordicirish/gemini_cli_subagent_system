@@ -5,7 +5,6 @@ it would also publish other unpushed work.
 """
 
 import hashlib
-import re
 import subprocess
 import threading
 from pathlib import Path
@@ -77,8 +76,7 @@ def publish(fingerprint: str, root: Path = REPO_ROOT) -> str:
         if not changes["diff"] or fingerprint != changes["fingerprint"]:
             raise RulesPublishError("The rules changed since you reviewed them. Reload the page and review them again.")
         if changes["uncommitted"]:
-            ids = re.findall(r"^\+### \[AMENDMENT (A-\d+)\]", changes["diff"], re.MULTILINE)
-            message = f"rules: owner-approved amendment {', '.join(ids)}" if ids else "rules: owner-approved rule changes"
+            message = "rules: owner-approved rule changes"
             # Naming the files commits only them, even when other files are staged.
             _git("commit", "-m", message, "--", *RULE_FILES, root=root, failure="The commit failed. Nothing was pushed.")
         _git("push", "origin", "main", root=root, failure="Committed on this computer, but the push to GitHub failed. Reload the page to try again.")

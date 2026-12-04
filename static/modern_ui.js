@@ -2073,7 +2073,7 @@ const ModernChat = {
         const meta = document.createElement('div');
         meta.className = 'proposal-meta';
         meta.textContent = isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.' : isRule
-            ? `From ${p.source || 'the Review Engine'}. Applying adds it to "Owner-Approved Amendments" in rules.md and pushes it to GitHub. Edit the text first if needed.`
+            ? `From ${p.source || 'the Review Engine'}. Applying ${p.rule_id && p.rule_id !== 'NEW_RULE' ? `writes it into ${p.rule_id}` : 'adds it as a new rule'} and pushes it to GitHub. Edit the text first if needed.`
             : `From ${p.source || 'an agent'}. Applying saves it to the trade lessons registry. Edit the text first if needed.`;
         card.appendChild(meta);
 
@@ -2146,7 +2146,7 @@ const ModernChat = {
                     if (isRule) this.loadRuleChanges(Boolean(before) && !before.diff);
                     const p = data.proposal || {};
                     this._setImprovementCardState(card, 'applied',
-                        isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule amendment applied${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
+                        isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule updated${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
                         isTarget ? 'Used from the next price update.' : isRule ? 'Agents will use it from their next call.' : (p.duplicate ? 'This lesson was already in the registry.' : 'Added to the trade lessons registry.'));
                 } else {
                     this._setImprovementCardState(card, 'discarded', '✖ Proposal discarded', 'Nothing was written.');

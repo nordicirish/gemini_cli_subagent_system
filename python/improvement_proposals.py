@@ -1,32 +1,34 @@
 """
-Owner-approved self-improvement proposals (trade lessons and rules.md amendments).
+Owner-approved self-improvement proposals (trade lessons and trading rule changes).
 
 Agents never change their own lessons or rules directly:
   * an agent's ``update_trade_lessons`` call is staged here as one ``lesson`` proposal per lesson;
   * ``[RULE_PROPOSAL]`` lines in a Review Log reply are staged as ``rule`` proposals.
 
 Nothing is written until the owner clicks Apply in the UI (optionally after editing the text).
-Applying a lesson appends it to the trade_lessons registry. Applying a rule appends an amendment
-under ``## Owner-Approved Amendments`` in gem_trading_rules/rules.md through ``tools.update_rules``,
-bound to a one-time owner approval for that exact content.
+Applying a lesson appends it to the trade_lessons registry. Applying a rule writes it into
+the rule it names (or adds a new rule) in gem_trading_rules/ through ``tools.write_rule_file``, bound to a one-time owner approval for that exact content.
 
 Proposals persist in context/improvement_proposals.json so they survive server restarts.
 """
 
 import datetime
+import itertools
 import os
 import re
 import threading
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
     import target_tuner
     from atomic_io import atomic_read_json, atomic_update_json
+    from rule_lookup import _candidate_anchors
     from tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 except ImportError:
     from python import target_tuner
     from python.atomic_io import atomic_read_json, atomic_update_json
+    from python.rule_lookup import _candidate_anchors
     from python.tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 
 KIND_LESSON = "lesson"
@@ -36,8 +38,10 @@ STATUS_PENDING = "pending"
 STATUS_APPLIED = "applied"
 STATUS_DISCARDED = "discarded"
 
-AMENDMENTS_HEADING = "## Owner-Approved Amendments"
-AMENDMENT_REGISTRY_HEADING = "## Amendment Registry"
+CORE_RULES_FILE = "rules.md"
+REFERENCE_RULES_FILE = "rules_reference.md"
+REGISTRY_HEADING = "## Mandate Registry"
+NEW_RULES_HEADING = "## Execution Protocols"
 MAX_TEXT_CHARS = 2000
 MAX_STORED_RECORDS = 200
 DEFAULT_STORE_PATH = os.path.join("context", "improvement_proposals.json")
@@ -130,64 +134,77 @@ def extract_rule_proposals(response_text: str) -> List[Dict[str, str]]:
     return found
 
 
-def build_rules_with_amendment(rules_text: str, record: Dict[str, Any], text: str, approved_at: str) -> str:
-    """Returns rules.md content with one amendment appended under the Owner-Approved Amendments section."""
-    existing = re.findall(r"^### \[AMENDMENT A-(\d+)\]", rules_text, re.MULTILINE)
-    next_n = max([int(x) for x in existing] or [0]) + 1
+def _find_rule_title(texts: Dict[str, str], rule_id: str) -> Optional[Tuple[str, int, int]]:
+    """Returns (file name, start, end) of a rule's title line; a consolidated rule leads to its replacement."""
+    anchors = _candidate_anchors(rule_id)
+    for _ in range(3):
+        for anchor, (name, text) in itertools.product(anchors, texts.items()):
+            m = re.search(rf'<a name="{re.escape(anchor)}"></a>(?:\s*<a name="[^"]+"></a>)*\s*(\S.*)', text)
+            if m:
+                break
+        else:
+            return None
+        body = re.split(r"<a name=|^## ", text[m.end():], maxsplit=1, flags=re.MULTILINE)[0]
+        moved = re.search(r"CONSOLIDATED -> See \[[^\]]*\]\([\w.]*#([^)\s]+)\)", body)
+        if not moved:
+            return name, text.rfind("\n", 0, m.start(1)) + 1, m.end(1)
+        anchors = [moved.group(1)]
+    return None
+
+
+def _append_to_section(text: str, heading: str, block: str) -> str:
+    m = re.search(rf"^{re.escape(heading)}[ \t]*$", text, re.MULTILINE)
+    if m is None:
+        return f"{text.rstrip()}\n\n{heading}\n{block}"
+    nxt = re.search(r"^## ", text[m.end():], re.MULTILINE)
+    end = len(text) if nxt is None else m.end() + nxt.start()
+    return text[:end].rstrip("\n") + "\n" + block + ("\n" + text[end:] if nxt else "")
+
+
+def merge_rule_change(texts: Dict[str, str], record: Dict[str, Any], text: str, approved_at: str) -> Tuple[str, str, str]:
+    """Writes an approved change into the rule it names, or adds a new rule if there is none.
+
+    texts maps rule file names to their content. Returns (changed file, its new content, rule id).
+    """
     rule_id = record.get("rule_id") or "NEW_RULE"
-    action = record.get("action") or "ADD"
+    found = _find_rule_title(texts, rule_id)
+    if found:
+        name, start, end = found
+        title = texts[name][start:end]
+        bullet = re.match(r"\s*[-*]\s+", title)
+        indent = " " * (len(bullet.group(0)) if bullet else 0)
+        body = text.replace("\n", f"\n{indent}  ")
+        replaces = " Replaces any conflicting text in this rule." if record.get("action") == "MODIFY" else ""
+        line = f"{indent}- **Owner-approved {approved_at[:10]} (`{record['id']}`):** {body}{replaces}"
+        return name, f"{texts[name][:end]}\n{line}{texts[name][end:]}", rule_id
+
+    core = texts[CORE_RULES_FILE]
+    number = max([int(n) for t in texts.values() for n in re.findall(r"\bA-(\d+)\b", t)] or [0]) + 1
+    new_id, anchor = f"A-{number}", f"amendment_a_{number}"
+    summary = " ".join(text.split())
+    title = rule_id if rule_id != "NEW_RULE" else summary[:90].rstrip() + ("…" if len(summary) > 90 else "")
     lines = [
-        f'<a name="amendment_a_{next_n}"></a>',
-        f"### [AMENDMENT A-{next_n}] {rule_id} ({action}) — owner-approved {approved_at[:10]}",
-        f"- **Rule:** {text}",
+        "",
+        f'<a name="{anchor}"></a>',
+        f"### [{new_id}] {title}",
+        f"- **Status:** ACTIVE (owner-approved {approved_at[:10]}, `{record['id']}`)",
+        "- **Content:** " + text.replace("\n", "\n  "),
     ]
-    if action == "MODIFY":
-        lines.append(f"- **Precedence:** Supersedes any conflicting text in {rule_id}.")
     if record.get("justification"):
         lines.append(f"- **Justification:** {record['justification']}")
-    lines.append(f"- **Source:** {record.get('source') or 'Review Engine'} proposal `{record['id']}`")
-    block = "\n".join(lines) + "\n"
-
-    body = _add_amendment_registry_entry(rules_text.rstrip("\n") + "\n", next_n, rule_id, action, text, approved_at)
-    # Match the heading line itself: the registry intro also mentions it in prose.
-    heading = re.search(rf"^{re.escape(AMENDMENTS_HEADING)}\s*$", body, re.MULTILINE)
-    if heading is None:
-        intro = (
-            f"\n{AMENDMENTS_HEADING}\n"
-            "Rules approved by the owner from Review Engine proposals. Where an amendment conflicts with "
-            "an earlier rule it names, the amendment takes precedence.\n"
-        )
-        return body + intro + "\n" + block
-
-    # Insert at the end of the amendments section (before the next '## ' heading, if any).
-    nxt = re.search(r"^## ", body[heading.end():], re.MULTILINE)
-    insert_at = len(body) if nxt is None else heading.end() + nxt.start()
-    head, tail = body[:insert_at].rstrip("\n") + "\n\n", body[insert_at:]
-    return head + block + ("\n" + tail if tail else "")
-
-
-def _add_amendment_registry_entry(body: str, n: int, rule_id: str, action: str, text: str, approved_at: str) -> str:
-    """Keeps the '## Amendment Registry' index at the top of rules.md in sync (no-op if the section is absent)."""
-    m = re.search(rf"^{re.escape(AMENDMENT_REGISTRY_HEADING)}\n", body, re.MULTILINE)
-    if not m:
-        return body
-    nxt = re.search(r"^## ", body[m.end():], re.MULTILINE)
-    section_end = len(body) if nxt is None else m.end() + nxt.start()
-    section = body[m.end():section_end].rstrip("\n")
-    title = rule_id if rule_id != "NEW_RULE" else (text[:90].rstrip() + ("…" if len(text) > 90 else ""))
-    entry = f"- [A-{n}](#amendment_a_{n}): {title} ({action}, {approved_at[:10]})"
-    return body[:m.end()] + section + "\n" + entry + "\n\n" + body[section_end:]
+    core = _append_to_section(core, REGISTRY_HEADING, f"- [{new_id}](#{anchor}): {title}\n")
+    return CORE_RULES_FILE, _append_to_section(core, NEW_RULES_HEADING, "\n".join(lines) + "\n"), new_id
 
 
 class ImprovementProposalStore:
-    """Persistent queue of agent-proposed lessons and rule amendments awaiting owner approval."""
+    """Persistent queue of agent-proposed lessons and rule changes awaiting owner approval."""
 
     def __init__(
         self,
         store_path: str = DEFAULT_STORE_PATH,
         rules_path: str = DEFAULT_RULES_PATH,
         service_factory: Optional[Callable[[], Any]] = None,
-        rules_writer: Optional[Callable[[str], Any]] = None,
+        rules_writer: Optional[Callable[[str, str], Any]] = None,
     ):
         self.store_path = store_path
         self.rules_path = rules_path
@@ -310,7 +327,7 @@ class ImprovementProposalStore:
         return self._resolve(proposal_id, status, {})
 
     def apply(self, proposal_id: str, edited_text: Optional[str] = None) -> Dict[str, Any]:
-        """Owner approval: writes the (optionally edited) lesson or rule amendment, then marks it applied."""
+        """Owner approval: writes the (optionally edited) lesson or rule change, then marks it applied."""
         if is_agent_caller():
             raise PermissionError("Only the owner can apply improvement proposals.")
         with self._lock:
@@ -343,12 +360,17 @@ class ImprovementProposalStore:
         return get_persistence_service()
 
     def _apply_rule(self, record: Dict[str, Any], text: str) -> Dict[str, Any]:
-        with open(self.rules_path, "r", encoding="utf-8") as f:
-            current = f.read()
+        rules_dir = os.path.dirname(self.rules_path)
+        texts: Dict[str, str] = {}
+        for name in (CORE_RULES_FILE, REFERENCE_RULES_FILE):
+            path = os.path.join(rules_dir, name)
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    texts[name] = f.read()
         approved_at = _utc_now_iso()
-        new_content = build_rules_with_amendment(current, record, text, approved_at)
+        name, new_content, rule_id = merge_rule_change(texts, record, text, approved_at)
         if self._rules_writer is not None:
-            self._rules_writer(new_content)
+            self._rules_writer(name, new_content)
         else:
             try:
                 import tools
@@ -356,11 +378,10 @@ class ImprovementProposalStore:
             except ImportError:
                 from python import tools
                 from python.tool_registry import GLOBAL_OWNER_APPROVAL
-            # Bind a one-time owner approval to exactly this content, then go through the guarded writer.
-            GLOBAL_OWNER_APPROVAL.grant_one_time_approval("update_rules", self.rules_path, new_content)
-            tools.update_rules(new_content)
-        m = re.findall(r"^### \[AMENDMENT (A-\d+)\]", new_content, re.MULTILINE)
-        return {"amendment_id": m[-1] if m else None, "approved_at": approved_at}
+            # Bind a one-time owner approval to exactly this file and content, then go through the guarded writer.
+            GLOBAL_OWNER_APPROVAL.grant_one_time_approval("update_rules", os.path.join(rules_dir, name), new_content)
+            tools.write_rule_file(name, new_content)
+        return {"amendment_id": rule_id, "approved_at": approved_at}
 
 
 def append_owner_lesson(service: Any, lesson_text: str, ticker: str = "PORTFOLIO", source: str = "OWNER_APPROVED_REVIEW") -> Dict[str, Any]:

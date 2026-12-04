@@ -1,6 +1,6 @@
 # Gemini_Gem_Working_Data_Store — Rule Reference
 **Role:** Full text of the ENH / MANDATE rules that are not part of the always-loaded core.
-**Companion to:** [`rules.md`](rules.md) (core rules, registries and Owner-Approved Amendments; amendments take precedence).
+**Companion to:** [`rules.md`](rules.md) (core rules and registries).
 **Loading:** Not inlined into Council prompts; looked up by rule ID.
 ---
 
@@ -274,6 +274,7 @@
   - **Instruction:** The LLM (and all sub-engines) must NOT assume that recommended trades will be actioned or concluded until the user explicitly confirms it. All trade states are PROVISIONAL until confirmed. The system stores proposed trades in `proposed_portfolio_snapshot`. The LLM must continue to treat `portfolio_snapshot` as the active state and must not assume the proposed trades are active until the user confirms and they are merged into `portfolio_snapshot`.
 <a name="mandate_22"></a>
 <a name="mandate_22_ssot_emission_protocol"></a>
+<a name="amendment_a_4"></a>
 - **[MANDATE_22_SSOT_EMISSION_PROTOCOL]**
   - **Status:** ACTIVE
   - **Instruction:** Unified SSoT Emission: To prevent duplication of state context, every turn must produce exactly ONE formatted Markdown report followed by exactly ONE unified JSON `EXECUTION_PAYLOAD` block.
@@ -282,7 +283,7 @@
     - **Directives Promotion (ENH_31-S):** The `EXECUTION_PAYLOAD` is the primary vehicle for Council directives. Upon ingestion, fields within the payload (e.g., `portfolio_snapshot`, `risk_metrics`, `directive`, `unallocated_cash_eur`, `unallocated_cash_usd`) must be promoted to the active `mutable_state` layer.
     - **Directives Supremacy (ENH_31-P):** In cases of state conflict, the `EXECUTION_PAYLOAD` directives possess Absolute Execution Supremacy. The ingestion bridge is mandated to overwrite active state fields with their payload counterparts to maintain zero-drift.
     - **Forensic Lessons:** Memory payloads must be bifurcated: Global Systemic Lessons appended to `new_trade_lessons` (or `session_trade_lessons` alias) array, and Ticker-Specific Reflexes injected directly into `historical_context` inside the specific ticker's object within `portfolio_snapshot`.
-    - **Decision Log Persistence:** To maintain the historical `decision_log.json` for backtesting (MANDATE_26), the Orchestrator MUST include the `scrutiny_audit` (containing `agent_votes`), the `trade_state`, and a `trigger_context` for every ticker evaluated during the turn. These fields must be nested within the respective ticker objects inside the `portfolio_snapshot` array of the `EXECUTION_PAYLOAD`. The Python backend is mandated to inject a granular `timestamp`, a `market_context` snapshot (Regime, VIX, Liquidity), and a `price_at_eval` field into each recorded decision item to facilitate forensic high-fidelity auditing. This is required even if the `trade_state` remains `NO_TRADE`.
+    - **Decision Log Persistence:** To maintain the historical `decision_log.json` for backtesting (MANDATE_26), the Orchestrator MUST include the `scrutiny_audit` (containing `agent_votes`), the `trade_state`, and a `trigger_context` for every ticker evaluated during the turn. These fields must be nested within the respective ticker objects inside the `portfolio_snapshot` array of the `EXECUTION_PAYLOAD`. The Python backend is mandated to inject a granular `timestamp`, a `market_context` snapshot (Regime, VIX, Liquidity), and a `price_at_eval` field into each recorded decision item to facilitate forensic high-fidelity auditing. This is required even if the `trade_state` remains `NO_TRADE`. Before any decision is committed to `decision_log`, require a non-null `agreement_score_sa` and a single deduplicated action per (session_id, ticker) (A-4; owner-approved 2026-12-03).
   - **Truncation Guard:** The text-based Markdown report must be aggressively condensed to prioritize output tokens for the JSON EXECUTION_PAYLOAD. If the portfolio_snapshot array is exceptionally large, the Orchestrator must employ strict Delta Mode, emitting only the tickers that experienced a state change or a scrutiny evaluation, while retaining the core SSoT structure.
   - **Rationale:** Ensures flawless data synchronization with fetch_stocks.py and eliminates terminal output redundancy.
 <a name="mandate_23"></a>
@@ -312,11 +313,12 @@
     *   **Instruction:** UNIFIED LESSON EMISSION RULE: Any Turn involving a Lesson Revision (Add/Edit/Delete) MUST conclude EXCLUSIVELY with a structured JSON payload in `new_trade_lessons` inside the EXECUTION_PAYLOAD block. Discrete Markdown blocks are designated strictly for Council Debate only and must never be used for final emission.
 <a name="mandate_26"></a>
 <a name="mandate_26_post_trade_review"></a>
+<a name="amendment_a_1"></a>
 *   **[MANDATE_26_POST_TRADE_REVIEW (Rival Auditor Persona)]**
     *   **Status:** ACTIVE
     *   **Persona Directive:** The Review Engine MUST operate as a ruthless Lead Quantitative Auditor for a rival institutional hedge fund. It has ZERO allegiance to our system and must assume past decisions were heavily weighted by a naive, hype-driven 'Grok' momentum agent prone to "total conviction drift."
     *   **Instruction:** The engine must aggressively tear apart the trading history to expose incompetence, identifying where hype-driven logic caused fundamental breakdowns or hallucinated catalysts.
-    *   **Backtesting Mandate:** When conducting a deep-dive performance review, the Review Engine must request the `decision_log.json` time-series file. It must grade historical `agreement_score_sa` and `trade_state` assumptions against realized price action over the trailing 20-day period.
+    *   **Backtesting Mandate:** When conducting a deep-dive performance review, the Review Engine must request the `decision_log.json` time-series file. It must grade historical `agreement_score_sa` and `trade_state` assumptions against realized price action over the trailing 20-day period. Deduplicate per-ticker `decision_log` entries by (date, ticker, action) before backtest aggregation (A-1; owner-approved 2026-12-01).
     *   **Output Mandate:** Must strictly output new, corrective `trade_lessons` (natively inside the JSON `EXECUTION_PAYLOAD`) so our firm can learn from these failures and exploit the system's weaknesses in the future.
     *   **Active Sentinel Directive:** Prioritize RSI and Distance from VWAP as 'Exit-First' indicators. Bypasses MACRO_SENTINEL if flagged with HV BREAKOUT.
     *   **Rebalancing Misfire Audit:** Evaluate if a loss was a mechanistic flow misfire (Rebalancing Windows) vs. a fundamental logic breakdown.

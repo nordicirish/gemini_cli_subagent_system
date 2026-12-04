@@ -36,7 +36,7 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
    - **⚠️ Watch**: the yield is up at least 0.10 percentage points **and** the spread is up at least 0.15.
    - **🚨 Rates + spreads ↑**: the yield is up at least 0.25 **and** the spread is up at least 0.50. Bonds and credit are selling off at the same time, which has often come before stock-market stress.
 
-   Hover over the pill to see both moves and their dates. FRED publishes a day late, so the pill shows the previous business day's close. It shows **🏦 —** when the data is missing or stale. The AI Council sees the same reading. Under your rule amendment **A-3**, new buys are limited while bonds and credit are under stress:
+   Hover over the pill to see both moves and their dates. FRED publishes a day late, so the pill shows the previous business day's close. It shows **🏦 —** when the data is missing or stale. The AI Council sees the same reading. Under your rule **A-3**, new buys are limited while bonds and credit are under stress:
    - **Watch**: new buys are capped at 75% of normal size.
    - **Warning**: new buys are capped at 50%, and breakout and episodic-pivot buys are blocked. Those setups show as blocked in the Opportunities panel and on the watchlist.
 
@@ -151,7 +151,7 @@ Click **💬 Ask AI Council** (or press `C`). The Council opens as a **side pane
 
 - Use the quick-prompt chips or ask in plain English.
 - The Council can look up the exact wording of any trading rule by its ID when it needs it, but its replies describe rules in plain English rather than quoting internal codes such as ENH_47 or MANDATE_06.
-- **Apply and push** on a proposed rule saves it and publishes it to GitHub. If other rule changes are waiting, nothing is pushed until you read them all and click **Commit and push**.
+- **Apply and push** on a proposed rule writes it into the rule it changes (or adds a new rule) and publishes it to GitHub. If other rule changes are waiting, nothing is pushed until you read them all and click **Commit and push**.
 - Within one chat, the Council remembers the conversation, so follow-up questions and tool steps only send what's new. That makes them cheaper, and usually quicker. **New Chat** (or switching model) starts it fresh. The Council's AI engine (agy) saves a copy of each conversation on your computer; GEM deletes those copies when they're no longer needed, so your holdings don't pile up there.
 - The Council can also search your past trade lessons and Council decisions by meaning (a local, private search — nothing leaves your computer). It works out of the box; for better matching, optionally run `pip install fastembed`.
 - The price proofs, cash reconciliation and regime read-out are folded into a closed **🧮 Calculation audit** panel at the end of the reply. Click it if you want to check the numbers.

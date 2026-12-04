@@ -850,8 +850,8 @@ DEFAULT_ANTIGRAVITY_MODELS: List[Dict[str, str]] = [
 
 _RULES_SECTION_PRIORITY = (
     "HEADER",
-    # Owner-approved amendments supersede earlier rules, so they must survive compaction.
-    "## Owner-Approved Amendments",
+    # Risk limits and the gates on new buying must survive compaction.
+    "## Risk & Liquidity Parameters",
     "## System Thresholds",
     "## Global Logic Gates",
     "## Anti Hallucination Core",
@@ -860,7 +860,6 @@ _RULES_SECTION_PRIORITY = (
     "## Score Protocol",
     "## Signal Consistency Thresholds",
     "## Execution Protocols",
-    "## Risk & Liquidity Parameters",
     "## Macro & Geopolitical Protocols",
     "## Mandate Registry",
     "## Enh Xx Registry",

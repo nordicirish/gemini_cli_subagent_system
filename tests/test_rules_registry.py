@@ -2,8 +2,8 @@
 gem_trading_rules registry and split integrity.
 
 rules.md is the always-loaded core (registries, Global Logic Gates, System Thresholds, Risk & Liquidity
-Parameters, Owner-Approved Amendments); rules_reference.md holds the full text of every other rule.
-Every registry link must resolve to an anchor in the file it names, every owner-approved amendment
+Parameters, Execution Protocols); rules_reference.md holds the full text of every other rule.
+Every registry link must resolve to an anchor in the file it names, every owner-added rule
 must be registered, and no section or anchor may exist in both files. Fails when a rule is added,
 renamed, moved or retired without updating the registries (AGENTS.md section 3).
 """
@@ -20,7 +20,6 @@ REFERENCE = RULES_DIR / "rules_reference.md"
 CORE_SECTIONS = (
     "## Enh Xx Registry",
     "## Mandate Registry",
-    "## Amendment Registry",
     "## Engine Registry",
     "## Tool Supremacy Hierarchy",
     "## Anti Hallucination Core",
@@ -31,7 +30,6 @@ CORE_SECTIONS = (
     "## System Thresholds",
     "## Risk & Liquidity Parameters",
     "## Execution Protocols",
-    "## Owner-Approved Amendments",
 )
 ANCHOR_RE = re.compile(r'<a name="([^"]+)"></a>')
 LINK_RE = re.compile(r"\]\(((?:rules_reference\.md|rules\.md)?)#([^)\s]+)\)")
@@ -95,17 +93,15 @@ class TestRulesRegistry(unittest.TestCase):
         self.assertGreater(len(links), 150)
         self.assertTrue(any(f == "rules_reference.md" for f, _ in links))
 
-    def test_every_amendment_is_registered_and_anchored(self):
+    def test_every_owner_added_rule_is_registered_and_anchored(self):
         core = _read(CORE)
-        registry = core[core.index("## Amendment Registry"):core.index("## Engine Registry")]
-        amendments = re.findall(r"^### \[AMENDMENT (A-\d+)\]", core, re.MULTILINE)
-        self.assertGreaterEqual(len(amendments), 3)
-        section = core[core.index("\n## Owner-Approved Amendments\n"):]
-        for aid in amendments:
-            n = aid[2:]
-            with self.subTest(amendment=aid):
-                self.assertIn(f"- [{aid}](#amendment_a_{n}):", registry)
-                self.assertIn(f'<a name="amendment_a_{n}"></a>\n### [AMENDMENT {aid}]', section)
+        registry = core[core.index("## Mandate Registry"):core.index("## Engine Registry")]
+        rules = re.findall(r"^### \[A-(\d+)\]", core, re.MULTILINE)
+        self.assertIn("3", rules)
+        for n in rules:
+            with self.subTest(rule=f"A-{n}"):
+                self.assertIn(f"- [A-{n}](#amendment_a_{n}):", registry)
+                self.assertIn(f'<a name="amendment_a_{n}"></a>\n### [A-{n}]', core)
 
     def test_registry_ids_are_unique(self):
         core = _read(CORE)

@@ -49,7 +49,7 @@ class TestRulesPublisher(unittest.TestCase):
         self.assertIn("+### [AMENDMENT A-9]", changes["diff"])
         rp.publish(changes["fingerprint"], self.root)
         self.assertEqual(self.git("rev-parse", "origin/main"), self.git("rev-parse", "HEAD"))
-        self.assertEqual(self.git("show", "--name-only", "--format=%s", "HEAD").split("\n\n"), ["rules: owner-approved amendment A-9", rp.RULE_FILES[0]])
+        self.assertEqual(self.git("show", "--name-only", "--format=%s", "HEAD").split("\n\n"), ["rules: owner-approved rule changes", rp.RULE_FILES[0]])
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "other.txt")
         self.assertEqual(rp.pending_changes(self.root)["diff"], "")
 

@@ -193,13 +193,7 @@
 - [MANDATE_52](rules_reference.md#mandate_52): MECHANICAL_GAMMA_CASCADE_OVERRIDE
 - [MANDATE_53](rules_reference.md#mandate_53): OPPORTUNITY_COST_ALPHA_ROTATION
 - [MANDATE_54](#mandate_54): SSR_PROXIMITY_LIQUIDATION
-
-## Amendment Registry
-Owner-approved amendments (full text under `## Owner-Approved Amendments`; they take precedence over earlier rules they name).
-- [A-1](#amendment_a_1): Deduplicate per-ticker decision_log entries by (date, ticker, action) before backtest aggr… (ADD, 2026-12-01)
-- [A-2](#amendment_a_2): Require non-null agreement_score_sa and single-action-per-ticker-per-session uniqueness in… (ADD, 2026-12-01)
-- [A-3](#amendment_a_3): RATES_CREDIT_STRESS_GATE (ADD, 2026-12-02)
-- [A-4](#amendment_a_4): Require non-null agreement_score_sa and a single deduplicated action per (session_id, tick… (ADD, 2026-12-03)
+- [A-3](#amendment_a_3): RATES_CREDIT_STRESS_GATE
 
 ## Engine Registry
 This registry serves as the system-wide directory mapping all active sub-agent and deterministic analytics components to their role, primary mandate ownership, and veto capabilities (Reference ENH_98 / MANDATE_04).
@@ -263,8 +257,10 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - dealer_posture == 'SHORT_GAMMA' AND Price < VWAP
     - dealer_posture == 'SHORT_GAMMA' AND Price < system_thresholds.DIB_PSYCH_PARITY (for DIB assets)
   - **Esa Posture:** Defensive logic is strictly maintained; tax-free trading does not justify ignoring a Short Gamma waterfall.
+<a name="amendment_a_2"></a>
 - **Consensus Gate:**
   - **Id:** ENH_40
+  - **Directive Requirements (A-1, A-2; owner-approved 2026-12-01):** Before emitting any HOLD or TRIM directive, require a non-null `agreement_score_sa` and a single action per ticker per session in `decision_log`. Block conflicting simultaneous HOLD/TRIM emissions on the same ticker-session.
   - **Note:** MANDATE_13 consensus is non-negotiable. Tax-deferred status increases trade frequency, but each trade must still clear the 0.75 S_A hurdle.
   - **Conditions:**
     - 
@@ -683,6 +679,13 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Content:** When broad market index markers (SPY) exhibit negative Net GEX architectures (SHORT_GAMMA), all new capital deployment is immediately frozen, entry-confirmation latency on manual gates rises by 400%, and suggested defensive tranches must scale size down by 25% to accommodate downstream execution lag. Idiosyncratic Exemption: Bypassed strictly if an asset clears the catalyst quality gates defined in MANDATE_20_VOID (Verified 8-K >= $50M or Phase 3 clinical acceleration).
 - **Justification:** Realized proof from 2026-09-08 session: SPY remained in negative Net GEX (-0.0358 to -0.0656) all day. Freezing new capital allocation insulated portfolio cash from severe late-session distribution in watchlist tech names (MU dropped -1.57% from $1026 to $1000.61; GDX dropped -0.86%). Promoted from L-245 to permanent Mandate.
 
+<a name="amendment_a_3"></a>
+### [A-3] RATES_CREDIT_STRESS_GATE
+- **Status:** ACTIVE (owner-approved 2026-12-02)
+- **Content:** Read `rates_credit_stress` from the DATA_PACKET (FRED daily: 10Y Treasury yield `DGS10` vs US High Yield OAS `BAMLH0A0HYM2`, change over 20 trading days). (1) **WARNING** (yield ≥ +25bp AND HY OAS ≥ +50bp): no new BUY or add-on in `Momentum_Breakouts` or `Episodic_Pivots` setups; every other new BUY is capped at 50% of its normally computed size; the Macro Sentinel MUST state both bp changes and their `as_of` dates at the top of the reply. (2) **WATCH** (yield ≥ +10bp AND HY OAS ≥ +15bp): new BUYs capped at 75% of normal size; the Macro Sentinel flags the reading in its summary. (3) **CALM**: no effect. (4) **UNAVAILABLE**: unknown, never treated as CALM; say so and grant no relief from any other gate. This rule only restricts new exposure: it never forces trims, liquidations or stop changes on its own, and it never loosens another rule. Where it overlaps the VIX gates, ENH_47/ENH_259 macro shield or MANDATE_48, the stricter limit applies (caps do not stack multiplicatively).
+- **Justification:** Treasury yields and high-yield credit spreads widening together signals a joint duration and credit sell-off (tightening financial conditions) that historically precedes broad equity drawdowns; rising yields alone (growth/inflation repricing) or wider spreads alone are already partly covered by ENH_116 and the VIX gates. The signal is daily with a one-business-day publication lag, so it governs new exposure rather than intraday exits.
+- **Source:** Owner directive (dashboard Bonds pill and Council DATA_PACKET field `rates_credit_stress`, commits `861ba2d` / `e2f35ce`)
+
 <a name="mandate_49"></a>
 ### [MANDATE_49] POST_BREAKTHROUGH_TECHNICAL_CEILING_HARVEST
 - **Status:** ACTIVE
@@ -723,31 +726,3 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Content:** [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM - When an active holding approaches within 0.5% of its morning peak (Chart Level B) during regular trading hours, while relative volume (rVol) decelerates below 1.0 or contracts across two consecutive turns, the Council is strictly prohibited from maintaining a 100% passive HOLD based on theoretical higher Fibonacci extensions. The Execution Engine must emit an immediate 10% to 15% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD at the double-top resistance to lock in morning alpha before distribution wicks form.
 - **Justification:** Forensic audit of session 2026-09-30 proved the Council forfeited $0.56/share ($1,739.92 total) on UMAC by holding passively as price tested $25.78, rolled over on contracting volume, and breached its session VWAP floor.
 - **Cross-Reference:** `execution.md` (10-15% Double-Top Resistance Alpha-Harvest Trim), `terminal.md` (Tactical Alpha-Harvest Trim Directive in EXECUTION_PAYLOAD), `rule_enforcer_engine.md` (Passive Hold Veto at Double Top), `bullish_gem.md` (Prohibition of Passive Fibonacci Extensions on Contracting rVol).
-
-
-## Owner-Approved Amendments
-Rules approved by the owner from Review Engine proposals. Where an amendment conflicts with an earlier rule it names, the amendment takes precedence.
-
-<a name="amendment_a_1"></a>
-### [AMENDMENT A-1] NEW_RULE (ADD) — owner-approved 2026-12-01
-- **Rule:** Deduplicate per-ticker decision_log entries by (date, ticker, action) before backtest aggregation and block conflicting simultaneous HOLD/TRIM emissions on the same ticker-session
-- **Justification:** 8 of 14 scored rows are UMAC duplicates, including simultaneous HOLD and TRIM at $9.57 on 2026-11-27.
-- **Source:** Review Engine proposal `imp-1a7c67c8d9fb`
-
-<a name="amendment_a_2"></a>
-### [AMENDMENT A-2] NEW_RULE (ADD) — owner-approved 2026-12-01
-- **Rule:** Require non-null agreement_score_sa and single-action-per-ticker-per-session uniqueness in decision_log before emitting any HOLD or TRIM directive
-- **Justification:** 6 of 13 scored entries have agreement_score_sa: null and 2026-11-27 UMAC (turn-1795795640656-1-bmczgk) emitted conflicting HOLD and TRIM actions.
-- **Source:** Review Engine proposal `imp-578c2cc9a863`
-
-<a name="amendment_a_3"></a>
-### [AMENDMENT A-3] RATES_CREDIT_STRESS_GATE (ADD) — owner-approved 2026-12-02
-- **Rule:** Read `rates_credit_stress` from the DATA_PACKET (FRED daily: 10Y Treasury yield `DGS10` vs US High Yield OAS `BAMLH0A0HYM2`, change over 20 trading days). (1) **WARNING** (yield ≥ +25bp AND HY OAS ≥ +50bp): no new BUY or add-on in `Momentum_Breakouts` or `Episodic_Pivots` setups; every other new BUY is capped at 50% of its normally computed size; the Macro Sentinel MUST state both bp changes and their `as_of` dates at the top of the reply. (2) **WATCH** (yield ≥ +10bp AND HY OAS ≥ +15bp): new BUYs capped at 75% of normal size; the Macro Sentinel flags the reading in its summary. (3) **CALM**: no effect. (4) **UNAVAILABLE**: unknown, never treated as CALM; say so and grant no relief from any other gate. This rule only restricts new exposure: it never forces trims, liquidations or stop changes on its own, and it never loosens another rule. Where it overlaps the VIX gates, ENH_47/ENH_259 macro shield or MANDATE_48, the stricter limit applies (caps do not stack multiplicatively).
-- **Justification:** Treasury yields and high-yield credit spreads widening together signals a joint duration and credit sell-off (tightening financial conditions) that historically precedes broad equity drawdowns; rising yields alone (growth/inflation repricing) or wider spreads alone are already partly covered by ENH_116 and the VIX gates. The signal is daily with a one-business-day publication lag, so it governs new exposure rather than intraday exits.
-- **Source:** Owner directive (dashboard Bonds pill and Council DATA_PACKET field `rates_credit_stress`, commits `861ba2d` / `e2f35ce`)
-
-<a name="amendment_a_4"></a>
-### [AMENDMENT A-4] NEW_RULE (ADD) — owner-approved 2026-12-03
-- **Rule:** Require non-null agreement_score_sa and a single deduplicated action per (session_id, ticker) before any decision is committed to decision_log
-- **Justification:** 15/18 scored rows lacked agreement_score_sa and 1 session (turn-1795795640656-1-bmczgk) emitted conflicting HOLD/TRIM actions.
-- **Source:** Review Engine proposal `imp-04b36e63fa33`

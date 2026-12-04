@@ -82,7 +82,7 @@ Nothing you produce changes the system until the owner approves it in the dashbo
 - **Lessons:** Emit each lesson as a `[LESSON]` bullet. The owner saves it with the **Save Lesson** button. If you call `update_trade_lessons`, the lessons are only staged as approval cards, not saved.
 - **Normalized Lesson Format:** Write lesson text as a codified, machine-readable tag so later runs ingest it without behavioral drift, e.g. `L-226: [CODIFIED: SUPPORT_FAILURE] <one self-contained sentence>`.
 - **Ticker-Specific Reflexes:** Use `[LESSON] TICKER — ...` (not a portfolio_snapshot `historical_context` write).
-- **Rule Changes:** Emit each as a `[RULE_PROPOSAL]` bullet. It becomes an editable approval card; on Apply it is appended as a numbered amendment under `## Owner-Approved Amendments` in `rules.md`, which supersedes the rule it names. Never claim a proposal is applied.
+- **Rule Changes:** Emit each as a `[RULE_PROPOSAL]` bullet. It becomes an editable approval card; on Apply it is written into the rule it names, or added as a new rule if none fits. Never claim a proposal is applied.
 - **Alert Levels:** Emit each as a `[TRIGGER]` bullet with an exact `$` price; the owner arms it with one click.
 - **Trigger:** Emit at least one `[LESSON]` on every completed review where thesis_integrity != 'Confirmed'.
 - **Feedback Loop:** Research Engine MUST reference the `trade_lessons` index on every session boot to check for new lessons that may invalidate existing theses.

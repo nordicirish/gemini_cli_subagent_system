@@ -1,7 +1,8 @@
-"""Owner-approved self-improvement proposals (lessons & rules.md amendments) and decision-log backfill."""
+"""Owner-approved self-improvement proposals (lessons & trading rule changes) and decision-log backfill."""
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -40,9 +41,9 @@ class TestImprovementStore(unittest.TestCase):
         self.svc = FakeLessonService([{"lesson": "Existing"}])
         self.written = []
 
-        def writer(content):
+        def writer(name, content):
             self.written.append(content)
-            with open(self.rules_path, "w", encoding="utf-8") as f:
+            with open(os.path.join(self.tmp.name, name), "w", encoding="utf-8") as f:
                 f.write(content)
 
         self.store = ip.ImprovementProposalStore(
@@ -72,46 +73,59 @@ class TestImprovementStore(unittest.TestCase):
         with self.assertRaises(ip.ImprovementStateError):
             self.store.apply(p["id"])
 
-    def test_apply_rule_appends_numbered_amendments_section(self):
-        p1 = self.store.stage_rule("MANDATE_52", "Tighten stop to 1% before Tier-1 data.", action="MODIFY", justification="UMAC -7%")
-        r1 = self.store.apply(p1["id"])
-        p2 = self.store.stage_rule("NEW_RULE", "Log every per-ticker decision.")
-        r2 = self.store.apply(p2["id"])
-        self.assertEqual((r1["amendment_id"], r2["amendment_id"]), ("A-1", "A-2"))
-        with open(self.rules_path, encoding="utf-8") as f:
-            rules = f.read()
-        self.assertTrue(rules.startswith("# Rules\n\n## Mandate Registry\n- MANDATE_52: trailing stop.\n"))
-        self.assertEqual(rules.count(ip.AMENDMENTS_HEADING), 1)
-        self.assertIn("### [AMENDMENT A-1] MANDATE_52 (MODIFY)", rules)
-        self.assertIn("Supersedes any conflicting text in MANDATE_52", rules)
-        self.assertIn("- **Justification:** UMAC -7%", rules)
-        self.assertLess(rules.index("A-1]"), rules.index("A-2]"))
+    def _read(self, name):
+        with open(os.path.join(self.tmp.name, name), encoding="utf-8") as f:
+            return f.read()
 
-    def test_amendment_inserted_before_following_section(self):
-        text = f"# R\n\n{ip.AMENDMENTS_HEADING}\nintro\n\n### [AMENDMENT A-4] X (ADD) — owner-approved 2026-01-01\n- **Rule:** old\n\n## Later Section\nbody\n"
-        rec = {"id": "imp-1", "rule_id": "ENH_1", "action": "ADD", "source": "Review Engine"}
-        out = ip.build_rules_with_amendment(text, rec, "new rule", "2026-11-25T00:00:00Z")
-        self.assertIn("A-5] ENH_1", out)
-        self.assertLess(out.index("A-5]"), out.index("## Later Section"))
-        self.assertTrue(out.rstrip().endswith("body"))
+    def test_apply_writes_the_change_into_the_rule_it_names(self):
+        core = '# R\n\n## Risk\n<a name="mandate_48"></a>\n### [MANDATE_48] LOCK\n- **Status:** ACTIVE\n\n## Later\nbody\n'
+        reference = (
+            '<a name="enh_47"></a>\n<a name="enh_47_shield"></a>\n- **[ENH_47 - Shield]**\n  - **Status:** ACTIVE\n'
+            '<a name="enh_245"></a>\n### [ENH_245] OLD\n- **Status:** CONSOLIDATED -> See [#mandate_48](rules.md#mandate_48) (x).\n'
+        )
+        for name, text in (("rules.md", core), ("rules_reference.md", reference)):
+            with open(os.path.join(self.tmp.name, name), "w", encoding="utf-8") as f:
+                f.write(text)
 
-    def test_amendment_gets_anchor_and_amendment_registry_entry(self):
-        text = (
-            f"# R\n\n{ip.AMENDMENT_REGISTRY_HEADING}\nFull text under `{ip.AMENDMENTS_HEADING}`.\n- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n\n"
-            f"## Engine Registry\ntable\n\n{ip.AMENDMENTS_HEADING}\nintro\n\n"
-            '<a name="amendment_a_1"></a>\n### [AMENDMENT A-1] OLD (ADD) — owner-approved 2026-01-01\n- **Rule:** old\n'
+        applied = self.store.apply(self.store.stage_rule("MANDATE_48", "Wait 5 minutes.", action="MODIFY")["id"])
+        self.assertEqual(applied["amendment_id"], "MANDATE_48")
+        self.assertRegex(
+            self._read("rules.md"),
+            r"LOCK\n- \*\*Owner-approved [\d-]+ \(`imp-\w+`\):\*\* Wait 5 minutes\. Replaces any conflicting text in this rule\.\n- \*\*Status",
         )
-        rec = {"id": "imp-2", "rule_id": "MANDATE_52", "action": "MODIFY", "source": "Review Engine"}
-        out = ip.build_rules_with_amendment(text, rec, "tighter stop", "2026-12-03T10:00:00Z")
-        self.assertIn('<a name="amendment_a_2"></a>\n### [AMENDMENT A-2] MANDATE_52 (MODIFY)', out)
-        self.assertIn(
-            "- [A-1](#amendment_a_1): OLD (ADD, 2026-01-01)\n- [A-2](#amendment_a_2): MANDATE_52 (MODIFY, 2026-12-03)\n\n## Engine Registry",
-            out,
-        )
-        # The text goes in the amendments section, not after the registry intro that mentions it.
-        self.assertGreater(out.index("### [AMENDMENT A-2]"), out.index("### [AMENDMENT A-1]"))
-        new_rule =ip.build_rules_with_amendment(out, {"id": "imp-3", "source": "Review Engine"}, "x" * 120, "2026-12-04T00:00:00Z")
-        self.assertIn("- [A-3](#amendment_a_3): " + "x" * 90 + "… (ADD, 2026-12-04)", new_rule)
+        self.assertEqual(self._read("rules_reference.md"), reference)
+
+        self.store.apply(self.store.stage_rule("ENH_47", "Line one.\n## Line two.")["id"])
+        self.assertRegex(self._read("rules_reference.md"), r"Shield\]\*\*\n  - \*\*Owner-approved .*Line one\.\n    ## Line two\.\n  - \*\*Status")
+
+        # A consolidated rule leads to the rule that replaced it.
+        self.store.apply(self.store.stage_rule("ENH_245", "Follow me.")["id"])
+        self.assertIn("Follow me.", self._read("rules.md"))
+        self.assertNotIn("Follow me.", self._read("rules_reference.md"))
+
+    def test_apply_adds_a_registered_rule_when_none_exists(self):
+        with open(self.rules_path, "w", encoding="utf-8") as f:
+            f.write("# R\n\n## Mandate Registry\n- [A-3](#amendment_a_3): GATE\n\n## Execution Protocols\nold\n\n## Later\nbody\n")
+        applied = self.store.apply(self.store.stage_rule("NEW_RULE", "x" * 120, justification="UMAC -7%")["id"])
+        rules = self._read("rules.md")
+        self.assertEqual(applied["amendment_id"], "A-4")
+        self.assertIn("): GATE\n- [A-4](#amendment_a_4): " + "x" * 90 + "…\n\n## Execution Protocols", rules)
+        self.assertIn('old\n\n<a name="amendment_a_4"></a>\n### [A-4] ', rules)
+        self.assertIn("- **Justification:** UMAC -7%\n\n## Later\nbody\n", rules)
+
+    def test_every_real_rule_can_take_a_change(self):
+        texts = {}
+        for name in ("rules.md", "rules_reference.md"):
+            with open(os.path.join(ROOT, "gem_trading_rules", name), encoding="utf-8") as f:
+                texts[name] = f.read()
+        rec = {"id": "imp-1", "action": "ADD"}
+        ids = set(re.findall(r"^- \[((?:ENH|MANDATE|L|A)[-_][^\]]+)\]\(", texts["rules.md"], re.MULTILINE))
+        self.assertGreater(len(ids), 150)
+        for rule_id in sorted(ids):
+            with self.subTest(rule=rule_id):
+                name, content, changed = ip.merge_rule_change(texts, {**rec, "rule_id": rule_id}, "probe", "2026-12-04T00:00:00Z")
+                self.assertEqual(changed, rule_id)
+                self.assertEqual(content.count("\n"), texts[name].count("\n") + 1)
 
     def test_agents_cannot_apply_and_discard_writes_nothing(self):
         p = self.store.stage_rule("ENH_9", "Rule text")
@@ -123,22 +137,22 @@ class TestImprovementStore(unittest.TestCase):
         with self.assertRaises(ip.ImprovementNotFoundError):
             self.store.discard("imp-missing")
 
-    def test_real_rules_path_goes_through_owner_approval_guard(self):
-        # No rules_writer: must grant a one-time approval bound to the exact content, then call update_rules.
-        store = ip.ImprovementProposalStore(store_path=os.path.join(self.tmp.name, "i2.json"), rules_path=self.rules_path)
-        p = store.stage_rule("ENH_2", "Guarded rule")
-        calls = {}
+    def test_both_rule_files_go_through_the_owner_approval_guard(self):
+        # Real guard, fake disk write: each approval covers one write of exactly that file and content.
         import tools
-        from tool_registry import GLOBAL_OWNER_APPROVAL
 
-        def fake_update_rules(content):
-            ok, reason = GLOBAL_OWNER_APPROVAL.verify_or_prompt("update_rules", self.rules_path, content)
-            calls["approved"] = ok
-            return "ok"
-
-        with patch.object(tools, "update_rules", side_effect=fake_update_rules):
-            store.apply(p["id"])
-        self.assertTrue(calls["approved"])
+        store = ip.ImprovementProposalStore(store_path=os.path.join(self.tmp.name, "i2.json"))
+        for rule_id, name in (("MANDATE_48", "rules.md"), ("ENH_117", "rules_reference.md")):
+            with self.subTest(file=name), patch.object(tools, "atomic_write_text") as write:
+                store.apply(store.stage_rule(rule_id, f"Guarded change to {rule_id}")["id"])
+                path, content = write.call_args.args
+                self.assertEqual(path, os.path.join("gem_trading_rules", name))
+                self.assertIn(f"Guarded change to {rule_id}", content)
+                with self.assertRaises(PermissionError):
+                    tools.write_rule_file(name, content)
+                write.assert_called_once()
+        with self.assertRaises(ValueError):
+            tools.write_rule_file("../config.json", "x")
 
 
 class TestRuleProposalParsing(unittest.TestCase):

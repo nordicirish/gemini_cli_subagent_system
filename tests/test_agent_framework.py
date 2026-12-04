@@ -873,12 +873,11 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         for required in (
             "## Enh Xx Registry",
             "## Mandate Registry",
-            "## Amendment Registry",
             "## Engine Registry",
             "## System Thresholds",
             "## Global Logic Gates",
             "## Risk & Liquidity Parameters",
-            "## Owner-Approved Amendments",
+            "RATES_CREDIT_STRESS_GATE",
             "GLOBAL_ALPHA_FRICTION_HURDLE",
             "VOLATILITY_REGIME_TELEMETRY",
         ):

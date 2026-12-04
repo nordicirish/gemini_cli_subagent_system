@@ -244,7 +244,7 @@ def lookup_rule(rule_id: str) -> str:
     Returns the verbatim text of one trading rule by its registry ID (e.g. MANDATE_48, ENH_117,
     L-251, A-3). The prompt carries only the core rules; use this to read any rule listed in the
     registries at the top of rules.md whose full text lives in rules_reference.md. Read-only, local,
-    bounded to ~4,000 characters. Owner-Approved Amendments in rules.md take precedence.
+    bounded to ~4,000 characters.
     """
     try:
         try:
@@ -408,15 +408,22 @@ def update_rules(rules_md_content: str) -> str:
     MANDATORY: Requires explicit human owner confirmation bound to this operation and content (Stage 1.1 R2 & R3).
     Agents cannot supply an approval token to self-authorize this call.
     """
-    target_path = os.path.join("gem_trading_rules", "rules.md")
+    write_rule_file("rules.md", rules_md_content)
+    return "Rules.md updated successfully."
+
+
+def write_rule_file(file_name: str, content: str) -> None:
+    """Writes one trading rules file; needs owner approval bound to that file and content. Not an agent tool."""
+    if file_name not in ("rules.md", "rules_reference.md"):
+        raise ValueError(f"Not a trading rules file: {file_name}")
+    target_path = os.path.join("gem_trading_rules", file_name)
     authorize_financial_mutation(
         operation_name="update_rules",
         target_resource=target_path,
-        payload=rules_md_content,
+        payload=content,
         requires_owner_approval=True,
     )
-    atomic_write_text(target_path, rules_md_content)
-    return "Rules.md updated successfully."
+    atomic_write_text(target_path, content)
 
 
 def get_market_data() -> str:

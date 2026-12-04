@@ -129,7 +129,7 @@ def lookup_rule(rule_id: str, base_dir: Optional[str] = None, max_chars: int = M
         if anchor in index.anchors:
             name, body = _rule_text(index, anchor)
             title = index.titles.get(anchor, anchor.upper())
-            header = f"RULE {title} — source: {RULES_DIR}/{name} (verbatim; Owner-Approved Amendments in rules.md take precedence)"
+            header = f"RULE {title} — source: {RULES_DIR}/{name} (verbatim)"
             if len(body) > max_chars:
                 body = body[:max_chars].rstrip() + f"\n…[truncated: {len(body) - max_chars} more characters]"
             return f"{header}\n{body}"
