@@ -13,7 +13,7 @@
 ## Evidence
 - **Precomputed first:** When a `REVIEW_EVIDENCE` block is supplied, its numbers are computed deterministically by Python (`decision_backtester.py`). Use them as-is; never recompute or invent outcomes.
   - `data_quality`: how many decision_log rows exist and how many could be scored against price history.
-  - `backtest_summary` / `backtest_entries`: realized 1D/3D/5D forward returns, max favorable/adverse excursion (MAE) and directional hit per decision. HOLD/BUY/ADD hits when the 5D return is positive; TRIM/SELL/AVOID hits when it is negative.
+  - `backtest_summary` / `backtest_entries`: realized 1D/3D/5D forward returns, max favorable/adverse excursion (MAE) and hit per decision. Only decisions with five full sessions behind them are scored; `pending_count` is how many are still waiting. HOLD/BUY/ADD hits when the stock beat SPY over those sessions (`vs_spy_5d_pct` above 0); TRIM/SELL/AVOID hits when it lagged SPY (below 0).
   - `trade_lessons_registry`: the most recent codified lessons.
 - **Tools (read-only):** `read_decision_log`, `run_decision_backtest`, `read_trade_lessons` only when the evidence is missing something you need.
 - **Evidence Gate:** With fewer than 5 scored decisions, open the Alerts section with a `[WARNING]` stating the sample size, keep conclusions provisional, and recommend better decision capture rather than over-fitting rules to a tiny sample.

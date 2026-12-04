@@ -105,6 +105,17 @@ def _scored(rows):
     return [{"agreement_score_sa": 0.8, **row} for row in rows]
 
 
+def _bars(closes, end="2026-11-30"):
+    """Daily bars for consecutive business days ending on `end`."""
+    return pd.DataFrame({"Close": closes}, index=pd.bdate_range(end=end, periods=len(closes), tz="America/New_York"))
+
+
+def _provider(hist, spy_closes=None):
+    """Serves `hist` for UMAC, and SPY on the same dates (flat unless closes are given)."""
+    spy = pd.DataFrame({"Close": spy_closes or [100.0] * len(hist)}, index=hist.index)
+    return {"UMAC": hist, "SPY": spy}.get
+
+
 class TestBacktesterAndSecEdgar(unittest.TestCase):
     def test_decision_backtester_computes_forward_returns_and_hit_rate(self):
         idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
@@ -121,7 +132,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0},
             {"date": "2026-11-02", "ticker": "UMAC", "action": "TRIM", "price": 10.0},
         ]
-        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None)
+        res = backtest_decision_log(_scored(log), history_provider=_provider(hist))
         self.assertEqual(res["evaluated_count"], 2)
         self.assertAlmostEqual(res["hit_rate_pct"], 50.0, places=1)
         self.assertAlmostEqual(res["entries"][0]["ret_1d_pct"], 5.0, places=2)
@@ -144,10 +155,51 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
                 ],
             },
         ]
-        nested_res = backtest_decision_log(nested_log, history_provider=lambda s: hist if s == "UMAC" else None)
+        nested_res = backtest_decision_log(nested_log, history_provider=_provider(hist))
         self.assertEqual(nested_res["total_logged"], 1)
         self.assertEqual(nested_res["evaluated_count"], 1)
         self.assertAlmostEqual(nested_res["entries"][0]["agreement_score_sa"], 0.91, places=2)
+
+    def test_backtest_hits_are_measured_against_spy(self):
+        hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5])  # +5%
+        day = hist.index[0].strftime("%Y-%m-%d")
+        log = _scored([
+            {"date": day, "ticker": "UMAC", "action": "HOLD", "price": 10.0},
+            {"date": day, "ticker": "UMAC", "action": "TRIM", "price": 10.0},
+        ])
+        for spy_end, hits in ((108.0, {"HOLD": False, "TRIM": True}), (102.0, {"HOLD": True, "TRIM": False})):
+            with self.subTest(spy_end=spy_end):
+                res = backtest_decision_log(log, history_provider=_provider(hist, [100.0] * 5 + [spy_end]))
+                self.assertEqual({e["action"]: e["hit"] for e in res["entries"]}, hits)
+                self.assertAlmostEqual(res["avg_vs_spy_5d_pct"], 5.0 - (spy_end - 100.0), places=2)
+
+        no_spy = backtest_decision_log(log, history_provider=lambda s: hist if s == "UMAC" else None)
+        self.assertEqual((no_spy["evaluated_count"], no_spy["pending_count"]), (0, 2))
+        self.assertIsNone(no_spy["hit_rate_pct"])
+
+        # Logged on a Saturday at Friday's price: SPY also starts from Friday's close.
+        weekend = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6], end="2026-11-30")  # Fri 20 Nov to Mon 30 Nov
+        res = backtest_decision_log(
+            _scored([{"date": "2026-11-21", "ticker": "UMAC", "action": "HOLD", "price": 10.0}]),
+            history_provider=_provider(weekend, [100.0] + [110.0] * 6),
+        )
+        self.assertAlmostEqual(res["entries"][0]["spy_ret_5d_pct"], 10.0, places=2)
+
+    def test_backtest_waits_for_five_closed_sessions(self):
+        hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6])
+        days = [ts.strftime("%Y-%m-%d") for ts in hist.index]
+        log = _scored([{"date": d, "ticker": "UMAC", "action": "HOLD"} for d in days])
+        # Decisions still waiting do not use up the limit.
+        res = backtest_decision_log(log, history_provider=_provider(hist), max_entries=2)
+        self.assertEqual([e["date"] for e in res["entries"]], days[:2])
+        self.assertEqual(res["pending_count"], 5)
+
+        # The fifth session is today's, whose price can still move.
+        today = pd.Timestamp.now(tz="America/New_York").normalize()
+        live = pd.DataFrame({"Close": [10.0] * 5 + [11.0]}, index=[today - pd.Timedelta(days=n) for n in range(5, -1, -1)])
+        log = _scored([{"date": live.index[0].strftime("%Y-%m-%d"), "ticker": "UMAC", "action": "HOLD"}])
+        res = backtest_decision_log(log, history_provider=_provider(live))
+        self.assertEqual((res["evaluated_count"], res["pending_count"]), (0, 1))
 
     def test_amendment_a1_dedupes_and_excludes_simultaneous_conflicts(self):
         idx = pd.to_datetime(["2026-11-27", "2026-11-28", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], utc=True)
@@ -163,7 +215,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             # A different action from a separate turn the same day is a real change of mind -> kept.
             {"session_id": "turn-E", "ticker": "UMAC", "action_proposed": "TRIM", "timestamp": "2026-11-27T20:30:00+00:00", "price": 9.6},
         ]
-        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None)
+        res = backtest_decision_log(_scored(log), history_provider=_provider(hist))
         self.assertEqual(res["total_logged"], 6)
         self.assertEqual(res["conflicts_excluded"], 1)
         self.assertEqual(res["conflicting_sessions"][0]["actions"], ["HOLD", "TRIM"])
@@ -209,8 +261,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
                 self.assertIsNone(extract_agreement_score(bad_payload, text))
 
     def test_amendment_a4_backtest_skips_rows_without_an_agreement_score(self):
-        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04"], utc=True)
-        hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0]}, index=idx)
+        hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0], end="2026-11-09")
         log = [
             {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 9.0, "votes": {}},
             {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0, "votes": {"agreement_score_sa": 0.8}},
@@ -232,22 +283,20 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual([r["votes"]["agreement_score_basis"] for r in logged], ["estimate", "estimate"])
 
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
-        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
-        hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0, 10.8, 11.5, 12.0]}, index=idx)
+        hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0, 12.1], end="2026-11-10")
         # SQLite shape, newest-first; price only lives in votes.
         log = [
             {"ticker": "UMAC", "action_proposed": "TRIM", "votes": {"price": 10.5}, "timestamp": "2026-11-03T15:00:00+00:00"},
             {"ticker": "SESSION", "action_proposed": "HOLD", "votes": {}, "timestamp": "2026-11-03T14:00:00+00:00"},
             {"ticker": "UMAC", "action_proposed": "BUY", "votes": {"price": 10.0}, "timestamp": "2026-11-02T15:00:00+00:00"},
         ]
-        res = backtest_decision_log(_scored(log), history_provider=lambda s: hist if s == "UMAC" else None, max_entries=1)
+        res = backtest_decision_log(_scored(log), history_provider=_provider(hist), max_entries=1)
         self.assertEqual(res["evaluated_count"], 1)
         self.assertEqual(res["entries"][0]["action"], "TRIM")  # the most recent decision, not the oldest
         self.assertAlmostEqual(res["entries"][0]["entry_price"], 10.5, places=4)
 
     def test_backtester_ignores_transcript_blobs_without_a_ticker(self):
-        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04"], utc=True)
-        hist = pd.DataFrame({"Close": [10.0, 10.5, 11.0]}, index=idx)
+        hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0], end="2026-11-09")
         blob = "### 🏁 Final Council Decision\n\n**HOLD**\n\nRKLB leads; trim tranche armed at $72. " * 3
         log = [
             {"ticker": None, "action_proposed": blob, "timestamp": "2026-11-02T00:00:00Z"},
@@ -255,7 +304,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         ]
         seen = []
         res = backtest_decision_log(_scored(log), history_provider=lambda s: seen.append(s) or hist)
-        self.assertEqual(seen, ["RCAT"])  # the blob never yields a pseudo-ticker like "HOLD"
+        self.assertEqual(seen, ["RCAT", "SPY"])  # the blob never yields a pseudo-ticker like "HOLD"
         self.assertEqual(res["entries"][0]["action"], "TRIM")
 
     def test_extract_chat_recommendations_parses_actionable_section_only(self):

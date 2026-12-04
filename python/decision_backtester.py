@@ -2,19 +2,25 @@
 
 Evaluates historical decision_log entries against cached/provided OHLCV daily
 bars to quantify realized 1d/3d/5d forward returns, max favorable/adverse
-excursion (MAE), and directional hit rates without burning LLM tokens.
+excursion (MAE), and hit rates against SPY without burning LLM tokens. A decision
+is scored only once five full sessions have closed after it.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from bisect import bisect_right
+from datetime import date, datetime
 import json
 import math
 import re
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
+BENCHMARK_TICKER = "SPY"
+HOLDING_SESSIONS = 5
+_NY_TZ = ZoneInfo("America/New_York")
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
 _NON_TICKER_LABELS = {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}
@@ -352,18 +358,46 @@ def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
     return None
 
 
+def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
+    """Oldest-first daily bars with a final close, and their dates. Today's bar (New York) may still move."""
+    if hist_df is None or getattr(hist_df, "empty", True) or "Close" not in hist_df.columns:
+        return None
+    try:
+        df = hist_df[hist_df["Close"] > 0].sort_index()
+        today = datetime.now(_NY_TZ).date()
+        df = df[[ts.date() < today for ts in df.index]]
+        return (df, [ts.date() for ts in df.index]) if len(df) else None
+    except Exception:
+        return None
+
+
+def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, end: date) -> Optional[float]:
+    """Benchmark return between its last closes on or before each date; None unless its bars cover both."""
+    if bars is None:
+        return None
+    df, dates = bars
+    if dates[0] > start or dates[-1] < end:
+        return None
+    first = float(df["Close"].iloc[bisect_right(dates, start) - 1])
+    last = float(df["Close"].iloc[bisect_right(dates, end) - 1])
+    return (last / first - 1.0) * 100.0
+
+
 def backtest_decision_log(
     decision_log: List[Dict[str, Any]],
     history_provider: Optional[Callable[[str], Any]] = None,
     max_entries: int = 25,
 ) -> Dict[str, Any]:
-    """Evaluates decision_log entries against forward historical OHLCV bars."""
+    """Evaluates decision_log entries against forward historical OHLCV bars.
+
+    ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
+    prices for those sessions, are not complete.
+    """
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
     # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
     # deduping, so they cannot replace a scored row for the same ticker and day.
     entries_list = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
-    # Adapters differ in order (SQLite lists newest-first); sort oldest-first so the
-    # max_entries tail below is always the most recent decisions.
+    # Adapters differ in order (SQLite lists newest-first); sort oldest-first, as deduping expects.
     entries_list.sort(
         key=lambda e: _parse_entry_date(e.get("date") or e.get("timestamp") or e.get("timestamp_utc")) or datetime.min
     )
@@ -373,44 +407,35 @@ def backtest_decision_log(
     entries_list, duplicates_removed, conflicting_sessions = dedupe_decision_entries(entries_list)
     provider = history_provider or _default_history_provider
 
+    bars_by_symbol: Dict[str, Optional[Tuple[Any, List[date]]]] = {}
+
+    def final_bars(symbol: str) -> Optional[Tuple[Any, List[date]]]:
+        if symbol not in bars_by_symbol:
+            bars_by_symbol[symbol] = _final_bars(provider(symbol))
+        return bars_by_symbol[symbol]
+
     evaluated: List[Dict[str, Any]] = []
     by_action: Dict[str, Dict[str, Any]] = {}
+    pending = 0
+    limit = max(1, int(max_entries or 25))
 
-    recent = entries_list[-max(1, int(max_entries or 25)):]
-    for item in recent:
-        if not isinstance(item, dict):
-            continue
+    # Newest first, so decisions still waiting for their sessions do not use up the limit.
+    for item in reversed(entries_list):
+        if len(evaluated) >= limit:
+            break
         ticker = _extract_ticker_from_entry(item)
         if not ticker:
             continue
-        hist_df = provider(ticker)
-        if hist_df is None or getattr(hist_df, "empty", True):
+        bars = final_bars(ticker)
+        if bars is None:
             continue
-        if "Close" not in hist_df.columns:
-            continue
+        df, bar_dates = bars
 
         target_dt = _parse_entry_date(item.get("date") or item.get("timestamp") or item.get("timestamp_utc"))
-        try:
-            df = hist_df.sort_index()
-            idx_dates = [ts.tz_convert(None) if getattr(ts, "tzinfo", None) is not None else ts for ts in df.index]
-        except Exception:
-            continue
-
-        start_pos: Optional[int] = None
-        if target_dt is not None:
-            t_date = target_dt.date()
-            for idx_i, idx_ts in enumerate(idx_dates):
-                try:
-                    bar_date = idx_ts.date()
-                except Exception:
-                    continue
-                if bar_date >= t_date:
-                    start_pos = idx_i
-                    break
-        elif len(df) >= 2:
-            start_pos = 0
-
-        if start_pos is None or start_pos >= len(df):
+        decision_date = target_dt.date() if target_dt is not None else bar_dates[0]
+        start_pos = next((i for i, d in enumerate(bar_dates) if d >= decision_date), None)
+        if start_pos is None or start_pos + HOLDING_SESSIONS >= len(df):
+            pending += 1
             continue
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
@@ -418,18 +443,23 @@ def backtest_decision_log(
             item.get("price") or item.get("price_at_eval") or item.get("entry_price") or votes.get("price")
         )
         entry_close = _safe_float(df.iloc[start_pos]["Close"])
-        entry_price = logged_price if (logged_price and logged_price > 0) else entry_close
+        has_logged_price = bool(logged_price and logged_price > 0)
+        entry_price = logged_price if has_logged_price else entry_close
         if not entry_price or entry_price <= 0:
             continue
 
-        fwd = df.iloc[start_pos + 1 : start_pos + 6]
-        if fwd.empty:
+        # A logged price dates from the decision itself, so SPY is measured from that day too.
+        spy_ret_5d = _benchmark_return_pct(
+            final_bars(BENCHMARK_TICKER),
+            decision_date if has_logged_price else bar_dates[start_pos],
+            bar_dates[start_pos + HOLDING_SESSIONS],
+        )
+        if spy_ret_5d is None:
+            pending += 1
             continue
 
-        closes = [_safe_float(x) for x in fwd["Close"].tolist()]
-        closes = [c for c in closes if c is not None]
-        if not closes:
-            continue
+        fwd = df.iloc[start_pos + 1 : start_pos + 1 + HOLDING_SESSIONS]
+        closes = [float(x) for x in fwd["Close"].tolist()]
 
         highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
         lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
@@ -437,16 +467,14 @@ def backtest_decision_log(
         valid_lows = [lo for lo in lows if lo is not None] or closes
 
         ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
-        ret_3d = round(((closes[min(2, len(closes) - 1)] - entry_price) / entry_price) * 100.0, 2)
+        ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
         ret_5d = round(((closes[-1] - entry_price) / entry_price) * 100.0, 2)
         mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
         mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
 
         action = _extract_action_from_entry(item)
-        if action in DEFENSIVE_ACTIONS:
-            hit = ret_5d < 0.0
-        else:
-            hit = ret_5d > 0.0
+        vs_spy_5d = round(ret_5d - spy_ret_5d, 2)
+        hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
 
         row_res = {
             "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
@@ -454,29 +482,35 @@ def backtest_decision_log(
             "action": action,
             "entry_price": round(entry_price, 4),
             "agreement_score_sa": round(_entry_agreement_score(item), 4),
-            "bars_evaluated": len(closes),
             "ret_1d_pct": ret_1d,
             "ret_3d_pct": ret_3d,
             "ret_5d_pct": ret_5d,
+            "spy_ret_5d_pct": round(spy_ret_5d, 2),
+            "vs_spy_5d_pct": vs_spy_5d,
             "max_favorable_pct": mfe,
             "max_adverse_pct": mae,
             "hit": hit,
         }
         evaluated.append(row_res)
 
-        bucket = by_action.setdefault(action, {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_mae_pct": 0.0})
+        bucket = by_action.setdefault(
+            action, {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_vs_spy_pct": 0.0, "sum_mae_pct": 0.0}
+        )
         bucket["count"] += 1
         if hit:
             bucket["hits"] += 1
         bucket["sum_5d_pct"] += ret_5d
+        bucket["sum_vs_spy_pct"] += vs_spy_5d
         bucket["sum_mae_pct"] += mae
 
+    evaluated.reverse()  # back to oldest first
     n = len(evaluated)
     by_action_summary = {
         act: {
             "count": b["count"],
             "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
             "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+            "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
             "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
         }
         for act, b in by_action.items()
@@ -488,9 +522,11 @@ def backtest_decision_log(
         "conflicting_sessions": conflicting_sessions,
         "conflicts_excluded": sum(1 for _ in conflicting_sessions),
         "evaluated_count": n,
+        "pending_count": pending,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
         "by_action": by_action_summary,
         "entries": evaluated,

@@ -4,7 +4,7 @@ You are auditing the Council's OWN past recommendations. This is NOT a market tu
 
 The REVIEW_EVIDENCE JSON below is precomputed deterministically by Python:
 - data_quality: how many decision_log rows exist and how many could actually be scored.
-- backtest_summary / backtest_entries: realized 1D/3D/5D forward returns, max favorable/adverse excursion (MAE) and directional hit per logged decision. A HOLD/BUY/ADD "hits" when the 5D return is positive; a TRIM/SELL/AVOID "hits" when it is negative.
+- backtest_summary / backtest_entries: realized 1D/3D/5D forward returns, max favorable/adverse excursion (MAE) and hit per logged decision. Only decisions with five full sessions behind them are scored; pending_count is how many are still waiting. A HOLD/BUY/ADD "hits" when the stock beat SPY over those sessions (vs_spy_5d_pct above 0); a TRIM/SELL/AVOID "hits" when it lagged SPY (below 0).
 - trade_lessons_registry: the most recent codified lessons.
 Use these numbers as-is. Do not recompute or invent outcomes. You may call read_decision_log, run_decision_backtest or read_trade_lessons only if the evidence is missing something you need.
 
@@ -24,7 +24,7 @@ Failure patterns, calibration drift, repeated MAE breaches, data gaps. Prefix ea
 - [RULE_PROPOSAL] RULE_ID — ADD: <exact rule text>. Justification: <evidence rows>. Always name the existing rule the change belongs in as RULE_ID (e.g. MANDATE_52 or ENH_259), because that rule is then rewritten in full to include the change. Use ADD to extend it, MODIFY to change what it says, and NEW_RULE only when no existing rule covers the topic. Keep each proposal on one line. Each one becomes an approval card for the owner, who may edit it before applying, so never claim it is applied.
 
 ### 📊 Scorecard
-A compact table by action: count, hit rate %, avg 5D return %, avg MAE %. Then the 3 worst outcomes by 5D return with date, ticker, action, entry price.
+A compact table by action: count, hit rate %, avg 5D return %, avg 5D return vs SPY %, avg MAE %. Then the 3 worst outcomes by 5D return with date, ticker, action, entry price.
 
 ### 🔬 Forensic Notes
 Brief attribution (Thesis Execution / Technical Variance / Macro Shock) for the worst outcomes, then a 1-2 sentence [Self-Critique] of your own review logic.

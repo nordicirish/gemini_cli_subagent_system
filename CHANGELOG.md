@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Decision scores wait five full days and compare with SPY
+- A decision is scored only after five full trading days. Newer ones were scored on as little as one day and labelled as five-day results.
+- A hold or buy now counts as a hit when the stock beats SPY, and a trim or sell when it lags SPY.
+
 ### Change: Approved rule changes go into the rules themselves
 - **Apply and push** now replaces the rule a change names with a full new version, in either rules file. It adds a new rule only when no existing rule fits.
 - The approval card shows the current rule next to the new text. Applying is refused if the rule has changed since the proposal was written.
