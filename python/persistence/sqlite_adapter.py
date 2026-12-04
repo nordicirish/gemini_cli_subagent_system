@@ -1125,7 +1125,7 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
     # -----------------------------------------------------------------------
 
     def get_decision_log(self) -> List[Dict[str, Any]]:
-        """Reads decision records from decision_log table."""
+        """Reads the latest decision records from decision_log table, oldest first like the JSON adapter."""
         try:
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:
                 recs = uow.decision_log.list_decisions(limit=300)
@@ -1139,7 +1139,7 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
                         "transcript_text": r.transcript_text,
                         "timestamp": r.timestamp_utc,
                     }
-                    for r in recs
+                    for r in reversed(recs)
                 ]
         except Exception as e:
             raise PersistenceError(f"Failed to read decision log from SQLite: {e}") from e
