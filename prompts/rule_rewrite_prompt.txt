@@ -1,0 +1,14 @@
+<items>
+{items}
+</items>
+
+Each item above holds one trading rule and a requested change. Rewrite each rule so that it includes its change.
+
+- Keep the first line exactly as it is.
+- Make only the requested change. Keep every other threshold, number, exception, rule ID and link exactly as written, and keep the formatting and indentation.
+- Rewrite the sentences the change affects, so the rule reads as one current rule with no contradictions. Do not add a note about what changed.
+
+Return only the rewritten rules, each one in full, in this form:
+<rule id="1">
+full text of the rule
+</rule>

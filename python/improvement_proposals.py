@@ -6,8 +6,8 @@ Agents never change their own lessons or rules directly:
   * ``[RULE_PROPOSAL]`` lines in a Review Log reply are staged as ``rule`` proposals.
 
 Nothing is written until the owner clicks Apply in the UI (optionally after editing the text).
-Applying a lesson appends it to the trade_lessons registry. Applying a rule writes it into
-the rule it names (or adds a new rule) in gem_trading_rules/ through ``tools.write_rule_file``, bound to a one-time owner approval for that exact content.
+Applying a lesson appends it to the trade_lessons registry. Applying a rule replaces the
+rule it names with the approved full text (or adds a new rule) in gem_trading_rules/ through ``tools.write_rule_file``, bound to a one-time owner approval for that exact content.
 
 Proposals persist in context/improvement_proposals.json so they survive server restarts.
 """
@@ -43,9 +43,11 @@ REFERENCE_RULES_FILE = "rules_reference.md"
 REGISTRY_HEADING = "## Mandate Registry"
 NEW_RULES_HEADING = "## Execution Protocols"
 MAX_TEXT_CHARS = 2000
+MAX_RULE_CHARS = 8000
 MAX_STORED_RECORDS = 200
 DEFAULT_STORE_PATH = os.path.join("context", "improvement_proposals.json")
 DEFAULT_RULES_PATH = os.path.join("gem_trading_rules", "rules.md")
+REWRITE_PROMPT_PATH = os.path.join("prompts", "rule_rewrite_prompt.txt")
 
 _RULE_ID_RE = re.compile(r"^(?:MANDATE|ENH|L)[-_ ]?[A-Z0-9_]+$|^[A-Z][A-Z0-9_\-]{2,40}$")
 
@@ -70,12 +72,12 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip().lower()
 
 
-def _clean_text(text: Any) -> str:
+def _clean_text(text: Any, limit: int = MAX_TEXT_CHARS) -> str:
     cleaned = str(text or "").replace("\r\n", "\n").strip()
     if not cleaned:
         raise ImprovementValidationError("Proposal text cannot be empty.")
-    if len(cleaned) > MAX_TEXT_CHARS:
-        raise ImprovementValidationError(f"Proposal text must be at most {MAX_TEXT_CHARS} characters.")
+    if len(cleaned) > limit:
+        raise ImprovementValidationError(f"Proposal text must be at most {limit} characters.")
     return cleaned
 
 
@@ -134,22 +136,72 @@ def extract_rule_proposals(response_text: str) -> List[Dict[str, str]]:
     return found
 
 
-def _find_rule_title(texts: Dict[str, str], rule_id: str) -> Optional[Tuple[str, int, int]]:
-    """Returns (file name, start, end) of a rule's title line; a consolidated rule leads to its replacement."""
+def _rule_at_start(text: str) -> str:
+    """The rule that text starts with, up to the next rule, heading or divider."""
+    title, *rest = text.split("\n")
+    heading = re.match(r"#+ ", title)
+    lines = [title]
+    for line in rest:
+        if line.lstrip().startswith("<a name="):
+            break
+        if heading:
+            sub = re.match(r"#+ ", line)
+            if (sub and len(sub.group(0)) <= len(heading.group(0))) or line.strip() == "---":
+                break
+        elif line.strip() and not line[0].isspace():
+            break
+        lines.append(line)
+    return "\n".join(lines).rstrip()
+
+
+def find_rule(texts: Dict[str, str], rule_id: str) -> Optional[Tuple[str, int, str]]:
+    """Returns (file name, offset, rule text); a consolidated rule leads to its replacement."""
     anchors = _candidate_anchors(rule_id)
     for _ in range(3):
         for anchor, (name, text) in itertools.product(anchors, texts.items()):
-            m = re.search(rf'<a name="{re.escape(anchor)}"></a>(?:\s*<a name="[^"]+"></a>)*\s*(\S.*)', text)
+            m = re.search(rf'<a name="{re.escape(anchor)}"></a>(?:\s*<a name="[^"]+"></a>)*\s*(?=\S)', text)
             if m:
                 break
         else:
             return None
-        body = re.split(r"<a name=|^## ", text[m.end():], maxsplit=1, flags=re.MULTILINE)[0]
-        moved = re.search(r"CONSOLIDATED -> See \[[^\]]*\]\([\w.]*#([^)\s]+)\)", body)
+        rule = _rule_at_start(text[m.end():])
+        moved = re.search(r"CONSOLIDATED -> See \[[^\]]*\]\([\w.]*#([^)\s]+)\)", rule)
         if not moved:
-            return name, text.rfind("\n", 0, m.start(1)) + 1, m.end(1)
+            return name, m.end(), rule
         anchors = [moved.group(1)]
     return None
+
+
+def check_rewrite(current: str, new: str) -> None:
+    """Rejects a rewrite that changes nothing, renames the rule or would spill into the rules around it."""
+    if new == current:
+        raise ImprovementValidationError("The new text is the same as the current rule.")
+    if new.split("\n")[0].rstrip() != current.split("\n")[0].rstrip():
+        raise ImprovementValidationError("Keep the rule's first line as it is.")
+    if _rule_at_start(new) != new:
+        raise ImprovementValidationError("The new text must stay one rule, without new headings, dividers or rules.")
+
+
+def draft_rewrites(items: List[Dict[str, Any]], generate: Callable[[str], str]) -> List[str]:
+    """Full new text for each item's rule. Keeps the current text where the model's draft is missing or unusable."""
+    with open(REWRITE_PROMPT_PATH, "r", encoding="utf-8") as f:
+        template = f.read()
+    blocks = [
+        f'<item id="{n}">\n<current_rule>\n{item["current_text"]}\n</current_rule>\n'
+        f'<requested_change>\n{item["change"]}\n</requested_change>\n</item>'
+        for n, item in enumerate(items, start=1)
+    ]
+    reply = generate(template.replace("{items}", "\n".join(blocks))).replace("\r\n", "\n")
+    drafts = dict(re.findall(r'<rule id="(\d+)">\s*\n(.*?)\n\s*</rule>', reply, re.DOTALL))
+    texts = []
+    for n, item in enumerate(items, start=1):
+        draft = drafts.get(str(n), "").strip()
+        try:
+            check_rewrite(item["current_text"], draft)
+            texts.append(_clean_text(draft, MAX_RULE_CHARS))
+        except ImprovementValidationError:
+            texts.append(item["current_text"])
+    return texts
 
 
 def _append_to_section(text: str, heading: str, block: str) -> str:
@@ -162,21 +214,19 @@ def _append_to_section(text: str, heading: str, block: str) -> str:
 
 
 def merge_rule_change(texts: Dict[str, str], record: Dict[str, Any], text: str, approved_at: str) -> Tuple[str, str, str]:
-    """Writes an approved change into the rule it names, or adds a new rule if there is none.
+    """Replaces the rule an approved change names, or adds a new rule if there is none.
 
     texts maps rule file names to their content. Returns (changed file, its new content, rule id).
     """
     rule_id = record.get("rule_id") or "NEW_RULE"
-    found = _find_rule_title(texts, rule_id)
-    if found:
-        name, start, end = found
-        title = texts[name][start:end]
-        bullet = re.match(r"\s*[-*]\s+", title)
-        indent = " " * (len(bullet.group(0)) if bullet else 0)
-        body = text.replace("\n", f"\n{indent}  ")
-        replaces = " Replaces any conflicting text in this rule." if record.get("action") == "MODIFY" else ""
-        line = f"{indent}- **Owner-approved {approved_at[:10]} (`{record['id']}`):** {body}{replaces}"
-        return name, f"{texts[name][:end]}\n{line}{texts[name][end:]}", rule_id
+    found = find_rule(texts, rule_id)
+    current = record.get("current_text")
+    if found or current:
+        if not found or found[2] != current:
+            raise ImprovementStateError("This rule has changed since the proposal was written. Run Review Log again.")
+        check_rewrite(current, text)
+        name, start, _ = found
+        return name, texts[name][:start] + text + texts[name][start + len(current):], rule_id
 
     core = texts[CORE_RULES_FILE]
     number = max([int(n) for t in texts.values() for n in re.findall(r"\bA-(\d+)\b", t)] or [0]) + 1
@@ -247,21 +297,23 @@ class ImprovementProposalStore:
 
     def _stage(self, record: Dict[str, Any]) -> Dict[str, Any]:
         def _fn(items: List[Dict[str, Any]]) -> Dict[str, Any]:
-            key = (record["kind"], _norm(record["text"]))
+            key = (record["kind"], _norm(record["text"]), _norm(record.get("change")))
             for existing in items:
-                if existing.get("status") == STATUS_PENDING and (existing.get("kind"), _norm(existing.get("text"))) == key:
+                if existing.get("status") == STATUS_PENDING and (
+                    existing.get("kind"), _norm(existing.get("text")), _norm(existing.get("change"))
+                ) == key:
                     return dict(existing)
             items.append(record)
             return dict(record)
 
         return self._mutate(_fn)
 
-    def _base_record(self, kind: str, text: str, source: str, turn_id: Optional[str]) -> Dict[str, Any]:
+    def _base_record(self, kind: str, text: str, source: str, turn_id: Optional[str], limit: int = MAX_TEXT_CHARS) -> Dict[str, Any]:
         return {
             "id": f"imp-{uuid.uuid4().hex[:12]}",
             "kind": kind,
             "status": STATUS_PENDING,
-            "text": _clean_text(text),
+            "text": _clean_text(text, limit),
             "source": str(source or "Agent")[:64],
             "turn_id": turn_id or self.current_turn_id,
             "created_at": _utc_now_iso(),
@@ -281,12 +333,41 @@ class ImprovementProposalStore:
         justification: str = "",
         source: str = "Review Engine",
         turn_id: Optional[str] = None,
+        current_text: Optional[str] = None,
+        change: str = "",
     ) -> Dict[str, Any]:
-        rec = self._base_record(KIND_RULE, text, source, turn_id)
+        """Stages a new rule or, with current_text, the full replacement text of an existing one."""
+        rec = self._base_record(KIND_RULE, text, source, turn_id, MAX_RULE_CHARS if current_text else MAX_TEXT_CHARS)
+        if current_text:
+            rec.update(current_text=current_text, change=change)
         rec["rule_id"] = (str(rule_id or "NEW_RULE").strip().upper() or "NEW_RULE")[:48]
         rec["action"] = "MODIFY" if str(action or "").upper() == "MODIFY" else "ADD"
         rec["justification"] = str(justification or "").strip()[:MAX_TEXT_CHARS]
         return self._stage(rec)
+
+    def stage_rule_changes(self, proposals: List[Dict[str, str]], generate: Callable[[str], str], turn_id: Optional[str] = None) -> None:
+        """Stages one card per rule; generate (prompt -> reply) drafts the full new text of existing rules."""
+        texts = self._read_rules()
+        new_rules: List[Dict[str, str]] = []
+        changed: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        for prop in proposals:
+            found = find_rule(texts, prop["rule_id"])
+            if not found:
+                new_rules.append(prop)
+                continue
+            name, start, current = found
+            item = changed.setdefault((name, start), {**prop, "current_text": current, "change": "", "justification": ""})
+            item["change"] = f"{item['change']}\n{prop['action']}: {prop['text']}".strip()
+            item["justification"] = f"{item['justification']} {prop['justification']}".strip()
+        items = list(changed.values())
+        drafts = draft_rewrites(items, generate) if items else []
+        for prop in new_rules:
+            self.stage_rule(prop["rule_id"], prop["text"], prop["action"], prop["justification"], turn_id=turn_id)
+        for item, text in zip(items, drafts):
+            self.stage_rule(
+                item["rule_id"], text, "MODIFY", item["justification"], turn_id=turn_id,
+                current_text=item["current_text"], change=item["change"],
+            )
 
     def stage_target(self, ticker: str, scale: float, text: str) -> Dict[str, Any]:
         rec = self._base_record(KIND_TARGET, text, "the daily target check", None)
@@ -334,7 +415,8 @@ class ImprovementProposalStore:
             record = self.get(proposal_id)
             if record.get("status") != STATUS_PENDING:
                 raise ImprovementStateError(f"Proposal {proposal_id} is already {record.get('status')}.")
-            text = _clean_text(edited_text) if edited_text is not None else record["text"]
+            limit = MAX_RULE_CHARS if record.get("current_text") else MAX_TEXT_CHARS
+            text = _clean_text(edited_text, limit) if edited_text is not None else record["text"]
             if record["kind"] == KIND_LESSON:
                 result = append_owner_lesson(
                     self._service(), text, record.get("ticker") or "PORTFOLIO",
@@ -359,16 +441,19 @@ class ImprovementProposalStore:
             from python.persistence import get_persistence_service
         return get_persistence_service()
 
-    def _apply_rule(self, record: Dict[str, Any], text: str) -> Dict[str, Any]:
-        rules_dir = os.path.dirname(self.rules_path)
+    def _read_rules(self) -> Dict[str, str]:
         texts: Dict[str, str] = {}
         for name in (CORE_RULES_FILE, REFERENCE_RULES_FILE):
-            path = os.path.join(rules_dir, name)
+            path = os.path.join(os.path.dirname(self.rules_path), name)
             if os.path.exists(path):
                 with open(path, "r", encoding="utf-8") as f:
                     texts[name] = f.read()
+        return texts
+
+    def _apply_rule(self, record: Dict[str, Any], text: str) -> Dict[str, Any]:
+        rules_dir = os.path.dirname(self.rules_path)
         approved_at = _utc_now_iso()
-        name, new_content, rule_id = merge_rule_change(texts, record, text, approved_at)
+        name, new_content, rule_id = merge_rule_change(self._read_rules(), record, text, approved_at)
         if self._rules_writer is not None:
             self._rules_writer(name, new_content)
         else:

@@ -21,7 +21,7 @@ Failure patterns, calibration drift, repeated MAE breaches, data gaps. Prefix ea
 3-5 bullets. Each bullet starts with exactly one tag:
 - [LESSON] TICKER-or-PORTFOLIO — one self-contained sentence that can be saved verbatim to the trade_lessons registry.
 - [TRIGGER] TICKER — a concrete alert level with an exact $price and the direction (above/below) and why.
-- [RULE_PROPOSAL] RULE_ID — ADD: <exact rule text>. Justification: <evidence rows>. Always name the existing rule the change belongs in as RULE_ID (e.g. MANDATE_52 or ENH_259), because approved text is written directly into that rule. Use ADD to extend it, MODIFY to change what it says, and NEW_RULE only when no existing rule covers the topic. Keep each proposal on one line. Each one becomes an approval card for the owner, who may edit it before applying, so never claim it is applied.
+- [RULE_PROPOSAL] RULE_ID — ADD: <exact rule text>. Justification: <evidence rows>. Always name the existing rule the change belongs in as RULE_ID (e.g. MANDATE_52 or ENH_259), because that rule is then rewritten in full to include the change. Use ADD to extend it, MODIFY to change what it says, and NEW_RULE only when no existing rule covers the topic. Keep each proposal on one line. Each one becomes an approval card for the owner, who may edit it before applying, so never claim it is applied.
 
 ### 📊 Scorecard
 A compact table by action: count, hit rate %, avg 5D return %, avg MAE %. Then the 3 worst outcomes by 5D return with date, ticker, action, entry price.

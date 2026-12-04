@@ -2073,7 +2073,7 @@ const ModernChat = {
         const meta = document.createElement('div');
         meta.className = 'proposal-meta';
         meta.textContent = isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.' : isRule
-            ? `From ${p.source || 'the Review Engine'}. Applying ${p.rule_id && p.rule_id !== 'NEW_RULE' ? `writes it into ${p.rule_id}` : 'adds it as a new rule'} and pushes it to GitHub. Edit the text first if needed.`
+            ? `From ${p.source || 'the Review Engine'}. Applying ${p.current_text ? 'replaces the rule with the new text' : 'adds it as a new rule'} and pushes it to GitHub. Edit the text first if needed.`
             : `From ${p.source || 'an agent'}. Applying saves it to the trade lessons registry. Edit the text first if needed.`;
         card.appendChild(meta);
 
@@ -2083,7 +2083,8 @@ const ModernChat = {
         text.value = p.text || '';
         text.readOnly = isTarget;
         text.setAttribute('aria-label', isTarget ? 'Suggested change' : isRule ? 'Proposed rule text' : 'Proposed lesson text');
-        card.appendChild(text);
+        if (p.current_text) this._addRuleComparison(card, text, p);
+        else card.appendChild(text);
 
         if (p.justification) {
             const just = document.createElement('div');
@@ -2111,6 +2112,65 @@ const ModernChat = {
         applyBtn.addEventListener('click', () => this._resolveImprovement(card, 'apply'));
         discardBtn.addEventListener('click', () => this._resolveImprovement(card, 'discard'));
         return card;
+    },
+
+    // Current rule with removed and added words marked, beside the editable new text.
+    _addRuleComparison(card, text, p) {
+        const add = (parent, tag, className, content) => {
+            const el = document.createElement(tag);
+            el.className = className;
+            el.textContent = content;
+            parent.appendChild(el);
+            return el;
+        };
+        add(card, 'div', 'improvement-justification', p.text === p.current_text
+            ? `The new text could not be written automatically. Edit it to make this change: ${p.change}`
+            : `Requested change: ${p.change}`);
+        const compare = add(card, 'div', 'rule-compare', '');
+        const before = add(compare, 'div', '', '');
+        add(before, 'div', 'proposal-meta', 'Current rule with changes marked');
+        const current = add(before, 'pre', 'rule-current', '');
+        const after = add(compare, 'div', '', '');
+        add(after, 'div', 'proposal-meta', 'New rule');
+        after.appendChild(text);
+        const showChanges = () => {
+            current.textContent = '';
+            this._diffWords(p.current_text, text.value).forEach(([tag, words]) => add(current, tag, '', words));
+        };
+        text.addEventListener('input', showChanges);
+        showChanges();
+    },
+
+    // Word-level diff as [['span' | 'del' | 'ins', text], ...] (longest common subsequence).
+    _diffWords(before, after) {
+        const a = before.match(/\s+|\S+/g) || [];
+        const b = after.match(/\s+|\S+/g) || [];
+        const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+        for (let i = a.length - 1; i >= 0; i--) {
+            for (let j = b.length - 1; j >= 0; j--) {
+                common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+            }
+        }
+        const parts = [];
+        const push = (tag, word) => {
+            const last = parts[parts.length - 1];
+            if (last && last[0] === tag) last[1] += word;
+            else parts.push([tag, word]);
+        };
+        let i = 0;
+        let j = 0;
+        while (i < a.length || j < b.length) {
+            if (i < a.length && j < b.length && a[i] === b[j]) {
+                push('span', a[i]);
+                i++;
+                j++;
+            } else if (j >= b.length || (i < a.length && common[i + 1][j] >= common[i][j + 1])) {
+                push('del', a[i++]);
+            } else {
+                push('ins', b[j++]);
+            }
+        }
+        return parts;
     },
 
     _setImprovementCardState(card, state, titleText, message) {

@@ -2577,16 +2577,27 @@ def _stage_review_rule_proposals(review_text: str, turn_id: str) -> List[Dict[st
     except Exception as e:
         framework.log(f"[System Warning] Rule proposal extraction failed: {redact_secrets(str(e))}")
         return []
-    for prop in parsed:
+    if not parsed:
+        return IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
+
+    def draft(prompt: str) -> str:
+        framework.log("[System] Review Log: writing the full text of the changed rules...")
         try:
-            IMPROVEMENT_STORE.stage_rule(
-                prop["rule_id"], prop["text"], action=prop["action"],
-                justification=prop["justification"], source="Review Engine", turn_id=turn_id,
-            )
+            reply = framework.generate_response_with_fallback(prompt, "", "PRO", timeout=300)
+            return getattr(reply, "text", "") or ""
         except Exception as e:
-            framework.log(f"[System Warning] Could not stage rule proposal: {redact_secrets(str(e))}")
-    if parsed:
+            if "cancelled" in str(e).lower():
+                raise
+            framework.log(f"[System Warning] Rule rewrite failed: {redact_secrets(str(e))}")
+            return ""
+
+    try:
+        IMPROVEMENT_STORE.stage_rule_changes(parsed, draft, turn_id=turn_id)
         framework.log(f"[System] Review Log staged {len(parsed)} rule proposal(s) for owner approval.")
+    except Exception as e:
+        if "cancelled" in str(e).lower():
+            raise
+        framework.log(f"[System Warning] Could not stage rule proposals: {redact_secrets(str(e))}")
     return IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
 
 

@@ -9,7 +9,8 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
 ### Change: Approved rule changes go into the rules themselves
-- **Apply and push** now writes a change into the rule it names, in either rules file. It adds a new rule only when no existing rule fits.
+- **Apply and push** now replaces the rule a change names with a full new version, in either rules file. It adds a new rule only when no existing rule fits.
+- The approval card shows the current rule next to the new text. Applying is refused if the rule has changed since the proposal was written.
 - Amendments A-1, A-2 and A-4 are merged into the rules they affect, and A-3 is now a rule under Risk & Liquidity. The separate amendments section is gone.
 
 ### Change: Agent instructions follow Google's Gemini guidance

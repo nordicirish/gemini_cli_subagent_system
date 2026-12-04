@@ -77,31 +77,50 @@ class TestImprovementStore(unittest.TestCase):
         with open(os.path.join(self.tmp.name, name), encoding="utf-8") as f:
             return f.read()
 
-    def test_apply_writes_the_change_into_the_rule_it_names(self):
-        core = '# R\n\n## Risk\n<a name="mandate_48"></a>\n### [MANDATE_48] LOCK\n- **Status:** ACTIVE\n\n## Later\nbody\n'
-        reference = (
-            '<a name="enh_47"></a>\n<a name="enh_47_shield"></a>\n- **[ENH_47 - Shield]**\n  - **Status:** ACTIVE\n'
-            '<a name="enh_245"></a>\n### [ENH_245] OLD\n- **Status:** CONSOLIDATED -> See [#mandate_48](rules.md#mandate_48) (x).\n'
-        )
-        for name, text in (("rules.md", core), ("rules_reference.md", reference)):
+    CORE = '# R\n\n## Risk\n<a name="mandate_48"></a>\n### [MANDATE_48] LOCK\n- **Content:** Wait 5 minutes.\n- **Cap:** 25%\n\n---\n\n## Later\nbody\n'
+    REFERENCE = (
+        '<a name="enh_47"></a>\n<a name="enh_47_shield"></a>\n- **[ENH_47 - Shield]**\n  - **Status:** ACTIVE\n- **Neighbour:** keep\n'
+        '<a name="enh_245"></a>\n### [ENH_245] OLD\n- **Status:** CONSOLIDATED -> See [#mandate_48](rules.md#mandate_48) (x).\n'
+    )
+
+    def _stage_changes(self, reply, *changes):
+        for name, text in (("rules.md", self.CORE), ("rules_reference.md", self.REFERENCE)):
             with open(os.path.join(self.tmp.name, name), "w", encoding="utf-8") as f:
                 f.write(text)
+        prompts = []
+        proposals = [{"rule_id": r, "text": c, "action": "MODIFY", "justification": ""} for r, c in changes]
+        self.store.stage_rule_changes(proposals, lambda prompt: prompts.append(prompt) or reply, turn_id="t1")
+        return self.store.list(turn_id="t1"), prompts
 
-        applied = self.store.apply(self.store.stage_rule("MANDATE_48", "Wait 5 minutes.", action="MODIFY")["id"])
-        self.assertEqual(applied["amendment_id"], "MANDATE_48")
-        self.assertRegex(
-            self._read("rules.md"),
-            r"LOCK\n- \*\*Owner-approved [\d-]+ \(`imp-\w+`\):\*\* Wait 5 minutes\. Replaces any conflicting text in this rule\.\n- \*\*Status",
-        )
-        self.assertEqual(self._read("rules_reference.md"), reference)
+    def test_changes_to_one_rule_become_one_full_rewrite(self):
+        new = "### [MANDATE_48] LOCK\n- **Content:** Wait 9 minutes.\n- **Cap:** 25%"
+        # ENH_245 was consolidated into MANDATE_48, so both changes belong to the same rule.
+        cards, prompts = self._stage_changes(f'<rule id="1">\n{new}\n</rule>', ("MANDATE_48", "Wait 9 minutes."), ("ENH_245", "Keep the cap."))
+        self.assertEqual([(c["text"], c["change"]) for c in cards], [(new, "MODIFY: Wait 9 minutes.\nMODIFY: Keep the cap.")])
+        self.assertEqual(len(prompts), 1)
+        self.assertIn(cards[0]["current_text"], prompts[0])
+        self.store.apply(cards[0]["id"], edited_text=new.replace("9", "10"))
+        self.assertEqual(self._read("rules.md"), self.CORE.replace("Wait 5", "Wait 10"))
+        self.assertEqual(self._read("rules_reference.md"), self.REFERENCE)
 
-        self.store.apply(self.store.stage_rule("ENH_47", "Line one.\n## Line two.")["id"])
-        self.assertRegex(self._read("rules_reference.md"), r"Shield\]\*\*\n  - \*\*Owner-approved .*Line one\.\n    ## Line two\.\n  - \*\*Status")
+    def test_unusable_draft_leaves_the_current_text_for_the_owner_to_edit(self):
+        for reply in ("", '<rule id="1">\n- **[ENH_47 - Renamed]**\n  - x\n</rule>', '<rule id="1">\n- **[ENH_47 - Shield]**\n- **Spill:** x\n</rule>'):
+            with self.subTest(reply=reply):
+                cards, _ = self._stage_changes(reply, ("ENH_47", f"Change {len(reply)}"))
+                card = cards[-1]
+                self.assertEqual(card["text"], "- **[ENH_47 - Shield]**\n  - **Status:** ACTIVE")
+                for text in (None, card["text"] + "\n## New section", card["text"] + '\n<a name="x"></a>', "Only a sentence."):
+                    with self.assertRaises(ip.ImprovementValidationError):
+                        self.store.apply(card["id"], edited_text=text)
+        self.assertEqual(self.written, [])
 
-        # A consolidated rule leads to the rule that replaced it.
-        self.store.apply(self.store.stage_rule("ENH_245", "Follow me.")["id"])
-        self.assertIn("Follow me.", self._read("rules.md"))
-        self.assertNotIn("Follow me.", self._read("rules_reference.md"))
+    def test_apply_is_refused_when_the_rule_changed_since_the_proposal(self):
+        cards, _ = self._stage_changes('<rule id="1">\n### [MANDATE_48] LOCK\n- new\n</rule>', ("MANDATE_48", "x"))
+        with open(self.rules_path, "w", encoding="utf-8") as f:
+            f.write(self.CORE.replace("25%", "30%"))
+        with self.assertRaises(ip.ImprovementStateError):
+            self.store.apply(cards[0]["id"])
+        self.assertEqual(self.written, [])
 
     def test_apply_adds_a_registered_rule_when_none_exists(self):
         with open(self.rules_path, "w", encoding="utf-8") as f:
@@ -113,19 +132,18 @@ class TestImprovementStore(unittest.TestCase):
         self.assertIn('old\n\n<a name="amendment_a_4"></a>\n### [A-4] ', rules)
         self.assertIn("- **Justification:** UMAC -7%\n\n## Later\nbody\n", rules)
 
-    def test_every_real_rule_can_take_a_change(self):
-        texts = {}
-        for name in ("rules.md", "rules_reference.md"):
-            with open(os.path.join(ROOT, "gem_trading_rules", name), encoding="utf-8") as f:
-                texts[name] = f.read()
-        rec = {"id": "imp-1", "action": "ADD"}
+    def test_every_real_rule_can_be_rewritten_without_touching_its_neighbours(self):
+        texts = ip.ImprovementProposalStore()._read_rules()
         ids = set(re.findall(r"^- \[((?:ENH|MANDATE|L|A)[-_][^\]]+)\]\(", texts["rules.md"], re.MULTILINE))
         self.assertGreater(len(ids), 150)
         for rule_id in sorted(ids):
             with self.subTest(rule=rule_id):
-                name, content, changed = ip.merge_rule_change(texts, {**rec, "rule_id": rule_id}, "probe", "2026-12-04T00:00:00Z")
-                self.assertEqual(changed, rule_id)
-                self.assertEqual(content.count("\n"), texts[name].count("\n") + 1)
+                name, start, current = ip.find_rule(texts, rule_id)
+                self.assertLess(len(current), ip.MAX_RULE_CHARS)
+                new = current + "\n  - probe"
+                rec = {"id": "imp-1", "rule_id": rule_id, "current_text": current}
+                _, content, _ = ip.merge_rule_change(texts, rec, new, "2026-12-04T00:00:00Z")
+                self.assertEqual(content, texts[name][:start] + new + texts[name][start + len(current):])
 
     def test_agents_cannot_apply_and_discard_writes_nothing(self):
         p = self.store.stage_rule("ENH_9", "Rule text")
@@ -144,7 +162,9 @@ class TestImprovementStore(unittest.TestCase):
         store = ip.ImprovementProposalStore(store_path=os.path.join(self.tmp.name, "i2.json"))
         for rule_id, name in (("MANDATE_48", "rules.md"), ("ENH_117", "rules_reference.md")):
             with self.subTest(file=name), patch.object(tools, "atomic_write_text") as write:
-                store.apply(store.stage_rule(rule_id, f"Guarded change to {rule_id}")["id"])
+                current = ip.find_rule(store._read_rules(), rule_id)[2]
+                new = f"{current}\n  - Guarded change to {rule_id}"
+                store.apply(store.stage_rule(rule_id, new, current_text=current)["id"])
                 path, content = write.call_args.args
                 self.assertEqual(path, os.path.join("gem_trading_rules", name))
                 self.assertIn(f"Guarded change to {rule_id}", content)

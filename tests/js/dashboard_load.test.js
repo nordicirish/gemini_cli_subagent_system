@@ -915,6 +915,18 @@ async function main() {
         assert(impCard.textContent.includes('A-1'), 'applied card should show the amendment id');
     });
 
+    check('Rule rewrite: current and new text side by side, with changed words marked as the Owner edits', () => {
+        const card = window.chatUI._buildImprovementCard({ id: 'imp-r', kind: 'rule', rule_id: 'ENH_1', action: 'MODIFY', change: 'MODIFY: wait 9', current_text: '### A\n- wait 5\n- <b>cap</b>', text: '### A\n- wait 9\n- <b>cap</b>' });
+        const changed = () => [...card.querySelectorAll('.rule-current del, .rule-current ins')].map((el) => `${el.tagName}:${el.textContent}`);
+        const box = card.querySelector('.rule-compare .improvement-text');
+        assert.strictEqual(box.value, '### A\n- wait 9\n- <b>cap</b>');
+        assert.deepStrictEqual(changed(), ['DEL:5', 'INS:9']);
+        box.value = '### A\n- wait 5\n- <b>cap</b> more';
+        box.dispatchEvent(new window.Event('input'));
+        assert.deepStrictEqual(changed(), ['INS: more']);
+        assert(card.textContent.includes('Requested change: MODIFY: wait 9'));
+    });
+
     const ruleCard = window.chatUI._buildRuleChangesCard({ diff: '+<b>rule</b>', fingerprint: 'f1', blocked: null });
     let publishBody = null;
     window.fetch = async (url, opts = {}) => {
