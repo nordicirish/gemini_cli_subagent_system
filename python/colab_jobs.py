@@ -72,7 +72,6 @@ STARTUP_PIPELINE_ORDER: Tuple[str, ...] = (
     "vol_surface",
     "sec_nlp",
     "quant_scout",
-    "walk_forward",
 )
 
 JOB_SPEC: Dict[str, Dict[str, Any]] = {

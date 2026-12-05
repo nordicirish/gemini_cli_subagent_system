@@ -416,12 +416,11 @@ async function main() {
                 state: 'running',
                 trigger: 'manual',
                 percent: 50,
-                step_label: 'Step 2/4: Running SEC Filing Risk Scan...',
+                step_label: 'Step 2/3: Running SEC Filing Risk Scan...',
                 jobs: {
                     vol_surface: { status: 'succeeded', label: 'Options Flow & Vol Surface', progress_pct: 100 },
                     sec_nlp: { status: 'running', label: 'SEC Filing Risk Scan', progress_pct: 55 },
                     quant_scout: { status: 'pending', label: 'Stock Finder (500+)', progress_pct: 0 },
-                    walk_forward: { status: 'pending', label: 'Strategy Check (Backtest)', progress_pct: 0 },
                 },
             };
             return {
@@ -1235,8 +1234,11 @@ async function main() {
     }
     check('Stage M2: Colab MCP panel, job buttons, Vol Surface GEX enrichment & XSS-safe Quant Scout promotion work', () => {
         const pill = window.document.getElementById('colab-mcp-transport-status');
-        const btnIds = ['colab-run-vol-surface-btn', 'colab-run-quant-scout-btn', 'colab-run-sec-nlp-btn', 'colab-run-walk-forward-btn'];
+        const btnIds = ['colab-run-vol-surface-btn', 'colab-run-quant-scout-btn', 'colab-run-sec-nlp-btn'];
         btnIds.forEach((id) => assert(window.document.getElementById(id), `Missing ${id}`));
+        assert.strictEqual(window.document.getElementById('colab-run-walk-forward-btn'), null, '#colab-run-walk-forward-btn should be removed');
+        const runAllEl = window.document.getElementById('colab-run-all-btn');
+        assert(runAllEl && (runAllEl.getAttribute('title') || '').includes('3'), '#colab-run-all-btn title should reference 3 tasks');
         assert(pill && pill.textContent.includes('Cloud: Setup needed'), `Unexpected pill: ${pill && pill.textContent}`);
         assert.strictEqual(pill.getAttribute('data-transport-mode'), 'stdio');
         assert((pill.getAttribute('title') || '').includes('Connection mode: stdio'), 'transport mode should move into the tooltip');
@@ -1294,15 +1296,13 @@ async function main() {
         const secPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/sec_nlp');
         assert(secPost && secPost.body && secPost.body.options && secPost.body.options.use_llm === true, 'Expected use_llm:true option on SEC NLP POST');
     });
-    check('Stage M4: Read-only Protocol 06 Evidence Pack renders metrics, escapes deltas & exposes Copy Proposal button', () => {
-        const panel = window.document.getElementById('colab-evidence-panel');
-        const sum = window.document.getElementById('colab-evidence-summary');
-        const copyBtn = window.document.getElementById('colab-copy-p06-btn');
-        assert(panel && sum && copyBtn, 'Missing Stage M4 Evidence Pack elements');
-        assert(panel.textContent.includes('Read-Only'), 'Missing Protocol 06 Read-Only notice');
-        assert(sum.textContent.includes('1.18 -> 1.44'), `Expected Sharpe comparison, got: ${sum.textContent}`);
-        assert(sum.textContent.includes('Trailing stop vwap ext pct') && !sum.textContent.includes('ENH_104'), 'Expected delta row by parameter, without rule ID');
-        assert.strictEqual(sum.querySelectorAll('img, script').length, 0, 'XSS elements must never render in Evidence Pack');
+    check('Suggested Rule Tweaks panel and Strategy Check UI hooks are removed cleanly', () => {
+        ['colab-evidence-panel', 'colab-evidence-summary', 'colab-refresh-evidence-btn', 'colab-copy-p06-btn', 'colab-run-walk-forward-btn'].forEach((id) => {
+            assert.strictEqual(window.document.getElementById(id), null, `#${id} should be removed from the DOM`);
+        });
+        assert.strictEqual(typeof window.fetchBacktestEvidence, 'undefined', 'fetchBacktestEvidence export should be removed');
+        assert.strictEqual(typeof window.copyProtocol06Proposal, 'undefined', 'copyProtocol06Proposal export should be removed');
+        assert(!calls.includes('GET /api/colab/artifacts/backtest_evidence'), 'fetchColabMcpStatus should not fetch backtest_evidence');
     });
 
     // UI Streamlining: Watchlist Rescan, unified Discovery tabs, unified Quant Lab tabs, slim Admin
@@ -1347,7 +1347,7 @@ async function main() {
         assert.strictEqual(discoveryRestoredOk, true, 'Discovery tab switch back to scout-quant failed');
 
         assert(quantContent.contains(window.document.getElementById('analytics-quant-panel')), '#analytics-quant-panel should live inside #analytics-quant-content');
-        assert(researchContent.contains(window.document.getElementById('colab-evidence-panel')), '#colab-evidence-panel should live inside #research-content');
+        assert(researchContent.contains(window.document.getElementById('colab-run-all-btn')), '#colab-run-all-btn should live inside #research-content');
         assert(researchContent.contains(window.document.getElementById('colab-export-btn')), '#colab-export-btn should live inside #research-content');
         assert.strictEqual(viewOf('analytics-quant-panel'), 'portfolio', 'portfolio health belongs in the Portfolio view');
         assert.strictEqual(viewOf('portfolio-manager-body'), 'portfolio');
@@ -1361,7 +1361,7 @@ async function main() {
         assert(window.document.getElementById('app-settings-popover').contains(window.document.getElementById('open-indices-modal-btn')), 'Manage indices should live in Settings');
         assert(adminContent.contains(window.document.getElementById('clear-log-btn')), '#clear-log-btn should remain inside #admin-content');
         assert(!adminContent.contains(window.document.getElementById('colab-quant-scout-panel')), '#colab-quant-scout-panel should be removed from #admin-content');
-        assert(!adminContent.contains(window.document.getElementById('colab-evidence-panel')), '#colab-evidence-panel should be removed from #admin-content');
+        assert.strictEqual(window.document.getElementById('colab-evidence-panel'), null, '#colab-evidence-panel should be removed from the DOM');
         assert(!adminContent.contains(window.document.getElementById('colab-export-btn')), '#colab-export-btn should be removed from #admin-content');
     });
 
@@ -1419,7 +1419,7 @@ async function main() {
         trigger: 'startup',
         started_at_utc: '2026-11-26T20:00:00Z',
         percent: 100,
-        step_label: 'Cloud research finished with 4 failure(s)',
+        step_label: 'Cloud research finished with 3 failure(s)',
         error_summary: 'Google Colab browser session did not connect within 60s.',
         jobs: {
             vol_surface: { status: 'failed', label: 'Options Flow & Vol Surface', progress_pct: 100, error: 'Google Colab browser session did not connect within 60s.' },

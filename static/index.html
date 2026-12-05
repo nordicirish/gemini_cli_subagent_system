@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.08">
+    <link rel="stylesheet" href="styles.css?v=19.09">
     <link rel="stylesheet" href="modern_ui.css?v=18.71">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -804,14 +804,12 @@
                                     </details>
                                 </div>
                                 <button id="colab-run-all-btn" type="button" class="glow-btn outline mini colab-run-all-btn"
-                                    title="Run all 4 Google Colab cloud research tasks sequentially with live progress">▶ Refresh All Cloud Insights</button>
+                                    title="Run all 3 Google Colab cloud research tasks sequentially with live progress">▶ Refresh All Cloud Insights</button>
                                 <div class="colab-job-grid">
                                     <button id="colab-run-vol-surface-btn" type="button" class="glow-btn outline mini"
                                         title="Run Multi-Expiry Options Vol Surface &amp; 2nd-Order Greeks on Colab MCP">⚡ Options Flow</button>
                                     <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
                                         title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">📑 Filing Risk</button>
-                                    <button id="colab-run-walk-forward-btn" type="button" class="glow-btn outline mini"
-                                        title="Run Walk-Forward Historical Strategy Backtester on Colab MCP">📊 Strategy Check</button>
                                     <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
                                         title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">📰 Run News &amp; Earnings Digest (L4)</button>
                                 </div>
@@ -820,21 +818,6 @@
                                     <input type="checkbox" id="colab-sec-use-llm-toggle"> Deeper AI review of filings (slower; needs a cloud GPU)
                                 </label>
                                 <div id="colab-mcp-job-status" class="status-message inline-feedback"></div>
-                                <div id="colab-evidence-panel" class="colab-evidence-panel">
-                                    <div class="colab-scout-header">
-                                        <span class="subtitle">Suggested Rule Tweaks</span>
-                                        <div class="btn-row" style="gap: 4px;">
-                                            <button id="colab-refresh-evidence-btn" type="button" class="glow-btn outline mini"
-                                                title="Reload Walk-Forward Strategy Evidence Pack">↻</button>
-                                            <button id="colab-copy-p06-btn" type="button" class="glow-btn outline mini"
-                                                title="Copy read-only Protocol 06 rule proposal summary">📋 Copy Proposal</button>
-                                        </div>
-                                    </div>
-                                    <div class="colab-p06-banner">Read-Only — Your Approval Required (never changes trading rules automatically)</div>
-                                    <div id="colab-evidence-summary" class="colab-evidence-summary">
-                                        <div class="colab-scout-empty">No strategy backtest evidence loaded yet.</div>
-                                    </div>
-                                </div>
                                 <details class="colab-offline-details">
                                     <summary>Offline Colab Calibration (JSON)</summary>
                                     <div class="btn-row" style="gap: 6px; flex-wrap: wrap; margin-top: 8px;">
@@ -1081,7 +1064,7 @@
     </div>
 
     <script src="portfolio.js?v=18.73"></script>
-    <script src="app.js?v=19.40"></script>
+    <script src="app.js?v=19.41"></script>
     <script src="modern_ui.js?v=18.84"></script>
 </body>
 

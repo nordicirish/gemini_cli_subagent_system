@@ -4529,12 +4529,11 @@ function renderColabProgressAndSetup(data) {
     const pipeState = String(pipe.state || 'idle');
     const pct = Math.max(0, Math.min(100, Number(pipe.percent || 0)));
     const jobs = pipe.jobs && typeof pipe.jobs === 'object' ? pipe.jobs : {};
-    const order = ['vol_surface', 'sec_nlp', 'quant_scout', 'walk_forward'];
+    const order = ['vol_surface', 'sec_nlp', 'quant_scout'];
     const labels = {
         vol_surface: 'Options Flow',
         sec_nlp: 'Filing Risk',
         quant_scout: 'Stock Finder',
-        walk_forward: 'Strategy Check',
     };
     const isErrState = pipeState === 'failed' || pipeState === 'partial';
     const runKey = String(pipe.started_at_utc || pipeState);
@@ -4653,9 +4652,6 @@ async function fetchColabMcpStatus() {
 
         if (data && data.artifacts && data.artifacts.quant_scout && data.artifacts.quant_scout.loaded) {
             await fetchQuantScoutCandidates();
-        }
-        if (data && data.artifacts && data.artifacts.backtest_evidence && data.artifacts.backtest_evidence.loaded) {
-            await fetchBacktestEvidence();
         }
         if (data && data.artifacts && data.artifacts.news_digest && data.artifacts.news_digest.loaded) {
             await fetchNewsDigest();
@@ -4802,7 +4798,6 @@ const dColabCopySetupBtn = document.getElementById('colab-copy-setup-btn');
 const dColabVolBtn = document.getElementById('colab-run-vol-surface-btn');
 const dColabScoutBtn = document.getElementById('colab-run-quant-scout-btn');
 const dColabSecBtn = document.getElementById('colab-run-sec-nlp-btn');
-const dColabBtBtn = document.getElementById('colab-run-walk-forward-btn');
 const dColabScoutRefreshBtn = document.getElementById('colab-refresh-scout-btn');
 
 if (dColabRunAllBtn) dColabRunAllBtn.addEventListener('click', () => {
@@ -4837,7 +4832,6 @@ if (dColabCopySetupBtn) {
 if (dColabVolBtn) dColabVolBtn.addEventListener('click', () => launchColabJob('vol_surface', dColabVolBtn));
 if (dColabScoutBtn) dColabScoutBtn.addEventListener('click', () => launchColabJob('quant_scout', dColabScoutBtn));
 if (dColabSecBtn) dColabSecBtn.addEventListener('click', () => launchColabJob('sec_nlp', dColabSecBtn));
-if (dColabBtBtn) dColabBtBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabBtBtn));
 const dColabNewsDigestBtn = document.getElementById('colab-run-news-digest-btn');
 if (dColabNewsDigestBtn) dColabNewsDigestBtn.addEventListener('click', () => launchColabJob('news_digest', dColabNewsDigestBtn));
 if (dColabScoutRefreshBtn) dColabScoutRefreshBtn.addEventListener('click', () => fetchQuantScoutCandidates());
@@ -4873,76 +4867,6 @@ window.renderScoutRankingsModal = renderScoutRankingsModal;
 window.launchColabJob = launchColabJob;
 window.launchAllColabJobs = launchAllColabJobs;
 window.promoteQuantScoutTicker = promoteQuantScoutTicker;
-
-let _lastBacktestEvidenceProposal = '';
-
-async function fetchBacktestEvidence() {
-    const sumEl = document.getElementById('colab-evidence-summary');
-    if (!sumEl) return;
-    try {
-        const res = await fetch(`${API_BASE}/colab/artifacts/backtest_evidence`);
-        if (!res.ok) return;
-        const payload = await res.json();
-        const data = payload && payload.data;
-        if (!payload.loaded || !data) {
-            _lastBacktestEvidenceProposal = '';
-            sumEl.innerHTML = '<div class="colab-scout-empty">No walk-forward evidence pack loaded.</div>';
-            return;
-        }
-        const b = data.baseline_metrics || {};
-        const c = data.candidate_metrics || {};
-        const staleTxt = payload.freshness && payload.freshness.stale ? ' [STALE]' : '';
-        const deltas = Array.isArray(data.proposed_rule_deltas) ? data.proposed_rule_deltas : [];
-
-        const metricsLine = `Sharpe ${Number(b.sharpe_ratio || 0).toFixed(2)} -> ${Number(c.sharpe_ratio || 0).toFixed(2)} | DD ${Number(b.max_drawdown_pct || 0).toFixed(1)}% -> ${Number(c.max_drawdown_pct || 0).toFixed(1)}% | Hit ${Number(c.hit_rate_pct || 0).toFixed(1)}% | Stab ${Number(data.stability_score || 0).toFixed(2)}${staleTxt}`;
-        const deltasHtml = deltas.length
-            ? deltas.map((d) => {
-                // Rule IDs stay out of the UI (they remain in the copied LLM proposal text below).
-                const param = _escAlertHtml(_friendlyEnum(String(d.parameter || '')));
-                const curV = _escAlertHtml(String(d.current_value ?? ''));
-                const propV = _escAlertHtml(String(d.proposed_value ?? ''));
-                const rat = _escAlertHtml(_stripRuleIds(String(d.rationale || '')));
-                return `<div class="colab-evidence-delta" title="${rat}"><code>${param}</code>: ${curV} → <strong>${propV}</strong></div>`;
-            }).join('')
-            : '<div class="colab-scout-empty">Baseline parameters remain optimal across OOS folds.</div>';
-
-        sumEl.innerHTML = `<div class="colab-evidence-metrics">${_escAlertHtml(metricsLine)}</div>${deltasHtml}`;
-
-        const mdLines = [
-            `# Protocol 06 Walk-Forward Evidence Proposal (${data.generated_at_utc || ''})`,
-            `- Folds: ${data.folds} | Universe: ${data.universe_count} | Friction Hurdle: ${data.friction_hurdle_pct}% | Stability: ${data.stability_score}`,
-            `- Baseline OOS: Sharpe ${b.sharpe_ratio}, MaxDD ${b.max_drawdown_pct}%, Hit ${b.hit_rate_pct}%`,
-            `- Candidate OOS: Sharpe ${c.sharpe_ratio}, MaxDD ${c.max_drawdown_pct}%, Hit ${c.hit_rate_pct}%`,
-            '',
-            '## Proposed Rule Deltas (Owner Sign-Off Required)',
-            ...(deltas.length
-                ? deltas.map((d) => `- **${d.rule_id}** \`${d.parameter}\`: \`${d.current_value}\` -> \`${d.proposed_value}\` (${d.rationale})`)
-                : ['- None (keep baseline parameters).']),
-        ];
-        _lastBacktestEvidenceProposal = mdLines.join('\n');
-    } catch (_) {}
-}
-
-async function copyProtocol06Proposal(btnEl) {
-    const text = _lastBacktestEvidenceProposal || 'No Protocol 06 walk-forward evidence pack loaded.';
-    const statusEl = document.getElementById('colab-mcp-job-status');
-    try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            await navigator.clipboard.writeText(text);
-        }
-        showFeedback(btnEl, '✅ Copied', 'Copied read-only Protocol 06 proposal.', false, statusEl);
-    } catch (err) {
-        showFeedback(btnEl, '❌ Copy Failed', err.message || 'Clipboard copy failed.', true, statusEl);
-    }
-}
-
-const dColabEvRefreshBtn = document.getElementById('colab-refresh-evidence-btn');
-const dColabCopyP06Btn = document.getElementById('colab-copy-p06-btn');
-if (dColabEvRefreshBtn) dColabEvRefreshBtn.addEventListener('click', () => fetchBacktestEvidence());
-if (dColabCopyP06Btn) dColabCopyP06Btn.addEventListener('click', () => copyProtocol06Proposal(dColabCopyP06Btn));
-
-window.fetchBacktestEvidence = fetchBacktestEvidence;
-window.copyProtocol06Proposal = copyProtocol06Proposal;
 
 // Google Drive sync disabled in this repo
 

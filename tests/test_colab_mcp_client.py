@@ -505,7 +505,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
 
     def test_run_pipeline_skips_fresh_and_runs_only_stale_sequentially(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            # Pre-seed 2 fresh artifacts (vol_surface, quant_scout); leave sec_nlp & walk_forward missing
+            # Pre-seed 2 fresh artifacts (vol_surface, quant_scout); leave sec_nlp missing
             colab_calibration.import_colab_artifact("vol_surface", _sample_vol_surface(), cache_dir=td)
             colab_calibration.import_colab_artifact("quant_scout", _sample_quant_scout(), cache_dir=td)
 
@@ -549,8 +549,8 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
             self.assertEqual(final_pipe["jobs"]["vol_surface"]["status"], "skipped_fresh")
             self.assertEqual(final_pipe["jobs"]["quant_scout"]["status"], "skipped_fresh")
             self.assertEqual(final_pipe["jobs"]["sec_nlp"]["status"], "succeeded")
-            self.assertEqual(final_pipe["jobs"]["walk_forward"]["status"], "succeeded")
-            self.assertEqual(executed_types, ["sec_nlp", "walk_forward"])
+            self.assertNotIn("walk_forward", final_pipe["jobs"])
+            self.assertEqual(executed_types, ["sec_nlp"])
 
     def test_maybe_start_startup_pipeline_respects_disable_env(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1144,7 +1144,8 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
                         break
                     time.sleep(0.02)
                 self.assertEqual(mgr.get_status()["pipeline"]["state"], "partial")
-                self.assertEqual(set(run_log), {"vol_surface", "sec_nlp", "quant_scout", "walk_forward"})
+                self.assertNotIn("walk_forward", colab_jobs.STARTUP_PIPELINE_ORDER)
+                self.assertEqual(set(run_log), {"vol_surface", "sec_nlp", "quant_scout"})
 
                 run_log.clear()
                 should_fail_scout[0] = False
@@ -1157,11 +1158,11 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
 
                 final_pipe = mgr.get_status()["pipeline"]
                 self.assertEqual(final_pipe["state"], "succeeded")
-                # Only the failed job (`quant_scout`) re-ran; all 3 succeeded jobs were preserved
+                # Only the failed job (`quant_scout`) re-ran; both succeeded jobs were preserved
                 self.assertEqual(run_log, ["quant_scout"])
                 self.assertEqual(final_pipe["jobs"]["vol_surface"]["status"], "succeeded")
                 self.assertEqual(final_pipe["jobs"]["sec_nlp"]["status"], "succeeded")
-                self.assertEqual(final_pipe["jobs"]["walk_forward"]["status"], "succeeded")
+                self.assertNotIn("walk_forward", final_pipe["jobs"])
                 self.assertEqual(final_pipe["jobs"]["quant_scout"]["status"], "succeeded")
                 self.assertIsNotNone(colab_calibration.load_colab_artifact("vol_surface", cache_dir=td))
 
