@@ -431,7 +431,7 @@ async function savePortfolio(portfolioArr, options = {}) {
     }
     isSavingPortfolio = true;
     if (btn) {
-        btn.innerHTML = "WAIT...";
+        btn.innerHTML = "Saving…";
         btn.disabled = true;
     }
     try {
@@ -459,9 +459,9 @@ async function savePortfolio(portfolioArr, options = {}) {
             }
             setPortfolioHint('');
             if (btn) {
-                btn.innerHTML = "SYNC";
+                btn.innerHTML = "Save changes";
                 btn.disabled = false;
-                showFeedback(btn, "SYNC ✅", "Portfolio saved!", false, feedbackEl);
+                showFeedback(btn, "Saved", "Portfolio saved!", false, feedbackEl);
             }
             updatePortfolioTotals();
             // Trigger an immediate background poll to update the main dashboard table

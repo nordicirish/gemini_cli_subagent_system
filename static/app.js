@@ -875,6 +875,26 @@ function _initSidebarTabs() {
         });
         briefAskBtn._gemBound = true;
     }
+    const briefToggleBtn = document.getElementById('brief-toggle-btn');
+    const briefCard = document.getElementById('action-brief-card');
+    if (briefToggleBtn && briefCard && !briefToggleBtn._gemBound) {
+        briefToggleBtn.addEventListener('click', () => {
+            const collapsed = briefCard.classList.toggle('is-collapsed');
+            briefToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            briefToggleBtn.textContent = collapsed ? 'Expand' : 'Collapse';
+        });
+        briefToggleBtn._gemBound = true;
+    }
+    const editHoldingsBtn = document.getElementById('edit-holdings-toggle-btn');
+    const holdingsEditorPanel = document.getElementById('holdings-editor-panel');
+    if (editHoldingsBtn && holdingsEditorPanel && !editHoldingsBtn._gemBound) {
+        editHoldingsBtn.addEventListener('click', () => {
+            const collapsed = holdingsEditorPanel.classList.toggle('is-collapsed');
+            editHoldingsBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            editHoldingsBtn.textContent = collapsed ? 'Edit holdings' : 'Done editing';
+        });
+        editHoldingsBtn._gemBound = true;
+    }
 }
 
 // Initialization
@@ -1765,9 +1785,13 @@ async function pollData() {
                     
                     if (row) {
                         latestMacroData[tickerStr] = row;
-                        const changeVal = row.session_change_pct || 0;
-                        const changeStr = (changeVal > 0 ? '+' : '') + changeVal.toFixed(2) + '%';
-                        const changeColor = changeVal > 0 ? 'text-green' : 'text-red';
+                        const changeVal = Number(row.session_change_pct) || 0;
+                        const changeGlyph = changeVal > 0 ? '▲ ' : (changeVal < 0 ? '▼ ' : '');
+                        const changeStr = changeGlyph + (changeVal > 0 ? '+' : '') + changeVal.toFixed(2) + '%';
+                        const isInvertedRiskMacro = symUpper === '^VIX' || symUpper === '^VVIX' || symUpper === 'VIXY';
+                        const changeColor = isInvertedRiskMacro
+                            ? (changeVal > 0 ? 'text-red' : (changeVal < 0 ? 'text-green' : 'text-muted'))
+                            : (changeVal > 0 ? 'text-green' : (changeVal < 0 ? 'text-red' : 'text-muted'));
                         
                         const INDEX_GEX_TICKERS = new Set(['SPY', 'QQQ', 'IWM', 'DIA']);
                         let gexLine = '';
@@ -4052,7 +4076,7 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 1,
             severity: 'severity-critical',
-            title: '⚠️ Risk guard active',
+            title: 'Risk guard active',
             desc: msg,
             btnLabel: 'Review risk',
             action: 'view',
@@ -4069,9 +4093,9 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 2,
             severity: 'severity-warn',
-            title: `🛡️ Macro Protection (${evName}${hrsTxt})`,
+            title: `Macro protection (${evName}${hrsTxt})`,
             desc: 'Major news window ahead — trailing stops tighten automatically by 50% to protect gains.',
-            btnLabel: 'Ask AI Council',
+            btnLabel: 'Inspect macro',
             action: 'chat',
             arg: '',
         });
@@ -4107,7 +4131,7 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 3,
             severity: 'severity-warn',
-            title: `📑 Filing Risk Notice (${safeSym})`,
+            title: `Filing Risk Notice (${safeSym})`,
             desc: `${riskSyms.length} stock(s) show dilution or financing filing risk. Review filings before sizing up.`,
             btnLabel: `Review ${safeSym}`,
             action: heldSet.has(top.sym) ? 'plan' : 'chart',
@@ -4127,9 +4151,9 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 4,
             severity: 'severity-warn',
-            title: `🎯 ${safeSym} Stretched Near Intraday Peak${rsiVal}`,
+            title: `${safeSym} stretched near peak${rsiVal}`,
             desc: 'Consider checking your scale-out limit levels or tightening trailing protection.',
-            btnLabel: 'Open Exit Plan',
+            btnLabel: 'Open exit plan',
             action: 'plan',
             arg: safeSym,
         });
@@ -4143,9 +4167,9 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 5,
             severity: 'severity-opportunity',
-            title: `🔭 ${_lastQuantScoutCandidates.length} Stock Ideas Ready (Top: ${topSym} · ${topScore})`,
+            title: `${_lastQuantScoutCandidates.length} stock ideas ready (${topSym} · ${topScore})`,
             desc: 'Broad 500+ stock screen found low-correlation setups you can promote directly to your Watchlist.',
-            btnLabel: 'Inspect Ideas',
+            btnLabel: 'Inspect ideas',
             action: 'discovery',
             arg: '',
         });
@@ -4157,9 +4181,9 @@ function renderActionBrief(state, analytics) {
         items.push({
             rank: 6,
             severity: 'severity-info',
-            title: '☁️ Cloud Research Setup Required',
+            title: 'Cloud research setup required',
             desc: 'Automatic Google Colab GPU scans need one-time `uv` install or an offline JSON calibration upload.',
-            btnLabel: 'Show Setup',
+            btnLabel: 'Show setup',
             action: 'colab',
             arg: '',
         });

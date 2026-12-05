@@ -2545,6 +2545,50 @@ async function main() {
             'desktop Pro view should tighten table cell horizontal padding to prevent Dealer clipping');
     });
 
+    // ── Full UI Redesign regressions (VIX polarity, docked push-reflow, brief collapse, unified holdings) ──
+    const vixGap = window.document.querySelector('#macro-card-VIX .macro-gap');
+    const spyGap = window.document.querySelector('#macro-card-SPY .macro-gap');
+    const briefToggle = window.document.getElementById('brief-toggle-btn');
+    const briefSection = window.document.getElementById('action-brief-card');
+    if (briefToggle) briefToggle.click();
+    const briefCollapsed = briefSection && briefSection.classList.contains('is-collapsed') && briefToggle.getAttribute('aria-expanded') === 'false';
+    if (briefToggle) briefToggle.click();
+    const briefExpanded = briefSection && !briefSection.classList.contains('is-collapsed') && briefToggle.getAttribute('aria-expanded') === 'true';
+
+    const editHoldingsToggle = window.document.getElementById('edit-holdings-toggle-btn');
+    const holdingsPanel = window.document.getElementById('holdings-editor-panel');
+    const holdingsInitiallyCollapsed = holdingsPanel && holdingsPanel.classList.contains('is-collapsed');
+    if (editHoldingsToggle) editHoldingsToggle.click();
+    const holdingsOpened = holdingsPanel && !holdingsPanel.classList.contains('is-collapsed') && editHoldingsToggle.getAttribute('aria-expanded') === 'true';
+    if (editHoldingsToggle) editHoldingsToggle.click();
+
+    window.chatUI.setExpanded(false);
+    window.chatUI.show();
+    const bodyDockedOnShow = window.document.body.classList.contains('chat-docked');
+    window.chatUI.setExpanded(true);
+    const bodyUndockedOnExpand = !window.document.body.classList.contains('chat-docked');
+    window.chatUI.setExpanded(false);
+    const bodyRedocked = window.document.body.classList.contains('chat-docked');
+    window.chatUI.hide();
+    const bodyUndockedOnHide = !window.document.body.classList.contains('chat-docked');
+    const managerMaxHeightClipped = /max-height:\s*200px/.test(proCss);
+
+    check('UI Redesign: VIX rising shows text-red, docked Council toggles body.chat-docked, Brief & Holdings collapse cleanly, and 200px clip removed', () => {
+        assert(vixGap && vixGap.classList.contains('text-red') && !vixGap.classList.contains('text-green'),
+            `rising VIX must render text-red, got: ${vixGap && vixGap.className}`);
+        assert(spyGap && spyGap.classList.contains('text-red'),
+            `falling SPY (-0.50%) should render text-red, got: ${spyGap && spyGap.className}`);
+        assert.strictEqual(briefCollapsed, true, 'Brief Collapse button should collapse #action-brief-card');
+        assert.strictEqual(briefExpanded, true, 'Brief Expand button should restore #action-brief-card');
+        assert.strictEqual(holdingsInitiallyCollapsed, true, 'Holdings editor panel should start collapsed inside #positions-card');
+        assert.strictEqual(holdingsOpened, true, 'Edit holdings toggle should open #holdings-editor-panel');
+        assert.strictEqual(bodyDockedOnShow, true, 'Opening docked chat should set body.chat-docked for push-reflow');
+        assert.strictEqual(bodyUndockedOnExpand, true, 'Expanding chat to modal should remove body.chat-docked');
+        assert.strictEqual(bodyRedocked, true, 'Docking chat again should restore body.chat-docked');
+        assert.strictEqual(bodyUndockedOnHide, true, 'Closing chat should remove body.chat-docked');
+        assert.strictEqual(managerMaxHeightClipped, false, '.manager-table-container must not cap max-height at 200px');
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;

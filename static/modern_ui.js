@@ -999,7 +999,7 @@ const ModernChat = {
     async runUpdateAnalysis() {
         if (this.activeAbortController || (this.sendBtn && this.sendBtn.disabled)) return;
         this._renderedProposalIds = this._renderedProposalIds || new Set();
-        this._pendingDisplayLabel = '🔄 Update Analysis';
+        this._pendingDisplayLabel = 'Update analysis';
         if (this.input) this.input.value = this.BOOT_PROMPT;
         await this.sendMessage();
     },
@@ -1037,8 +1037,15 @@ const ModernChat = {
         }
     },
 
+    _syncDockedBodyClass() {
+        if (!document.body || !this.overlay) return;
+        const docked = this.overlay.classList.contains('active') && !this.overlay.classList.contains('is-expanded');
+        document.body.classList.toggle('chat-docked', docked);
+    },
+
     show() {
         this.overlay.classList.add('active');
+        this._syncDockedBodyClass();
         this._ensureLogStream();
         this.input.focus();
         // Update watchlist-gated quick prompt visibility each time chat opens
@@ -1049,12 +1056,13 @@ const ModernChat = {
         if (!this.overlay) return;
         const on = Boolean(expanded);
         this.overlay.classList.toggle('is-expanded', on);
+        this._syncDockedBodyClass();
         // Docked panel leaves the dashboard usable (non-modal); expanded view is modal.
         this.overlay.setAttribute('aria-modal', on ? 'true' : 'false');
         const btn = document.getElementById('chat-expand-btn');
         if (btn) {
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-            btn.textContent = on ? '⇥ Dock' : '⤢ Expand';
+            btn.textContent = on ? 'Dock' : 'Expand';
             btn.title = on ? 'Dock beside the dashboard' : 'Expand to a full-screen reading view';
         }
         try { localStorage.setItem('gem_chat_expanded', on ? 'true' : 'false'); } catch (_) {}
@@ -1062,6 +1070,7 @@ const ModernChat = {
 
     hide() {
         this.overlay.classList.remove('active');
+        this._syncDockedBodyClass();
         if (!this.activeAbortController) {
             this._closeLogStream();
         }
