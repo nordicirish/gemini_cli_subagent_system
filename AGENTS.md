@@ -17,8 +17,8 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 
 ## 2. Git Policy
 - **Allowed (read-only):** `git status --short`, `git rev-parse HEAD`, `git branch --show-current`, `git diff`, `git log`.
-- **Only on explicit Human Owner request:** `git add`, `git commit`, `git push` (never `--force`, never staging gitignored runtime or secret files).
-- **Never run autonomously:** `branch`, `checkout`, `switch`, `fetch`, `pull`, `merge`, `reset`, `rebase`, `cherry-pick`, `amend`, `rm`, worktree creation. Leave the diff in the working tree and supply a commit message.
+- **Only on explicit Human Owner request:** `git add`, `git commit`, `git merge` (into `main`), `git push` (never `--force`, never staging gitignored runtime or secret files). When working in a feature branch/worktree and the Owner asks to commit and push, fast-forward merging into `main` and pushing `origin/main` is implicit.
+- **Never run autonomously:** `branch`, `checkout`, `switch`, `fetch`, `pull`, `reset`, `rebase`, `cherry-pick`, `amend`, `rm`, worktree creation. Leave the diff in the working tree and supply a commit message.
 - **Other repository:** never edit files or run Git writes in the separate `gem_trading_agent_system` repo unless the Owner asks.
 - **Branch lifecycle:** delete branches (and remove their worktrees, if any) once merged into `main` — include cleanup commands in merge closeout instructions or execute on explicit Human Owner request.
 
