@@ -1814,25 +1814,30 @@ async function pollData() {
                                 } else if (diff < -0.005) {
                                     chevron = `<span class="text-red" style="margin-left: 2px; font-weight: bold;">▼</span>`;
                                 }
-                                gexLine = `<div class="macro-gex ${gexColor}">GEX: ${gexVal}${chevron}</div>`;
+                                gexLine = `<div class="macro-gex ${gexColor}"><span class="macro-gex-label">GEX</span><span>${gexVal}${chevron}</span></div>`;
                             } else {
-                                gexLine = `<div class="macro-gex text-muted">GEX: —</div>`;
+                                gexLine = `<div class="macro-gex text-muted"><span class="macro-gex-label">GEX</span><span>—</span></div>`;
                             }
                         }
 
                         hudHtml += `
                             <div class="macro-card glass-panel${isMacroVeto ? ' macro-card-alert' : ''}" id="macro-card-${tickerStr.replace(/[^a-zA-Z0-9]/g, '')}">
                                 ${headerHtml}
-                                <div class="macro-val">${(row.price || 0).toFixed(2)}</div>
-                                <div class="macro-gap ${changeColor}"><span>${changeStr}</span>${gexLine}</div>
+                                <div class="macro-metrics">
+                                    <div class="macro-val">${(row.price || 0).toFixed(2)}</div>
+                                    <div class="macro-gap ${changeColor}"><span>${changeStr}</span></div>
+                                </div>
+                                ${gexLine}
                             </div>
                         `;
                     } else {
                         hudHtml += `
                             <div class="macro-card glass-panel empty-card" id="macro-card-${tickerStr.replace(/[^a-zA-Z0-9]/g, '')}">
                                 ${headerHtml}
-                                <div class="macro-val text-muted" style="font-size: 1.2rem; color: var(--text-muted); margin: 4px 0;">—</div>
-                                <div class="macro-gap text-muted" style="color: var(--text-muted); font-size: 0.9rem;">Awaiting data...</div>
+                                <div class="macro-metrics">
+                                    <div class="macro-val text-muted">—</div>
+                                    <div class="macro-gap text-muted">Awaiting data...</div>
+                                </div>
                             </div>
                         `;
                     }

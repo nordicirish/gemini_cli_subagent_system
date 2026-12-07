@@ -2589,6 +2589,20 @@ async function main() {
         assert.strictEqual(managerMaxHeightClipped, false, '.manager-table-container must not cap max-height at 200px');
     });
 
+    check('Macro HUD: 2-row card metrics layout separates GEX footer and uses container query', () => {
+        const spyCard = window.document.getElementById('macro-card-SPY');
+        const spyMetrics = spyCard && spyCard.querySelector('.macro-metrics');
+        const spyGexDirect = window.document.querySelector('#macro-card-SPY > .macro-gex');
+        assert(spyMetrics && spyMetrics.querySelector('.macro-val') && spyMetrics.querySelector('.macro-gap'),
+            'macro card should wrap .macro-val and .macro-gap inside .macro-metrics');
+        assert(spyGexDirect && !spyMetrics.contains(spyGexDirect) && !(spyGap && spyGap.contains(spyGexDirect)),
+            'macro-gex should sit as a direct child of .macro-card outside .macro-gap');
+        assert(proCss.includes('flex-direction: column;') && proCss.includes('container: macro-card / inline-size;'),
+            'styles.css should define .macro-card as a vertical container-queried tile');
+        assert(!/\.macro-card\s*\{\s*flex:\s*1\s+1\s+100%\s*;\s*\}/.test(proCss),
+            'styles.css must not keep stale .macro-card { flex: 1 1 100%; } override');
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;
