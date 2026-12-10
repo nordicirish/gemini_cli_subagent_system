@@ -194,6 +194,7 @@
 - [MANDATE_53](rules_reference.md#mandate_53): OPPORTUNITY_COST_ALPHA_ROTATION
 - [MANDATE_54](#mandate_54): SSR_PROXIMITY_LIQUIDATION
 - [A-3](#amendment_a_3): RATES_CREDIT_STRESS_GATE
+- [A-5](#amendment_a_5): Require non-null agreement_score_sa on all per-ticker decision_log emissions and block con…
 
 ## Engine Registry
 This registry serves as the system-wide directory mapping all active sub-agent and deterministic analytics components to their role, primary mandate ownership, and veto capabilities (Reference ENH_98 / MANDATE_04).
@@ -726,3 +727,9 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Content:** [ENH_258] DOUBLE_TOP_INTRADAY_CEILING_TRIM - When an active holding approaches within 0.5% of its morning peak (Chart Level B) during regular trading hours, while relative volume (rVol) decelerates below 1.0 or contracts across two consecutive turns, the Council is strictly prohibited from maintaining a 100% passive HOLD based on theoretical higher Fibonacci extensions. The Execution Engine must emit an immediate 10% to 15% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD at the double-top resistance to lock in morning alpha before distribution wicks form.
 - **Justification:** Forensic audit of session 2026-09-30 proved the Council forfeited $0.56/share ($1,739.92 total) on UMAC by holding passively as price tested $25.78, rolled over on contracting volume, and breached its session VWAP floor.
 - **Cross-Reference:** `execution.md` (10-15% Double-Top Resistance Alpha-Harvest Trim), `terminal.md` (Tactical Alpha-Harvest Trim Directive in EXECUTION_PAYLOAD), `rule_enforcer_engine.md` (Passive Hold Veto at Double Top), `bullish_gem.md` (Prohibition of Passive Fibonacci Extensions on Contracting rVol).
+
+<a name="amendment_a_5"></a>
+### [A-5] Require non-null agreement_score_sa on all per-ticker decision_log emissions and block con…
+- **Status:** ACTIVE (owner-approved 2026-12-10, `imp-a7f8963df46c`)
+- **Content:** Require non-null agreement_score_sa on all per-ticker decision_log emissions and block conflicting multi-action outputs for the same ticker within a single session_id
+- **Justification:** 15/18 scored rows missing agreement_score_sa; 1 UMAC conflict excluded and 1 AVEX HOLD/TRIM collision on 2026-12-02.
