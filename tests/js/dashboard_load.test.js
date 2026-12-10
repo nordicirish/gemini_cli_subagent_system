@@ -2200,8 +2200,11 @@ async function main() {
 
     // Quant Terminal's "To dashboard": the link fills in the trade form and never submits it.
     const draftForm = () => ['side', 'ticker', 'shares', 'price'].map((k) => window.document.getElementById(`trade-${k}`).value);
+    const tradeEntry = window.document.getElementById('trade-entry');
+    const entryClosedAtStart = !tradeEntry.open;
     window.history.replaceState(null, '', '#trade?side=BUY&ticker=AAPL&shares=10.5&price=98.25');
     window.openTradeDraft();
+    const entryOpenAfterDraft = tradeEntry.open;
     const draftFilled = draftForm();
     const draftHash = window.location.hash;
     window.history.replaceState(null, '', '#trade?side=BUY&ticker=%3Cb%3E&shares=-1&price=x');
@@ -2212,6 +2215,7 @@ async function main() {
     check('Trade links fill in the trade form, reject bad values and open the Portfolio view', () => {
         assert.strictEqual(draftFilled.join('|'), 'BUY|AAPL|10.5|98.25');
         assert.strictEqual(draftHash, '#portfolio');
+        assert(entryClosedAtStart && entryOpenAfterDraft, 'the form starts folded away and a trade link opens it');
         assert.strictEqual(draftAfterBad.join('|'), 'BUY|AAPL|10.5|98.25', 'a bad link changes nothing');
         assert(/not valid/.test(draftBadMsg), draftBadMsg);
         assert(window.document.getElementById('trade-feedback').classList.contains('active'), 'messages must be visible');
@@ -2240,6 +2244,31 @@ async function main() {
         });
         assert(/future/.test(tjFuture.error || ''), `future date rejected: ${JSON.stringify(tjFuture)}`);
         assert(/shares/.test(tjZero.error || ''), 'zero shares rejected');
+    });
+
+    // Trade history: a ticker filter, and the table scrolls inside the card.
+    const tjFilter = window.document.getElementById('trade-filter');
+    const tjVisible = () => [...window.document.querySelectorAll('#trades-body tr')].map((tr) => tr.cells[2].textContent.trim());
+    const tjCount = () => window.document.getElementById('trade-count').textContent;
+    const tjTrade = (ticker, side) => ({ ticker, side, shares: 1, price_usd: 10, executed_at_utc: '2026-12-01T15:00:00Z' });
+    window.renderTrades([tjTrade('UMAC', 'SELL'), tjTrade('<x>', 'BUY'), tjTrade('UMAC', 'BUY'), tjTrade('AKAM', 'BUY')]);
+    const tjOptions = [...tjFilter.options].map((o) => o.textContent);
+    const tjAll = [tjVisible(), tjCount()];
+    tjFilter.value = 'UMAC';
+    tjFilter.dispatchEvent(new window.Event('change'));
+    const tjUmac = [tjVisible(), tjCount()];
+    window.renderTrades([tjTrade('UMAC', 'BUY'), tjTrade('AKAM', 'SELL')]);
+    const tjKept = [tjFilter.value, tjVisible()];
+    window.renderTrades([tjTrade('AKAM', 'SELL')]);
+    const tjGone = [tjFilter.value, tjVisible(), tjCount()];
+    check('Trade history: ticker filter (escaped, kept across reloads, reset when gone) and a scrolling table', () => {
+        assert.deepStrictEqual(tjOptions, ['All stocks', '<x>', 'AKAM', 'UMAC']);
+        assert(!tjFilter.querySelector('x'), 'a ticker must not inject markup');
+        assert.deepStrictEqual(tjAll, [['UMAC', '<x>', 'UMAC', 'AKAM'], '4 trades']);
+        assert.deepStrictEqual(tjUmac, [['UMAC', 'UMAC'], '2 of 4 trades']);
+        assert.deepStrictEqual(tjKept, ['UMAC', ['UMAC']]);
+        assert.deepStrictEqual(tjGone, ['', ['AKAM'], '1 trade']);
+        assert(window.document.getElementById('trades-table').closest('.trades-scroll'), 'history sits in the scrolling box');
     });
 
     // After the bell the server leaves price/value null (trade plans fail closed) and sends a

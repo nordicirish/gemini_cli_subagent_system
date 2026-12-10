@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.10">
+    <link rel="stylesheet" href="styles.css?v=19.11">
     <link rel="stylesheet" href="modern_ui.css?v=18.71">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -408,6 +408,8 @@
                         </h3>
                         <span class="card-hint">Record trades you made · updates holdings &amp; cash · stores the market price at the time</span>
                     </div>
+                    <details class="trade-entry" id="trade-entry">
+                    <summary>Record a trade</summary>
                     <form id="trade-form" class="trade-form" autocomplete="off" novalidate>
                         <label>Side
                             <select id="trade-side" required>
@@ -444,8 +446,17 @@
                         </label>
                         <button type="submit" id="trade-submit" class="glow-btn sync-btn">Record trade</button>
                     </form>
+                    </details>
                     <div id="trade-feedback" class="status-message inline-feedback" role="status" aria-live="polite"></div>
-                    <div class="positions-table-wrap">
+                    <div class="trade-history-bar">
+                        <label>Show
+                            <select id="trade-filter" aria-label="Show trades for">
+                                <option value="">All stocks</option>
+                            </select>
+                        </label>
+                        <span id="trade-count" class="card-hint"></span>
+                    </div>
+                    <div class="positions-table-wrap trades-scroll">
                         <table class="positions-table" id="trades-table">
                             <thead>
                                 <tr>
@@ -1063,7 +1074,7 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.73"></script>
+    <script src="portfolio.js?v=18.74"></script>
     <script src="app.js?v=19.42"></script>
     <script src="modern_ui.js?v=18.84"></script>
 </body>

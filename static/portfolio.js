@@ -580,6 +580,9 @@ window.updatePortfolioTotals = updatePortfolioTotals;
 const dTradeForm = document.getElementById('trade-form');
 const dTradesBody = document.getElementById('trades-body');
 const dTradeFeedback = document.getElementById('trade-feedback');
+const dTradeFilter = document.getElementById('trade-filter');
+const dTradeCount = document.getElementById('trade-count');
+let _allTrades = [];
 
 function _tradeEsc(v) {
     return String(v === null || v === undefined ? '' : v)
@@ -651,13 +654,33 @@ function openTradeDraft() {
         return;
     }
     Object.entries({ side, ticker, shares, price }).forEach(([k, v]) => { document.getElementById(`trade-${k}`).value = v; });
+    const entry = document.getElementById('trade-entry');
+    if (entry) entry.open = true;
     _setTradeFeedback('From a paper trade in Quant Terminal. Not recorded yet: change the shares and price to your real fill, then press Record trade.', 'text-yellow');
     setTimeout(() => dTradeForm.scrollIntoView && dTradeForm.scrollIntoView({ block: 'center' }), 0);
 }
 
+// Keeps the ticker filter's choices in step with the recorded trades, and the choice made if it still exists.
 function renderTrades(trades) {
+    _allTrades = Array.isArray(trades) ? trades : [];
+    if (dTradeFilter) {
+        const chosen = dTradeFilter.value;
+        const tickers = [...new Set(_allTrades.map((t) => String(t.ticker || '')).filter(Boolean))].sort();
+        dTradeFilter.innerHTML = '<option value="">All stocks</option>'
+            + tickers.map((s) => `<option value="${_tradeEsc(s)}">${_tradeEsc(s)}</option>`).join('');
+        dTradeFilter.value = tickers.includes(chosen) ? chosen : '';
+    }
+    renderTradeRows();
+}
+
+function renderTradeRows() {
     if (!dTradesBody) return;
-    const list = Array.isArray(trades) ? trades : [];
+    const ticker = dTradeFilter ? dTradeFilter.value : '';
+    const list = ticker ? _allTrades.filter((t) => t.ticker === ticker) : _allTrades;
+    if (dTradeCount) {
+        const noun = (n) => `${n} trade${n === 1 ? '' : 's'}`;
+        dTradeCount.textContent = ticker ? `${list.length} of ${noun(_allTrades.length)}` : noun(_allTrades.length);
+    }
     if (!list.length) {
         dTradesBody.innerHTML = '<tr><td colspan="8" class="empty-msg">No trades recorded yet.</td></tr>';
         return;
@@ -704,7 +727,7 @@ function renderTrades(trades) {
 async function loadTrades() {
     if (!dTradesBody) return;
     try {
-        const res = await fetch(`${API_BASE_PORTFOLIO}/trades?limit=100`);
+        const res = await fetch(`${API_BASE_PORTFOLIO}/trades?limit=5000`);
         const data = await res.json();
         if (!res.ok || !data || data.status !== 'success') {
             dTradesBody.innerHTML = `<tr><td colspan="8" class="empty-msg">${_tradeEsc((data && data.detail) || 'Trade journal unavailable')}</td></tr>`;
@@ -758,6 +781,7 @@ async function submitTrade(e) {
 }
 
 if (dTradeForm) dTradeForm.addEventListener('submit', submitTrade);
+if (dTradeFilter) dTradeFilter.addEventListener('change', renderTradeRows);
 loadTrades();
 
 window.loadTrades = loadTrades;

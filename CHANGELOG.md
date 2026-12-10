@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Trade journal stays compact
+- The trade history scrolls inside its card instead of lengthening the page, and lists every trade (it stopped at 100).
+- **Show** filters the history to one stock.
+- The entry form is folded under **Record a trade**. A trade link from Quant Terminal opens it.
+
 ### Feature: Past decisions come back with their results
 - Trade memory now includes the Council's per-stock decisions, which were missing from it, and says how each turned out against SPY after five trading days.
 

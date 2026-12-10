@@ -79,7 +79,7 @@ Click any row (or Tab to it and press **Enter**) to open the 1-minute chart. The
 
 The **Portfolio** view shows a **Positions** table — shares, average cost (€), live price, value and unrealized P&L ($), and each holding's weight — with a **Trade plan** button per row. If a holding has no live price yet it shows `—` rather than an estimate. Outside market hours (after 16:00 ET, overnight and weekends) holdings are valued at the last close, marked with a small **close** tag (or **last** for an older quote); hover it for the quote time. Trade plans still wait for a live price.
 
-**Trade journal** (Portfolio view): record buys and sells you have already made at your broker, so you can review them later. Enter the side, ticker, shares and your fill price in USD (a decimal comma such as `1,5` is fine). Optionally add:
+**Trade journal** (Portfolio view): record buys and sells you have already made at your broker, so you can review them later. Open **Record a trade** to show the form, then enter the side, ticker, shares and your fill price in USD (a decimal comma such as `1,5` is fine). Optionally add:
 - **Fee:** the exact fee from your contract note, in € or $. The app never estimates fees, because broker fees (e.g. Nordea's) depend on your trading volume.
 - **EUR/USD:** the rate from your contract note. Leave it empty to use the live rate.
 - **When:** the date and time of the trade. Leave it empty for now.
@@ -90,6 +90,8 @@ Recording a trade updates your holdings and cash in one step:
 - **Buy:** shares go up, and your average cost (€) is recalculated including the fee. The cost is taken from your € cash.
 
 If a buy costs more than the cash the app has recorded, the trade is still saved, cash is set to €0 and you are asked to check your real cash balance and fix it under **Edit holdings & cash**. You cannot sell more shares than are recorded; record the missing buy first. Each trade also stores the price the app had at that moment, so the history shows your fill against the market (for example `$120.00 (+1.25%)`).
+
+The history lists every trade, newest first, and scrolls inside the card after about ten. Use **Show** to see the trades for one stock only.
 
 - **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
