@@ -11,6 +11,7 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ### Change: Trade journal stays compact
 - The trade history scrolls inside its card instead of lengthening the page, and lists every trade (it stopped at 100).
 - **Show** filters the history to one stock.
+- **Group by month** lists trades under collapsible months, each with its trade count and realized P&L.
 - The entry form is folded under **Record a trade**. A trade link from Quant Terminal opens it.
 
 ### Feature: Past decisions come back with their results

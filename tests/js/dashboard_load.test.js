@@ -2271,6 +2271,38 @@ async function main() {
         assert(window.document.getElementById('trades-table').closest('.trades-scroll'), 'history sits in the scrolling box');
     });
 
+    // Group by month: one header per month with its trade count and realized P&L; the newest starts open.
+    const tjGroup = window.document.getElementById('trade-group-month');
+    const tjAt = (ticker, when, pnl) => ({ ticker, side: pnl === null ? 'BUY' : 'SELL', shares: 1, price_usd: 10, executed_at_utc: when, realized_pnl_eur: pnl });
+    window.renderTrades([
+        tjAt('UMAC', '2026-12-09T15:00:00Z', 71.38), tjAt('XTND', '2026-12-02T15:00:00Z', -0.1),
+        tjAt('AKAM', '2026-11-20T15:00:00Z', null), tjAt('<m>', 'not a date', null),
+    ]);
+    const tjMonthView = () => [...window.document.querySelectorAll('#trades-body tr')].map((tr) => (
+        tr.classList.contains('trade-month-row') ? `# ${tr.textContent.replace(/\s+/g, ' ').trim()}` : tr.cells[2].textContent.trim()));
+    tjGroup.checked = true;
+    tjGroup.dispatchEvent(new window.Event('change'));
+    const tjGrouped = tjMonthView();
+    const tjSaved = window.localStorage.getItem('gem_trade_group_by_month');
+    window.document.querySelector('.trade-month-btn[data-month="2026-11"]').click();
+    window.document.querySelector('.trade-month-btn[data-month="2026-12"]').click();
+    const tjToggled = tjMonthView();
+    window.renderTrades([tjAt('UMAC', '2026-12-09T15:00:00Z', 1), tjAt('AKAM', '2026-11-20T15:00:00Z', null)]);
+    const tjAfterReload = tjMonthView();
+    tjGroup.checked = false;
+    tjGroup.dispatchEvent(new window.Event('change'));
+    const tjFlat = tjMonthView();
+    check('Trade history: group by month (count, P&L in cents, newest open, toggles kept, remembered)', () => {
+        assert.deepStrictEqual(tjGrouped, [
+            '# ▾ December 2026 2 trades · Realized P&L ▲ +€71.28', 'UMAC', 'XTND',
+            '# ▸ November 2026 1 trade', '# ▸ No date 1 trade',
+        ]);
+        assert.strictEqual(tjSaved, '1', 'the choice is remembered');
+        assert.deepStrictEqual(tjToggled.filter((r) => !r.startsWith('#')), ['AKAM']);
+        assert.deepStrictEqual(tjAfterReload.filter((r) => !r.startsWith('#')), ['AKAM'], 'months stay as the owner left them');
+        assert.deepStrictEqual(tjFlat, ['UMAC', 'AKAM']);
+    });
+
     // After the bell the server leaves price/value null (trade plans fail closed) and sends a
     // display-only `valuation` at the last close; the Positions view must show it, labelled.
     const ahPositions = [

@@ -582,7 +582,10 @@ const dTradesBody = document.getElementById('trades-body');
 const dTradeFeedback = document.getElementById('trade-feedback');
 const dTradeFilter = document.getElementById('trade-filter');
 const dTradeCount = document.getElementById('trade-count');
+const dTradeGroup = document.getElementById('trade-group-month');
 let _allTrades = [];
+// Months the owner opened or closed; any other month starts open only if it is the newest.
+const _tradeMonthToggles = new Map();
 
 function _tradeEsc(v) {
     return String(v === null || v === undefined ? '' : v)
@@ -685,43 +688,85 @@ function renderTradeRows() {
         dTradesBody.innerHTML = '<tr><td colspan="8" class="empty-msg">No trades recorded yet.</td></tr>';
         return;
     }
+    dTradesBody.innerHTML = dTradeGroup && dTradeGroup.checked
+        ? _tradeMonths(list).map((m, i) => {
+            const open = _tradeMonthToggles.has(m.key) ? _tradeMonthToggles.get(m.key) : i === 0;
+            const pnlTxt = m.pnlCents === null ? '' : ` · Realized P&amp;L ${_tradePnlText(m.pnlCents / 100)}`;
+            const header = `
+            <tr class="trade-month-row"><td colspan="8">
+                <button type="button" class="trade-month-btn" data-month="${_tradeEsc(m.key)}" aria-expanded="${open}">${open ? '▾' : '▸'} ${_tradeEsc(m.label)}</button>
+                <span class="card-hint">${m.trades.length} trade${m.trades.length === 1 ? '' : 's'}${pnlTxt}</span>
+            </td></tr>`;
+            return header + (open ? m.trades.map(_tradeRowHtml).join('') : '');
+        }).join('')
+        : list.map(_tradeRowHtml).join('');
+}
+
+function _tradeDate(t) {
+    const d = t.executed_at_utc ? new Date(t.executed_at_utc) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+function _tradePnlText(pnl) {
+    return `${pnl >= 0 ? '▲ +' : '▼ −'}€${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+// Newest-first trades in calendar months of the browser's time zone, the zone the Date column shows.
+// Realized P&L is summed in whole cents; it is null for a month with no sells.
+function _tradeMonths(list) {
+    const months = [];
+    list.forEach((t) => {
+        const d = _tradeDate(t);
+        const key = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'undated';
+        let m = months.find((x) => x.key === key);
+        if (!m) {
+            const label = d ? d.toLocaleString(undefined, { month: 'long', year: 'numeric' }) : 'No date';
+            m = { key, label, trades: [], pnlCents: null };
+            months.push(m);
+        }
+        m.trades.push(t);
+        const pnl = _tradeNum(t.realized_pnl_eur);
+        if (pnl !== null) m.pnlCents = (m.pnlCents || 0) + Math.round(pnl * 100);
+    });
+    return months;
+}
+
+function _tradeRowHtml(t) {
     const money = (v, sym) => {
         const n = _tradeNum(v);
         return n === null ? '—' : `${sym}${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
-    dTradesBody.innerHTML = list.map((t) => {
-        const when = t.executed_at_utc ? new Date(t.executed_at_utc) : null;
-        const whenTxt = when && !Number.isNaN(when.getTime()) ? when.toLocaleString() : _tradeEsc(t.executed_at_utc);
-        const isSell = t.side === 'SELL';
-        const price = _tradeNum(t.price_usd);
-        const mkt = _tradeNum(t.market_price_usd);
-        let mktTxt = '—';
-        let mktTitle = 'No market quote was available when this trade was recorded';
-        if (mkt !== null) {
-            const diff = price !== null && mkt > 0 ? ((price - mkt) / mkt) * 100 : null;
-            const diffTxt = diff === null ? '' : ` (${diff >= 0 ? '+' : ''}${diff.toFixed(2)}%)`;
-            mktTxt = `${money(mkt, '$')}${diffTxt}`;
-            mktTitle = `Quote ${_tradeEsc(t.market_price_source || '')} · ${_tradeEsc(t.market_price_freshness || '')}`
-                + ` · ${_tradeEsc(t.market_session || '')}${diff === null ? '' : ' · your fill vs this quote'}`;
-        }
-        const feeN = _tradeNum(t.fee);
-        const feeTxt = feeN === null ? '—' : money(feeN, t.fee_currency === 'USD' ? '$' : '€');
-        const pnl = _tradeNum(t.realized_pnl_eur);
-        const pnlCls = pnl === null ? 'text-muted' : (pnl >= 0 ? 'text-green' : 'text-red');
-        const pnlTxt = pnl === null ? '—' : `${pnl >= 0 ? '▲ +' : '▼ −'}€${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        const noteAttr = t.note ? ` title="${_tradeEsc(t.note)}"` : '';
-        return `
-            <tr${noteAttr}>
-                <td>${whenTxt}</td>
-                <td><span class="trade-side ${isSell ? 'trade-side-sell' : 'trade-side-buy'}">${isSell ? 'Sell' : 'Buy'}</span></td>
-                <td>${_tradeEsc(t.ticker)}</td>
-                <td class="num">${_tradeEsc(t.shares)}</td>
-                <td class="num">${money(price, '$')}</td>
-                <td class="num" title="${mktTitle}">${mktTxt}</td>
-                <td class="num">${feeTxt}</td>
-                <td class="num ${pnlCls}">${pnlTxt}</td>
-            </tr>`;
-    }).join('');
+    const when = _tradeDate(t);
+    const whenTxt = when ? when.toLocaleString() : _tradeEsc(t.executed_at_utc);
+    const isSell = t.side === 'SELL';
+    const price = _tradeNum(t.price_usd);
+    const mkt = _tradeNum(t.market_price_usd);
+    let mktTxt = '—';
+    let mktTitle = 'No market quote was available when this trade was recorded';
+    if (mkt !== null) {
+        const diff = price !== null && mkt > 0 ? ((price - mkt) / mkt) * 100 : null;
+        const diffTxt = diff === null ? '' : ` (${diff >= 0 ? '+' : ''}${diff.toFixed(2)}%)`;
+        mktTxt = `${money(mkt, '$')}${diffTxt}`;
+        mktTitle = `Quote ${_tradeEsc(t.market_price_source || '')} · ${_tradeEsc(t.market_price_freshness || '')}`
+            + ` · ${_tradeEsc(t.market_session || '')}${diff === null ? '' : ' · your fill vs this quote'}`;
+    }
+    const feeN = _tradeNum(t.fee);
+    const feeTxt = feeN === null ? '—' : money(feeN, t.fee_currency === 'USD' ? '$' : '€');
+    const pnl = _tradeNum(t.realized_pnl_eur);
+    const pnlCls = pnl === null ? 'text-muted' : (pnl >= 0 ? 'text-green' : 'text-red');
+    const pnlTxt = pnl === null ? '—' : _tradePnlText(pnl);
+    const noteAttr = t.note ? ` title="${_tradeEsc(t.note)}"` : '';
+    return `
+        <tr${noteAttr}>
+            <td>${whenTxt}</td>
+            <td><span class="trade-side ${isSell ? 'trade-side-sell' : 'trade-side-buy'}">${isSell ? 'Sell' : 'Buy'}</span></td>
+            <td>${_tradeEsc(t.ticker)}</td>
+            <td class="num">${_tradeEsc(t.shares)}</td>
+            <td class="num">${money(price, '$')}</td>
+            <td class="num" title="${mktTitle}">${mktTxt}</td>
+            <td class="num">${feeTxt}</td>
+            <td class="num ${pnlCls}">${pnlTxt}</td>
+        </tr>`;
 }
 
 async function loadTrades() {
@@ -782,6 +827,21 @@ async function submitTrade(e) {
 
 if (dTradeForm) dTradeForm.addEventListener('submit', submitTrade);
 if (dTradeFilter) dTradeFilter.addEventListener('change', renderTradeRows);
+if (dTradeGroup) {
+    try { dTradeGroup.checked = localStorage.getItem('gem_trade_group_by_month') === '1'; } catch (_) {}
+    dTradeGroup.addEventListener('change', () => {
+        try { localStorage.setItem('gem_trade_group_by_month', dTradeGroup.checked ? '1' : '0'); } catch (_) {}
+        renderTradeRows();
+    });
+}
+if (dTradesBody) {
+    dTradesBody.addEventListener('click', (e) => {
+        const btn = e.target.closest && e.target.closest('.trade-month-btn');
+        if (!btn) return;
+        _tradeMonthToggles.set(btn.dataset.month, btn.getAttribute('aria-expanded') !== 'true');
+        renderTradeRows();
+    });
+}
 loadTrades();
 
 window.loadTrades = loadTrades;

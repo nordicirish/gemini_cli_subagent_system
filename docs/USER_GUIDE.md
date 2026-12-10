@@ -91,7 +91,7 @@ Recording a trade updates your holdings and cash in one step:
 
 If a buy costs more than the cash the app has recorded, the trade is still saved, cash is set to €0 and you are asked to check your real cash balance and fix it under **Edit holdings & cash**. You cannot sell more shares than are recorded; record the missing buy first. Each trade also stores the price the app had at that moment, so the history shows your fill against the market (for example `$120.00 (+1.25%)`).
 
-The history lists every trade, newest first, and scrolls inside the card after about ten. Use **Show** to see the trades for one stock only.
+The history lists every trade, newest first, and scrolls inside the card after about ten. Use **Show** to see the trades for one stock only. Tick **Group by month** to list trades under each month, with its trade count and realized P&L; click a month to open or close it. The app remembers this choice.
 
 - **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
