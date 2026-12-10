@@ -50,7 +50,7 @@ Engineering agents (code, tests, docs, security, UI) and the Investment Council 
 | Security audit | `.\.venv\Scripts\python.exe scripts/audit_security.py` |
 | Regenerate agent manifests, rules, skills | `.\.venv\Scripts\python.exe scripts/sync_agent_manifests.py` (`--check` to verify) |
 | Dashboard JS tests | `npm run test:dashboard` ; `npm run test:sanitizer` |
-| Run the app | Always start from the `main` branch checkout (where `context/gem.db`, `cache/`, and `.venv` live — never from a feature branch/worktree): `.\.venv\Scripts\python.exe web_server.py` → `http://127.0.0.1:8000` (loopback only) |
+| Run the app | All requests to boot/start the server must run in the `main` branch checkout (`C:\github\gemini_cli_subagent_system`, where `context/gem.db`, `cache/`, and `.venv` live) — never create or boot from a feature branch/worktree (if currently in one, `Set-Location C:\github\gemini_cli_subagent_system` first): `.\.venv\Scripts\python.exe web_server.py` → `http://127.0.0.1:8000` (loopback only) |
 
 Scope-proportional routing (Protocol 05) is automated by `stage_gate.py`; heavy suites stay opt-in via `RUN_EXTENDED_TESTS=1`.
 
