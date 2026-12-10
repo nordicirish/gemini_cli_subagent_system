@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Warning before an average cost overwrites your trades
+- In **Edit holdings & cash**, changing a stock's average cost to something other than what its recorded trades give now asks before saving, and points out when the number is the dollar fill price rather than euros.
+
 ### Change: Trade journal stays compact
 - The trade history scrolls inside its card instead of lengthening the page, and lists every trade (it stopped at 100).
 - **Show** filters the history to one stock.

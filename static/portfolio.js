@@ -398,8 +398,87 @@ function getCurrentCash() {
 let isSavingPortfolio = false;
 let pendingPortfolioSave = null;
 
+// The euro average cost and share count each ticker's newest recorded trade left it at.
+function _tradeWacByTicker() {
+    const out = new Map();
+    const when = (t) => { const d = _tradeDate(t); return d ? d.getTime() : -Infinity; };
+    _allTrades.forEach((t) => {
+        const ticker = String(t.ticker || '').trim().toUpperCase();
+        if (!ticker) return;
+        const prev = out.get(ticker);
+        if (prev && when(prev.trade) >= when(t)) return;
+        out.set(ticker, { trade: t, wac: _tradeNum(t.wac_eur_after), shares: _tradeNum(t.shares_after), price: _tradeNum(t.price_usd) });
+    });
+    return out;
+}
+
+// Average costs changed by hand in Edit holdings that differ by more than 0.5% from the cost
+// the holding's recorded trades give. `looksUsd`: the value matches the last fill price in dollars.
+function _wacTradeMismatches() {
+    if (!dPortfolioBody || !_allTrades.length) return [];
+    const fromTrades = _tradeWacByTicker();
+    const out = [];
+    dPortfolioBody.querySelectorAll('tr.portfolio-item-row').forEach((row) => {
+        const ticker = ((row.cells[0] && row.cells[0].textContent) || '').trim().toUpperCase();
+        const input = row.querySelector('[data-key="wac"]');
+        const last = fromTrades.get(ticker);
+        if (!input || !last || !(last.wac > 0) || !(last.shares > 0)) return;
+        const typed = _tradeNum(input.value);
+        const saved = _tradeNum(input.getAttribute('data-saved-wac'));
+        if (!(typed > 0) || typed === saved || Math.abs(typed - last.wac) <= last.wac * 0.005) return;
+        const looksUsd = last.price > 0 && Math.abs(typed - last.price) <= last.price * 0.005;
+        out.push({ ticker, input, typed, saved, tradeWac: last.wac, price: last.price, looksUsd });
+    });
+    return out;
+}
+
+function _wacMoney(v, sym) {
+    return `${sym}${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+}
+
+let _wacWarningOpen = false;
+
+// Before a save, warns about hand-typed average costs that disagree with the recorded trades.
+// Returns the portfolio to save: unchanged if the owner keeps the typed values, or with those
+// average costs put back if they cancel. Returns null while another warning is open.
+async function _checkWacAgainstTrades(pArray) {
+    const mismatches = _wacTradeMismatches();
+    if (!mismatches.length) return pArray;
+    if (_wacWarningOpen) return null;
+    const lines = mismatches.map((m) => {
+        let line = `${m.ticker}: you entered an average cost of ${_wacMoney(m.typed, '€')}, but your recorded trades give ${_wacMoney(m.tradeWac, '€')}.`;
+        if (m.looksUsd) line += ` Average cost is in euros; ${_wacMoney(m.price, '$')} is the price you paid in dollars.`;
+        return line;
+    });
+    const many = mismatches.length > 1;
+    const message = `${lines.join(' ')} Save ${many ? 'these average costs' : _wacMoney(mismatches[0].typed, '€')} anyway?`;
+    let keep = true;
+    if (typeof window.gemConfirm === 'function') {
+        _wacWarningOpen = true;
+        try {
+            keep = await window.gemConfirm(message, { confirmLabel: 'Save anyway', cancelLabel: 'Keep the old cost', danger: true });
+        } finally {
+            _wacWarningOpen = false;
+        }
+    } else {
+        setPortfolioHint(message.replace(/ Save .* anyway\?$/, ''), 'text-yellow');
+    }
+    if (keep) return pArray;
+    const restored = new Map();
+    mismatches.forEach((m) => {
+        const back = m.saved !== null ? m.saved : m.tradeWac;
+        m.input.value = String(back);
+        restored.set(m.ticker, back);
+    });
+    updatePortfolioTotals();
+    return pArray.map((i) => {
+        const t = String(i.ticker || '').trim().toUpperCase();
+        return restored.has(t) ? { ...i, wac: restored.get(t) } : i;
+    });
+}
+
 async function savePortfolio(portfolioArr, options = {}) {
-    const pArray = portfolioArr || getCurrentPortfolio();
+    let pArray = portfolioArr || getCurrentPortfolio();
     const missingWac = pArray.find(i => (Number(i.shares) || 0) > 0 && !(Number(i.wac) > 0));
     const btn = dSavePortfolioBtn;
     const feedbackEl = getPortfolioFeedbackEl();
@@ -423,6 +502,13 @@ async function savePortfolio(portfolioArr, options = {}) {
             }
         }
         return;
+    }
+
+    if (!options.wacChecked) {
+        const checked = await _checkWacAgainstTrades(pArray);
+        if (checked === null) return;  // the warning for another save is still open
+        options = { ...options, wacChecked: true };
+        pArray = checked;
     }
 
     if (isSavingPortfolio) {
@@ -508,7 +594,7 @@ async function savePortfolio(portfolioArr, options = {}) {
         if (pendingPortfolioSave) {
             const next = pendingPortfolioSave;
             pendingPortfolioSave = null;
-            savePortfolio(next);
+            savePortfolio(next, { wacChecked: true });
         }
     }
 }

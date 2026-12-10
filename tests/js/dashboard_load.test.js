@@ -2303,6 +2303,43 @@ async function main() {
         assert.deepStrictEqual(tjFlat, ['UMAC', 'AKAM']);
     });
 
+    // Edit holdings: a hand-typed average cost that disagrees with the recorded trades asks first.
+    window.renderPortfolio(API['/api/basket']);  // NVDA 10 @ €100
+    window.renderTrades([
+        { ticker: 'NVDA', side: 'BUY', shares: 5, price_usd: '120', executed_at_utc: '2026-11-01T15:00:00Z', shares_after: '5', wac_eur_after: '90' },
+        { ticker: 'NVDA', side: 'BUY', shares: 5, price_usd: '120', executed_at_utc: '2026-12-02T15:00:00Z', shares_after: '10', wac_eur_after: '100' },
+    ]);
+    const wcInput = () => window.document.querySelector('#portfolio-manager-body tr.portfolio-item-row [data-key="wac"]');
+    const wcPosts = () => calls.filter((c) => c === 'POST /api/basket').length;
+    const wcDialog = () => window.document.querySelector('.gem-dialog-overlay');
+    const wcPosts0 = wcPosts();
+    wcInput().value = '120';
+    const wcCancelSave = window.savePortfolio(null, { explicit: true });
+    await new Promise((r) => setTimeout(r, 0));
+    const wcMsg = wcDialog() ? wcDialog().textContent : '';
+    window.document.querySelector('.gem-dialog-cancel').click();
+    await wcCancelSave;
+    const wcAfterCancel = [wcInput().value, wcPosts() - wcPosts0];
+    wcInput().value = '120';
+    const wcKeepSave = window.savePortfolio(null, { explicit: true });
+    await new Promise((r) => setTimeout(r, 0));
+    window.document.querySelector('.gem-dialog-confirm').click();
+    await wcKeepSave;
+    const wcKeptPosts = wcPosts() - wcPosts0;
+    window.renderPortfolio(API['/api/basket']);
+    wcInput().value = '100.3';  // within 0.5% of the trades' cost: no question
+    await window.savePortfolio(null, { explicit: true });
+    const wcCloseNoDialog = [!wcDialog(), wcPosts() - wcPosts0];
+    window.renderPortfolio(API['/api/basket']);
+    window.renderTrades(API['/api/trades'].trades);
+    check('Edit holdings: warns before saving an average cost that disagrees with the recorded trades', () => {
+        assert(/NVDA: you entered an average cost of €120\.00, but your recorded trades give €100\.00\./.test(wcMsg), wcMsg);
+        assert(/in euros; \$120\.00 is the price you paid in dollars/.test(wcMsg), `dollar hint: ${wcMsg}`);
+        assert.deepStrictEqual(wcAfterCancel, ['100', 1], 'cancel puts the old cost back and saves only that');
+        assert.strictEqual(wcKeptPosts, 2, 'Save anyway saves');
+        assert.deepStrictEqual(wcCloseNoDialog, [true, 3]);
+    });
+
     // After the bell the server leaves price/value null (trade plans fail closed) and sends a
     // display-only `valuation` at the last close; the Positions view must show it, labelled.
     const ahPositions = [

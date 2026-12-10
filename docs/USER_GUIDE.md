@@ -93,7 +93,7 @@ If a buy costs more than the cash the app has recorded, the trade is still saved
 
 The history lists every trade, newest first, and scrolls inside the card after about ten. Use **Show** to see the trades for one stock only. Tick **Group by month** to list trades under each month, with its trade count and realized P&L; click a month to open or close it. The app remembers this choice.
 
-- **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit.
+- **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit. If you change the average cost of a stock you have recorded trades for, and it differs from the cost those trades give, the app asks before saving. It also tells you when the number you typed is the dollar price you paid. **Keep the old cost** puts the previous value back.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
 - **Portfolio health & trim plan:** which strategies suit the current market, active risk guards, trim sizes, how much of your risk each holding carries and which two move most alike, and your decision backtest hit rate (how often past calls were right against SPY after five trading days).
 
