@@ -70,13 +70,13 @@ except ImportError:
 # cloud_sync removed — GDrive Decoupling Guardrail (ANTIGRAVITY v11.03)
 
 try:
-    from persistence import get_persistence_service, PersistenceValidationError, strip_ssot_history
+    from persistence import get_persistence_service, PersistenceIntegrityError, PersistenceValidationError, strip_ssot_history
     from persistence.contracts import (
         serialize_json_with_exact_decimals,
         validate_financial_decimal,
     )
 except ImportError:
-    from python.persistence import get_persistence_service, PersistenceValidationError, strip_ssot_history
+    from python.persistence import get_persistence_service, PersistenceIntegrityError, PersistenceValidationError, strip_ssot_history
     from python.persistence.contracts import (
         serialize_json_with_exact_decimals,
         validate_financial_decimal,
@@ -229,6 +229,28 @@ class TradeRecordRequest(BaseModel):
     def _reject_float(cls, v: Any) -> Any:
         if isinstance(v, (float, bool)):
             raise ValueError("Binary float/bool not allowed at the financial boundary")
+        return v
+
+
+class TradeCostCorrectionRequest(BaseModel):
+    """The correct average cost (EUR) a recorded sale should have been booked against."""
+    model_config = ConfigDict(extra="forbid")
+
+    wac_eur: Decimal
+    update_holding: bool = False
+
+    @field_validator("wac_eur", mode="before")
+    @classmethod
+    def _reject_float(cls, v: Any) -> Any:
+        if isinstance(v, (float, bool)):
+            raise ValueError("Binary float/bool not allowed at the financial boundary")
+        return v
+
+    @field_validator("update_holding", mode="before")
+    @classmethod
+    def _strict_bool(cls, v: Any) -> Any:
+        if not isinstance(v, bool):
+            raise ValueError("update_holding must be true or false")
         return v
 
 # --- LOGGING SYSTEM ---
@@ -1965,6 +1987,48 @@ async def record_trade_endpoint(request: Request):
     except Exception as e:
         framework.log(f"[Error] Trade record failed: {redact_secrets(str(e))}")
         return JSONResponse({"status": "error", "detail": "Failed to record trade"}, status_code=503)
+
+
+@app.post("/api/trades/{trade_id}/correct_cost")
+async def correct_trade_cost_endpoint(trade_id: str, request: Request):
+    """Correct the average cost a recorded sale was booked against; its realized P&L is recomputed."""
+    from tool_registry import authorize_financial_mutation
+    authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
+    try:
+        raw_bytes = await request.body()
+        try:
+            raw_payload = json.loads(
+                raw_bytes.decode("utf-8"),
+                parse_float=Decimal,
+                parse_constant=_reject_non_finite_json_constant,
+            )
+            req = TradeCostCorrectionRequest.model_validate(raw_payload)
+        except (ValidationError, PersistenceValidationError, ValueError) as ve:
+            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+        service = get_persistence_service()
+        result = service.correct_trade_cost(trade_id, req.wac_eur, update_holding=req.update_holding)
+        t = result.get("trade") or {}
+        prev = result.get("previous") or {}
+        framework.log(
+            f"[System] Trade corrected: {t.get('side')} {t.get('shares')} {t.get('ticker')} average cost "
+            f"EUR {prev.get('wac_eur_before')} -> {t.get('wac_eur_before')}, realized P&L "
+            f"EUR {prev.get('realized_pnl_eur')} -> {t.get('realized_pnl_eur')}"
+            f"{' (holding updated)' if result.get('holding_updated') else ''}"
+        )
+        if result.get("holding_updated"):
+            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+            _refresh_live_state_after_portfolio_change(service, held)
+        return DecimalJSONResponse(result)
+    except PermissionError:
+        raise
+    except PersistenceValidationError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+    except PersistenceIntegrityError as ie:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ie))}, status_code=409)
+    except Exception as e:
+        framework.log(f"[Error] Trade correction failed: {redact_secrets(str(e))}")
+        return JSONResponse({"status": "error", "detail": "Failed to correct trade"}, status_code=503)
 
 
 @app.get("/api/trades")

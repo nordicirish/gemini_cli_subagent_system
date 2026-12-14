@@ -2235,7 +2235,9 @@ async function main() {
     const tjZero = window.buildTradePayload();
     check('Trade journal: history row (fill vs market %, fee, realized P&L, escaped note) and string payload', () => {
         assert.strictEqual(tjRows.length, 1, 'one recorded trade row');
-        assert.deepStrictEqual(tjCells.slice(1, 8), ['Sell', 'NVDA', '4', '$132.00', '$120.00 (+10.00%)', '€6.00', '▲ +€74.00']);
+        assert.deepStrictEqual(tjCells.slice(1, 7), ['Sell', 'NVDA', '4', '$132.00', '$120.00 (+10.00%)', '€6.00']);
+        assert.strictEqual(tjRows[0].cells[7].querySelector('span').textContent, '▲ +€74.00');
+        assert(tjRows[0].cells[7].querySelector('.trade-fix-btn'), 'a sale offers Fix cost');
         assert.strictEqual(tjRows[0].getAttribute('title'), '<b>trim</b>', 'note is shown as text, not HTML');
         assert(!tjRows[0].querySelector('b'), 'note must not inject markup');
         // jsdom objects come from another realm, so compare by value.
@@ -2301,6 +2303,100 @@ async function main() {
         assert.deepStrictEqual(tjToggled.filter((r) => !r.startsWith('#')), ['AKAM']);
         assert.deepStrictEqual(tjAfterReload.filter((r) => !r.startsWith('#')), ['AKAM'], 'months stay as the owner left them');
         assert.deepStrictEqual(tjFlat, ['UMAC', 'AKAM']);
+    });
+
+    // Fix cost: a sale booked against the wrong average cost is corrected from its history row.
+    const fxBuyId = 'b'.repeat(32);
+    const fxSellId = 'c'.repeat(32);
+    const fxTrades = [
+        { trade_id: fxSellId, ticker: 'AVEX', side: 'SELL', shares: '16', price_usd: '16.87', eurusd_rate: '1.0827',
+          executed_at_utc: '2026-12-03T15:50:46Z', shares_after: '94', wac_eur_before: '15.36', wac_eur_after: '15.36', realized_pnl_eur: '3.54' },
+        { trade_id: fxBuyId, ticker: 'AVEX', side: 'BUY', shares: '110', price_usd: '15.36', eurusd_rate: '1.0859',
+          executed_at_utc: '2026-12-02T15:01:00Z', shares_after: '110', wac_eur_after: '14.1449' },
+    ];
+    window.renderTrades(fxTrades);
+    const fxButtons = [...window.document.querySelectorAll('#trades-body .trade-fix-btn')].map((b) => b.dataset.trade);
+    window.document.querySelector(`.trade-fix-btn[data-trade="${fxSellId}"]`).click();
+    const fxForm = () => window.document.querySelector('#trades-body .trade-fix-form');
+    const fxOpened = Boolean(fxForm());
+    const fxPrefill = fxForm().querySelector('.trade-fix-wac').value;
+    const fxWac = fxForm().querySelector('.trade-fix-wac');
+    fxWac.value = '14,1449';
+    fxWac.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const fxPreview = fxForm().querySelector('.trade-fix-preview').textContent;
+    fxForm().querySelector('.trade-fix-update-holding').checked = true;
+    const fxPosts = [];
+    const fxFetch = window.fetch;
+    window.fetch = async (url, opts = {}) => {
+        if (String(url).includes('/correct_cost')) {
+            fxPosts.push({ url: String(url), body: JSON.parse(opts.body) });
+            return { ok: true, status: 200, json: async () => ({
+                status: 'success', holding_updated: true,
+                trade: { ...fxTrades[0], wac_eur_before: '14.1449', wac_eur_after: '14.1449', realized_pnl_eur: '22.98' },
+            }) };
+        }
+        return fxFetch(url, opts);
+    };
+    fxForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    window.fetch = fxFetch;
+    const fxFeedback = window.document.getElementById('trade-feedback').textContent;
+    const fxClosed = !fxForm();
+    window.renderTrades(fxTrades);
+    window.document.querySelector(`.trade-fix-btn[data-trade="${fxSellId}"]`).click();
+    fxForm().querySelector('.trade-fix-wac').value = '14.12345';
+    fxForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    const fxBadMsg = fxForm().querySelector('.trade-fix-msg').textContent;
+    fxForm().querySelector('.trade-fix-cancel').click();
+    const fxCancelled = !fxForm();
+    window.renderTrades([{ ...fxTrades[0], trade_id: 'd'.repeat(32), executed_at_utc: '2026-12-01T10:00:00Z' }, fxTrades[0]]);
+    window.document.querySelector(`.trade-fix-btn[data-trade="${'d'.repeat(32)}"]`).click();
+    const fxOlderHasHoldingOpt = Boolean(fxForm().querySelector('.trade-fix-update-holding'));
+    fxForm().querySelector('.trade-fix-cancel').click();
+    check('Trade history: Fix cost corrects a sale\'s average cost (preview, holding option, validation)', () => {
+        assert.deepStrictEqual(fxButtons, [fxSellId], 'only sales offer Fix cost');
+        assert(fxOpened, 'the correction form opens under the sale');
+        assert.strictEqual(fxPrefill, '15.36');
+        assert.strictEqual(fxPreview, 'Realized P&L: ▲ +€3.54 → ▲ +€22.98');
+        assert.deepStrictEqual(fxPosts, [{ url: `/api/trades/${fxSellId}/correct_cost`, body: { wac_eur: '14.1449', update_holding: true } }]);
+        assert(/Corrected: AVEX sale now uses an average cost of €14\.1449, realized P&L ▲ \+€22\.98\. Your AVEX holding's average cost is now €14\.1449\./.test(fxFeedback), fxFeedback);
+        assert(fxClosed, 'the form closes after saving');
+        assert(/up to 4 decimal places/.test(fxBadMsg), fxBadMsg);
+        assert(fxCancelled, 'Cancel closes the form');
+        assert.strictEqual(fxOlderHasHoldingOpt, false, 'an older sale cannot update the holding');
+    });
+    window.renderTrades(API['/api/trades'].trades);
+
+    // Stock Finder results are one click away from the Research view and the cloud progress banner.
+    const siCount = API['/api/colab/artifacts/quant_scout'].data.candidates.length;
+    const siLink = window.document.getElementById('colab-scout-results-link');
+    const siLinkText = siLink.hidden ? '' : siLink.textContent.replace(/\s+/g, ' ').trim();
+    const siOpportunitiesShown = () => !window.document.getElementById('view-opportunities').hidden;
+    window.setWorkspaceView('research');
+    siLink.querySelector('[data-show-stock-ideas]').click();
+    const siLinkOpened = siOpportunitiesShown();
+    window.setWorkspaceView('research');
+    window.renderColabProgressAndSetup({ transport: { ready: true }, pipeline: { state: 'succeeded', trigger: 'manual', percent: 100, jobs: {
+        vol_surface: { status: 'succeeded', label: 'Options Flow & Vol Surface' },
+        quant_scout: { status: 'succeeded', label: 'Stock Finder (500+)' },
+    } } });
+    const siChip = window.document.querySelector('#colab-pipeline-chips button[data-show-stock-ideas]');
+    const siOtherChipIsText = window.document.querySelector('#colab-pipeline-chips span.colab-pipeline-chip');
+    if (siChip) siChip.click();
+    const siChipOpened = siOpportunitiesShown();
+    window.renderColabProgressAndSetup({ transport: { ready: true }, pipeline: { state: 'running', percent: 50, jobs: {
+        quant_scout: { status: 'running', label: 'Stock Finder (500+)' },
+    } } });
+    const siRunningChipLink = window.document.querySelector('#colab-pipeline-chips button[data-show-stock-ideas]');
+    window.setWorkspaceView('today');
+    check('Stock Finder: Research shows how many ideas are ready, and the link and finished chip open Opportunities', () => {
+        assert(new RegExp(`^Stock Finder: ${siCount} stock ideas ready Show in Opportunities →$`).test(siLinkText), siLinkText);
+        assert(siLinkOpened, 'the Research link opens Opportunities');
+        assert(siChip && /Stock Finder \(500\+\) →/.test(siChip.textContent), 'a finished Stock Finder chip is a link');
+        assert(siOtherChipIsText, 'other chips stay plain labels');
+        assert(siChipOpened, 'the chip opens Opportunities');
+        assert(!siRunningChipLink, 'a running Stock Finder chip is not a link');
     });
 
     // Edit holdings: a hand-typed average cost that disagrees with the recorded trades asks first.

@@ -765,6 +765,121 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
                 out[k] = Decimal(v)
         return out
 
+    def correct_trade_cost(
+        self,
+        trade_id: str,
+        wac_eur: Any,
+        update_holding: bool = False,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Corrects the average cost (EUR) a recorded sale was booked against and recomputes its
+        realized P&L with the same rules as record_trade. Shares, prices, FX, fee and cash are
+        unchanged: a sale's proceeds do not depend on the average cost.
+
+        `update_holding`: also set the holding's average cost to `wac_eur`, in the same
+        transaction. Allowed only when this sale is the stock's latest trade and the holding still
+        has the shares the sale left.
+        """
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource="trade_journal",
+            payload={"trade_id": trade_id, "wac_eur": wac_eur, "update_holding": update_holding},
+            caller_role=caller_role,
+        )
+        tid = str(trade_id or "").strip().lower()
+        if len(tid) != 32 or any(c not in "0123456789abcdef" for c in tid):
+            raise PersistenceValidationError("Unknown trade")
+        if not isinstance(update_holding, bool):
+            raise PersistenceValidationError("update_holding must be true or false")
+        wac = validate_financial_decimal(wac_eur, "wac_eur", max_scale=4, allow_zero=False)
+
+        cid = uuid.uuid4().hex
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=True) as uow:
+                row = uow.trade_journal.get_trade("PRIMARY", tid)
+                if row is None:
+                    raise PersistenceValidationError("Unknown trade")
+                if row["side"] != "SELL":
+                    raise PersistenceValidationError("Only a sale can be corrected: a buy sets the average cost itself.")
+                ticker = row["ticker"]
+                effect = compute_trade_effect(
+                    side="SELL",
+                    shares=row["shares"],
+                    price_usd=row["price_usd"],
+                    eurusd_rate=row["eurusd_rate"],
+                    held_shares=row["shares_before"],
+                    held_wac_eur=wac,
+                    cash_eur=row["cash_eur_before"],
+                    fee=row["fee"],
+                    fee_currency=row["fee_currency"],
+                )
+                # The recomputed sale must reproduce what was recorded apart from the cost.
+                if effect.shares_after != row["shares_after"] or effect.cash_eur_after != row["cash_eur_after"]:
+                    raise PersistenceIntegrityError(
+                        "This sale's recorded figures don't add up, so it was not changed."
+                    )
+
+                holding_updated = False
+                if update_holding:
+                    latest = uow.trade_journal.list_trades("PRIMARY", ticker=ticker, limit=1)
+                    if not latest or latest[0]["trade_id"] != tid:
+                        raise PersistenceValidationError(
+                            f"There is a later {ticker} trade, so the holding was not changed. "
+                            "Untick the holding option, or set the cost under Edit holdings & cash."
+                        )
+                    pos = uow.positions.get_position("PRIMARY", ticker)
+                    if pos is None or effect.shares_after <= 0:
+                        raise PersistenceValidationError(f"You no longer hold {ticker}, so there is no holding to update.")
+                    if Decimal(pos.shares) != effect.shares_after:
+                        raise PersistenceValidationError(
+                            f"Your {ticker} holding is {pos.shares} shares, not the {effect.shares_after} this sale "
+                            "left, so it was not changed. Set the cost under Edit holdings & cash."
+                        )
+
+                change = uow.trade_journal.correct_trade_cost(
+                    "PRIMARY",
+                    tid,
+                    wac_eur_before=wac,
+                    wac_eur_after=effect.wac_eur_after,
+                    realized_pnl_eur=effect.realized_pnl_eur,
+                    correlation_id=cid,
+                    caller_role=caller_role,
+                )
+                if update_holding:
+                    uow.positions.upsert_position(
+                        account_id="PRIMARY",
+                        ticker=ticker,
+                        shares=pos.shares,
+                        wac_eur=wac,
+                        correlation_id=cid,
+                        caller_role=caller_role,
+                    )
+                    holding_updated = True
+                updated = uow.trade_journal.get_trade("PRIMARY", tid)
+        except TradeRejectedError as tre:
+            raise PersistenceValidationError(str(tre)) from tre
+        except TransactionIntegrityError as tie:
+            raise PersistenceIntegrityError(f"Transaction integrity failure: {tie}") from tie
+        except (PermissionError, PersistenceValidationError, PersistenceIntegrityError):
+            raise
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        except Exception as e:
+            raise PersistenceError(f"Failed to correct trade in SQLite: {e}") from e
+
+        before = change["before"]
+        return {
+            "status": "success",
+            "trade": self._trade_public(updated),
+            "previous": {
+                "wac_eur_before": Decimal(before["wac_eur_before"]) if before.get("wac_eur_before") else None,
+                "realized_pnl_eur": Decimal(before["realized_pnl_eur"]) if before.get("realized_pnl_eur") else None,
+            },
+            "holding_updated": holding_updated,
+            "correlation_id": cid,
+        }
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         try:
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:

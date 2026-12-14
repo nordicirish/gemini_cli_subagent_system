@@ -1,13 +1,16 @@
 """
 Trade Journal Repository (core schema v3).
 
-Append-only record of Owner-entered buys/sells. Rows are written inside the same UnitOfWork as
-the resulting position and cash mutations (see SqlitePersistenceAdapter.record_trade), share
-their changelog correlation_id as `trade_id`, and are never updated or deleted by the app.
+Record of Owner-entered buys/sells. Rows are written inside the same UnitOfWork as the resulting
+position and cash mutations (see SqlitePersistenceAdapter.record_trade) and share their changelog
+correlation_id as `trade_id`. Rows are never deleted. The one change the app makes afterwards is
+`correct_trade_cost`: the average cost a sale was booked against and its realized P&L, with the
+old and new values written to financial_changelog in the same transaction.
 All decimal values are stored as exact canonical TEXT.
 """
 
 import sqlite3
+import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -22,6 +25,7 @@ from python.database.repositories.base import (
     validate_identifier,
     validate_timestamp_utc,
 )
+from python.database.repositories.financial import _FinancialMutationCapability, _acquire_mutation_credential
 from python.tool_registry import authorize_financial_mutation
 
 __all__ = ["TradeJournalRepository", "TRADE_JOURNAL_COLUMNS"]
@@ -65,6 +69,13 @@ _REQUIRED_COLUMNS = frozenset({
     "shares_before", "shares_after", "cash_eur_before", "cash_eur_after",
 })
 _MAX_TEXT = 500
+_COST_FIELDS = ("wac_eur_before", "wac_eur_after", "realized_pnl_eur")
+
+
+def _validate_trade_id(trade_id: Any) -> str:
+    if not isinstance(trade_id, str) or len(trade_id) != 32 or any(c not in "0123456789abcdef" for c in trade_id):
+        raise ValidationError("trade_id must be 32 lowercase hex characters")
+    return trade_id
 
 
 def _to_text(col: str, value: Any) -> Optional[str]:
@@ -118,6 +129,95 @@ class TradeJournalRepository(BaseRepository):
             except sqlite3.IntegrityError as e:
                 raise IntegrityConflictError(f"Integrity constraint violation recording trade: {e}") from e
         return row
+
+    def get_trade(self, account_id: str, trade_id: str) -> Optional[Dict[str, Any]]:
+        """One recorded trade, or None. Decimal columns come back as exact Decimals."""
+        self._check_active()
+        norm_account = validate_identifier(account_id, "account_id")
+        norm_id = _validate_trade_id(trade_id)
+        raw = self._conn.execute(
+            f"SELECT {', '.join(TRADE_JOURNAL_COLUMNS)} FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+            (norm_account, norm_id),
+        ).fetchone()
+        if raw is None:
+            return None
+        item = dict(zip(TRADE_JOURNAL_COLUMNS, raw))
+        for c in _DECIMAL_COLUMNS:
+            if item.get(c) is not None:
+                item[c] = Decimal(item[c])
+        return item
+
+    def correct_trade_cost(
+        self,
+        account_id: str,
+        trade_id: str,
+        wac_eur_before: Decimal,
+        wac_eur_after: Optional[Decimal],
+        realized_pnl_eur: Decimal,
+        correlation_id: Optional[str] = None,
+        caller_role: Optional[str] = None,
+        timestamp_utc: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Rewrites a recorded SELL's average cost and realized P&L (computed by the caller).
+
+        Only those three columns change; the old and new values go to financial_changelog
+        (operation `correct_trade_cost`) inside the same transaction.
+        """
+        self._check_active()
+        norm_account = validate_identifier(account_id, "account_id")
+        norm_id = _validate_trade_id(trade_id)
+        if wac_eur_before is None or realized_pnl_eur is None:
+            raise ValidationError("A corrected sale needs an average cost and a realized P&L")
+        after_state = {"trade_id": norm_id}
+        for col, val in zip(_COST_FIELDS, (wac_eur_before, wac_eur_after, realized_pnl_eur)):
+            after_state[col] = _to_text(col, val)
+        if Decimal(after_state["wac_eur_before"]) <= 0:
+            raise ValidationError("trade_journal.wac_eur_before must be > 0")
+        valid_ts = validate_timestamp_utc(timestamp_utc)
+        cid = correlation_id or uuid.uuid4().hex
+        effective_actor = _resolve_effective_actor(caller_role)
+        target_resource = f"trade_journal/{norm_account}/{norm_id}"
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource=target_resource,
+            payload=after_state,
+            caller_role=effective_actor,
+        )
+
+        from python.database.repositories.audit import FinancialChangelogRepository
+
+        with repository_transaction(self._conn, uow=self._uow):
+            found = self._conn.execute(
+                "SELECT side, wac_eur_before, wac_eur_after, realized_pnl_eur FROM trade_journal "
+                "WHERE account_id = ? AND trade_id = ?",
+                (norm_account, norm_id),
+            ).fetchone()
+            if found is None:
+                raise ValidationError("No recorded trade with that id")
+            if found[0] != "SELL":
+                raise ValidationError("Only a sale's average cost can be corrected")
+            before_state = {"trade_id": norm_id, **dict(zip(_COST_FIELDS, found[1:]))}
+            self._conn.execute(
+                "UPDATE trade_journal SET wac_eur_before = ?, wac_eur_after = ?, realized_pnl_eur = ? "
+                "WHERE account_id = ? AND trade_id = ?",
+                (after_state["wac_eur_before"], after_state["wac_eur_after"], after_state["realized_pnl_eur"],
+                 norm_account, norm_id),
+            )
+            increment_db_revision(self._conn, valid_ts)
+            cap = _FinancialMutationCapability(
+                credential=_acquire_mutation_credential(),
+                connection=self._conn,
+                correlation_id=cid,
+                actor_role=effective_actor,
+                operation_name="correct_trade_cost",
+                target_resource=target_resource,
+                before_state=before_state,
+                after_state=after_state,
+                approval_digest=None,
+                timestamp_utc=valid_ts,
+            )
+            FinancialChangelogRepository(self._conn).append_entry(mutation_capability=cap)
+        return {"before": before_state, "after": after_state, "correlation_id": cid}
 
     def list_trades(
         self,

@@ -8,6 +8,12 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Links to the Stock Finder results
+- The Research card shows how many Stock Finder ideas are ready with a **Show in Opportunities →** link, and the finished **✓ Stock Finder** chip in the cloud progress banner opens them too. The ideas were only listed in Opportunities, with nothing in Research pointing there.
+
+### Feature: Fix the cost of a recorded sale
+- **Fix cost** on a sale in the trade history corrects the average cost it was booked against and recalculates its realized P&L. For the stock's latest trade it can also set the holding's average cost. Shares, prices and cash are unchanged, and the old and new values go to the audit log (`correct_trade_cost`). New route: `POST /api/trades/{trade_id}/correct_cost`.
+
 ### Fix: Warning before an average cost overwrites your trades
 - In **Edit holdings & cash**, changing a stock's average cost to something other than what its recorded trades give now asks before saving, and points out when the number is the dollar fill price rather than euros.
 

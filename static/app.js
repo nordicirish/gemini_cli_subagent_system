@@ -4211,6 +4211,41 @@ function renderActionBrief(state, analytics) {
 }
 window.renderActionBrief = renderActionBrief;
 
+// Opens Opportunities on the Stock Finder tab, where the cloud Stock Finder's ideas are listed.
+function showStockIdeas() {
+    if (typeof setWorkspaceView === 'function') setWorkspaceView('opportunities');
+    const tab = document.querySelector('#scout-content [data-panel-tab="scout-quant"]');
+    if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+    const target = document.getElementById('scout-content');
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+}
+window.showStockIdeas = showStockIdeas;
+document.addEventListener('click', (ev) => {
+    const link = ev.target && ev.target.closest ? ev.target.closest('[data-show-stock-ideas]') : null;
+    if (!link) return;
+    ev.preventDefault();
+    showStockIdeas();
+});
+
+// Research card line: how many Stock Finder ideas are ready, linking to them.
+function renderStockIdeasLink() {
+    const el = document.getElementById('colab-scout-results-link');
+    if (!el) return;
+    const n = Array.isArray(_lastQuantScoutCandidates) ? _lastQuantScoutCandidates.length : 0;
+    if (!n) {
+        el.hidden = true;
+        el.innerHTML = '';
+        return;
+    }
+    const meta = _lastQuantScoutMeta || {};
+    const when = meta.generated_at_utc ? ` · ${_escAlertHtml(String(meta.generated_at_utc).replace('T', ' ').replace(/:\d{2}Z$/, ' UTC'))}` : '';
+    el.hidden = false;
+    el.classList.toggle('is-stale', Boolean(meta.stale));
+    el.classList.toggle('is-fresh', !meta.stale);
+    el.innerHTML = `Stock Finder: ${n} stock idea${n === 1 ? '' : 's'} ready${when}${meta.stale ? ' (stale)' : ''} `
+        + '<button type="button" class="colab-scout-results-btn" data-show-stock-ideas="1">Show in Opportunities →</button>';
+}
+
 async function fetchQuantScoutCandidates() {
     const staleEl = document.getElementById('colab-scout-stale-note');
     try {
@@ -4227,6 +4262,7 @@ async function fetchQuantScoutCandidates() {
             notes: String((data && data.notes) || ''),
             stale: Boolean(payload.freshness && payload.freshness.stale),
         };
+        renderStockIdeasLink();
         renderActionBrief(_lastRenderState, _lastQuantAnalytics);
         if (staleEl) {
             staleEl.hidden = !Boolean(payload.loaded && cands.length && _lastQuantScoutMeta.stale);
@@ -4608,6 +4644,9 @@ function renderColabProgressAndSetup(data) {
                 else if (st === 'failed' || st === 'setup_required') { cls = 'is-failed'; icon = '!'; }
                 const lbl = _escAlertHtml(j.label || labels[k] || k);
                 const errTip = j.error ? ` title="${_escAlertHtml(String(j.error))}"` : '';
+                if (k === 'quant_scout' && cls === 'is-done') {
+                    return `<button type="button" class="colab-pipeline-chip ${cls} colab-chip-link" data-show-stock-ideas="1" title="Show the stock ideas in Opportunities">${icon} ${lbl} →</button>`;
+                }
                 return `<span class="colab-pipeline-chip ${cls}"${errTip}>${icon} ${lbl}</span>`;
             }).join('');
     }

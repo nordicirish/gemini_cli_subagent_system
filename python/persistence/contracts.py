@@ -430,6 +430,18 @@ class PersistenceAdapter(ABC):
             f"The trade journal requires the SQLite backend (active backend: {self.backend_name})."
         )
 
+    def correct_trade_cost(
+        self,
+        trade_id: str,
+        wac_eur: Any,
+        update_holding: bool = False,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Corrects the average cost a recorded sale was booked against and its realized P&L."""
+        raise PersistenceError(
+            f"The trade journal requires the SQLite backend (active backend: {self.backend_name})."
+        )
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         """Recorded trades, newest first."""
         raise PersistenceError(

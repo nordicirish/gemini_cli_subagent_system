@@ -218,6 +218,112 @@ class TestRecordTrade(_AdapterCase):
             _Stub().list_trades()
 
 
+class TestCorrectTradeCost(_AdapterCase):
+    """A sale booked against the wrong average cost can be corrected, with an audit entry."""
+
+    def _sell(self, **kw):
+        return self._record(**kw)["trade"]["trade_id"]  # AAA: 10 @ EUR 100; sell 4 @ $132, 1.10
+
+    def _correct(self, trade_id, wac, update_holding=False):
+        with execution_role_context(OWNER):
+            return self.adapter.correct_trade_cost(trade_id, wac, update_holding=update_holding)
+
+    def _changelog(self, cid):
+        with self.mgr.connection() as conn:
+            return conn.execute(
+                "SELECT operation_name, target_resource, before_state_json, after_state_json "
+                "FROM financial_changelog WHERE correlation_id = ? ORDER BY id", (cid,)).fetchall()
+
+    def test_correction_recomputes_realized_pnl_and_logs_old_and_new(self):
+        tid = self._sell(fee=D("6"), fee_currency="EUR")
+        before_basket = self.adapter.get_portfolio_basket()
+        res = self._correct(tid, D("90"))
+        # 4 x 132 / 1.10 = EUR 480, less EUR 6 fee = 474; cost 4 x 90 = 360 -> +114
+        self.assertEqual(res["trade"]["realized_pnl_eur"], D("114.00"))
+        self.assertEqual(res["trade"]["wac_eur_before"], D("90"))
+        self.assertEqual(res["trade"]["wac_eur_after"], D("90"))
+        self.assertEqual(res["previous"], {"wac_eur_before": D("100"), "realized_pnl_eur": D("74.00")})
+        self.assertFalse(res["holding_updated"])
+        self.assertEqual(self.adapter.list_trades()[0]["realized_pnl_eur"], D("114.00"))
+        # Cash, shares and the holding's cost are untouched.
+        self.assertEqual(self.adapter.get_portfolio_basket(), before_basket)
+
+        log = self._changelog(res["correlation_id"])
+        self.assertEqual([r[0] for r in log], ["correct_trade_cost"])
+        self.assertEqual(log[0][1], f"trade_journal/PRIMARY/{tid}")
+        self.assertIn('"realized_pnl_eur": "74.00"', log[0][2])
+        self.assertIn('"realized_pnl_eur": "114.00"', log[0][3])
+
+    def test_update_holding_sets_the_holding_cost_in_the_same_transaction(self):
+        tid = self._sell()
+        res = self._correct(tid, D("90.1234"), update_holding=True)
+        self.assertTrue(res["holding_updated"])
+        self.assertEqual(self.adapter.get_portfolio_basket()["portfolio"],
+                         [{"ticker": "AAA", "shares": D("6"), "wac": D("90.1234")}])
+        self.assertEqual([r[0] for r in self._changelog(res["correlation_id"])],
+                         ["correct_trade_cost", "upsert_position"])
+
+    def test_full_sale_has_no_cost_after_and_no_holding_to_update(self):
+        tid = self._sell(shares=D("10"))
+        with self.assertRaises(PersistenceValidationError):
+            self._correct(tid, D("90"), update_holding=True)
+        res = self._correct(tid, D("90"))
+        self.assertIsNone(res["trade"]["wac_eur_after"])
+        self.assertEqual(res["trade"]["realized_pnl_eur"], D("300.00"))  # 1200 - 900
+
+    def test_holding_is_not_updated_after_a_later_trade_or_a_hand_edit(self):
+        first = self._sell(shares=D("2"))
+        self._sell(shares=D("2"), executed_at_utc="2026-12-01T19:45:00Z")
+        with self.assertRaises(PersistenceValidationError) as ctx:
+            self._correct(first, D("90"), update_holding=True)
+        self.assertIn("later AAA trade", str(ctx.exception))
+
+        latest = self.adapter.list_trades()[0]["trade_id"]
+        with execution_role_context(OWNER):
+            self.adapter.save_portfolio_basket(
+                portfolio=[{"ticker": "AAA", "shares": D("5"), "wac": D("100")}],
+                unallocated_cash_eur=D("1000.00"),
+            )
+        with self.assertRaises(PersistenceValidationError) as ctx:
+            self._correct(latest, D("90"), update_holding=True)
+        self.assertIn("not the 6 this sale left", str(ctx.exception))
+        # Nothing changed by the refused corrections.
+        self.assertEqual([t["realized_pnl_eur"] for t in self.adapter.list_trades()], [D("40.00"), D("40.00")])
+
+    def test_rejections_change_nothing(self):
+        tid = self._sell()
+        buy = self._record(side="BUY", shares=D("1"))["trade"]["trade_id"]
+        bad = (
+            (buy, D("90")),             # a buy sets its own cost
+            ("f" * 32, D("90")),        # unknown trade
+            ("not-a-trade", D("90")),
+            (tid, 90.0),                # float at the financial boundary
+            (tid, D("0")),
+            (tid, D("90.12345")),       # more than 4 decimal places
+        )
+        for trade_id, wac in bad:
+            with self.subTest(trade_id=trade_id, wac=wac):
+                with self.assertRaises(PersistenceValidationError):
+                    self._correct(trade_id, wac)
+        self.assertEqual(self.adapter.list_trades()[1]["realized_pnl_eur"], D("80.00"))
+
+    def test_engineering_role_cannot_correct(self):
+        tid = self._sell()
+        with execution_role_context("python-engineer-subagent"):
+            with self.assertRaises(PermissionError):
+                self.adapter.correct_trade_cost(tid, D("90"))
+        self.assertEqual(self.adapter.list_trades()[0]["realized_pnl_eur"], D("80.00"))
+
+    def test_credential_is_only_given_to_the_repository_method(self):
+        from python.database.repositories.financial import _acquire_mutation_credential
+
+        def correct_trade_cost():
+            return _acquire_mutation_credential()
+
+        with self.assertRaises(PermissionError):
+            correct_trade_cost()
+
+
 class TestSchemaV3Migration(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -384,6 +490,24 @@ class TestTradeRoutes(unittest.TestCase):
         g = self.client.get("/api/trades?ticker=AAA")
         self.assertEqual(g.status_code, 200)
         self.assertEqual(len(g.json()["trades"]), 1)
+
+    def test_correct_cost_route(self):
+        r = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "SELL", "shares": 4, "price_usd": "132", "executed_at_utc": "2026-12-01T19:30:00Z",
+        })
+        tid = r.json()["trade"]["trade_id"]
+        for payload in ({"wac_eur": True}, {"wac_eur": "90", "bogus": 1}, {"wac_eur": "90", "update_holding": "yes"}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(f"/api/trades/{tid}/correct_cost", json=payload).status_code, 422)
+        self.assertEqual(self.client.post(f"/api/trades/{'f' * 32}/correct_cost", json={"wac_eur": "90"}).status_code, 422)
+
+        ok = self.client.post(f"/api/trades/{tid}/correct_cost", json={"wac_eur": "90", "update_holding": True})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        body = ok.json()
+        self.assertEqual(D(str(body["trade"]["realized_pnl_eur"])), D("120.00"))
+        self.assertEqual(D(str(body["previous"]["realized_pnl_eur"])), D("80.00"))
+        self.assertTrue(body["holding_updated"])
+        self.assertEqual(self.web_server._refresh_live_state_after_portfolio_change.call_count, 2)
 
     def test_post_rejects_float_unknown_keys_and_oversell(self):
         # JSON numbers parse as exact Decimals (parse_float=Decimal), so 1.5 is valid input;

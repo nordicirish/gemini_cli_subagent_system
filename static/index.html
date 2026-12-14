@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.12">
+    <link rel="stylesheet" href="styles.css?v=19.14">
     <link rel="stylesheet" href="modern_ui.css?v=18.71">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -826,6 +826,7 @@
                                         title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">📰 Run News &amp; Earnings Digest (L4)</button>
                                 </div>
                                 <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
+                                <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
                                 <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
                                     <input type="checkbox" id="colab-sec-use-llm-toggle"> Deeper AI review of filings (slower; needs a cloud GPU)
                                 </label>
@@ -1075,8 +1076,8 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.76"></script>
-    <script src="app.js?v=19.42"></script>
+    <script src="portfolio.js?v=18.77"></script>
+    <script src="app.js?v=19.43"></script>
     <script src="modern_ui.js?v=18.84"></script>
 </body>
 

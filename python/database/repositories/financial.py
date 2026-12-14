@@ -56,6 +56,7 @@ _SUPPORTED_MUTATION_OPERATIONS = frozenset({
     "delete_position",
     "upsert_watchlist_item",
     "remove_watchlist_item",
+    "correct_trade_cost",
 })
 
 
@@ -67,7 +68,7 @@ def _create_credential_closure():
 
     def acquire_mutation_credential() -> object:
         """
-        Dispenses the private capability credential strictly to the six authorized
+        Dispenses the private capability credential strictly to the seven authorized
         financial mutation implementation methods (R1).
         """
         frame = sys._getframe(1)
@@ -84,6 +85,10 @@ def _create_credential_closure():
                 return _private_token
         elif method_name in ("upsert_watchlist_item", "remove_watchlist_item"):
             if isinstance(caller_self, WatchlistRepository) and getattr(WatchlistRepository, method_name).__code__ is code:
+                return _private_token
+        elif method_name == "correct_trade_cost":
+            from python.database.repositories.trade_journal import TradeJournalRepository
+            if isinstance(caller_self, TradeJournalRepository) and TradeJournalRepository.correct_trade_cost.__code__ is code:
                 return _private_token
 
         raise PermissionError(

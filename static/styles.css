@@ -3798,6 +3798,14 @@ td.num-col {
     background: var(--green-dim);
 }
 
+button.colab-chip-link {
+    font-family: inherit;
+    cursor: pointer;
+}
+button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
+    background: rgba(63, 185, 80, 0.22);
+}
+
 .colab-pipeline-chip.is-failed {
     color: var(--red);
     border-color: rgba(248, 81, 73, 0.45);
@@ -4549,6 +4557,30 @@ header.glass-panel {
 }
 .trade-side-buy { color: var(--green); background: rgba(63, 185, 80, 0.12); }
 .trade-side-sell { color: var(--red); background: rgba(248, 81, 73, 0.12); }
+.trade-fix-btn {
+    margin-left: 8px;
+    background: none;
+    border: 1px solid var(--border-color, #30363d);
+    border-radius: 4px;
+    padding: 0 6px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+}
+.trade-fix-btn:hover, .trade-fix-btn:focus-visible { color: var(--text-primary, #e6edf3); }
+.trade-fix-row td {
+    padding: 8px 10px;
+    background: rgba(139, 148, 158, 0.08);
+}
+.trade-fix-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: var(--text-sm);
+}
+.trade-fix-form .trade-fix-wac { width: 7rem; margin-left: 6px; }
+.trade-fix-holding { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 520px) {
     .trade-form .trade-note-label { grid-column: auto; }
 }
@@ -4837,6 +4869,15 @@ header.glass-panel {
 }
 .colab-digest-meta.is-fresh { color: var(--green, #3fb950); }
 .colab-digest-meta.is-stale { color: var(--yellow, #e3b341); }
+.colab-scout-results-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: var(--accent);
+    text-decoration: underline;
+}
 .news-related-count {
     flex-shrink: 0;
     font-size: var(--text-xs);

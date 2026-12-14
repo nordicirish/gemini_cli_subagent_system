@@ -219,6 +219,17 @@ class PersistenceService:
     ) -> Dict[str, Any]:
         return self._adapter.record_trade(trade=trade, market=market, caller_role=caller_role)
 
+    def correct_trade_cost(
+        self,
+        trade_id: str,
+        wac_eur: Any,
+        update_holding: bool = False,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._adapter.correct_trade_cost(
+            trade_id=trade_id, wac_eur=wac_eur, update_holding=update_holding, caller_role=caller_role,
+        )
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         return self._adapter.list_trades(ticker=ticker, limit=limit)
 
