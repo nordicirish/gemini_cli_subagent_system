@@ -310,7 +310,7 @@
       "onDemand": true,
       "noAuthoring": true,
       "antigravity": {
-        "description": "Read-only auditor of gem_trading_rules/rules.md, engine_instructions/*.md, and trade lessons checking cross-persona consistency, DATA_PACKET schema parity, 90KB stdin compaction fit, and top-loaded output formatting for explicit Owner sign-off. RUNS ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.",
+        "description": "Read-only auditor of gem_trading_rules/rules.md, engine_instructions/*.md, and trade lessons checking cross-persona consistency, DATA_PACKET schema parity, 175KB stdin compaction fit, and top-loaded output formatting for explicit Owner sign-off. RUNS ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.",
         "tools": [
           "send_message",
           "view_file",
@@ -324,7 +324,7 @@
         "trigger": "RUN ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER."
       },
       "claude": {
-        "description": "ON-DEMAND ONLY when explicitly requested by the user. Read-only steward auditing gem_trading_rules/rules.md and engine_instructions/*.md for contradictions, DATA_PACKET parity, 90KB compaction fit, and output structure without editing Protocol 06 files.",
+        "description": "ON-DEMAND ONLY when explicitly requested by the user. Read-only steward auditing gem_trading_rules/rules.md and engine_instructions/*.md for contradictions, DATA_PACKET parity, 175KB compaction fit, and output structure without editing Protocol 06 files.",
         "tools": [
           "Read",
           "Glob",
@@ -367,14 +367,6 @@
       "description": "Quant Terminal invariants for quant-terminal/: protected saved data, loopback-only server, zero dependencies, reviewed outbound hosts, read-only holdings, and upstream updates.",
       "globs": [
         "quant-terminal/**"
-      ]
-    },
-    {
-      "name": "antigravity-tooling",
-      "description": "Applies when the agent uses Antigravity tools (manage_task, edit_file, run_command) on Windows: no status polling loops, serial same-file edits, PowerShell here-strings, and large-file mapping.",
-      "trigger": "model_decision",
-      "runtimes": [
-        "antigravity"
       ]
     }
   ],

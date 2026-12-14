@@ -17,8 +17,9 @@ This protocol establishes runtime security controls, execution sandboxing, tool 
    - In non-interactive headless subprocess calls, `agy.exe` automatically denies host tool execution permissions (`command`, file writes) that require interactive user confirmation.
    - **Explicit Distinction & Residual Local Risk:** Prompt-level instructions (`analytical_output_instruction`) guide model output formatting only and are **not** security controls. Because this is a local single-user application running under the owner's OS user account, subprocess isolation relies on the `agy.exe --sandbox` flag, headless permission auto-denial, and Python-layer `ToolRegistry` / `authorize_financial_mutation` checks rather than container/VM virtualization.
 2. **Path Confinement:**
-   - Subprocesses and file tools must confine operations strictly within the repository workspace.
+   - File tools and workspace subprocesses must confine repository operations strictly within the repository workspace.
    - Traversals outside the repository root (`..` attacks) or attempts to access system directories (`C:\Windows`, `C:\Users\...\AppData`) must be blocked fail-closed.
+   - **Runtime exception (S5):** `python/agent_framework.py` intentionally spawns headless `agy.exe` Investment Council subprocesses with `cwd` set to `%LOCALAPPDATA%\gem_council\agy_workspace` (outside the repository) so Council turns do not load engineering `.agents/` hooks.
 3. **Execution Timeouts:**
    - All subprocess calls must enforce hard timeouts (default: 120 seconds). Any hung process must be terminated via `proc.kill()`.
 

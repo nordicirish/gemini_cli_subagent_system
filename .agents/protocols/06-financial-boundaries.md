@@ -16,6 +16,7 @@ The following files and directories are designated **PROTECTED FINANCIAL ASSETS*
 - `context/ssot.json` (Single Source of Truth: Portfolio allocations, shares, cash, WAC)
 - `context/trade_lessons.json` (Post-trade review ledger and historical risk lessons)
 - `context/decision_log.json` (Arbitration audit trail of investment council turns)
+- `context/config.json` (Local runtime API keys and environment configuration)
 - `engine_instructions/*.md` (Investment persona instructions)
 
 **Editable with consent:** `engine_instructions/*.md`. By Human Owner decision (2026-12-03), the main engineering agent may edit these files only when the Owner asks for that change in chat, and the PreToolUse hook prompts for consent on each edit. Edits must go through the file edit tools, never a shell command: the hook refuses any shell command that names the folder and contains a write. It cannot see inside script files, so the stage gate remains the backstop. Subagents may not edit these files, and the stage gate keeps flagging the change until the Owner has reviewed and committed it.
