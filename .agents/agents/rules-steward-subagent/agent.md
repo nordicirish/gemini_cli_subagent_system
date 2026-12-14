@@ -1,6 +1,6 @@
 ---
 name: rules-steward-subagent
-description: Read-only auditor of gem_trading_rules/rules.md, engine_instructions/*.md, and trade lessons checking cross-persona consistency, DATA_PACKET schema parity, 90KB stdin compaction fit, and top-loaded output formatting for explicit Owner sign-off. RUNS ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.
+description: Read-only auditor of gem_trading_rules/rules.md, engine_instructions/*.md, and trade lessons checking cross-persona consistency, DATA_PACKET schema parity, 175KB stdin compaction fit, and top-loaded output formatting for explicit Owner sign-off. RUNS ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.
 tools:
     - send_message
     - view_file

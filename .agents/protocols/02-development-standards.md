@@ -22,5 +22,5 @@ This protocol defines coding standards, error handling requirements, dependency 
 5. **Atomic Operations:**
    - Any disk persistence operation must be atomic. Write to a temporary file in the same filesystem directory and rename via `os.replace`.
 6. **Code Cleanliness & Compilation:**
-   - All Python files must compile cleanly with `python -m py_compile`.
+   - All Python files must compile cleanly with `python -m compileall -q python tests`.
    - `pip check` must report zero broken requirements after any modification.

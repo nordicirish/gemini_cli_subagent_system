@@ -152,7 +152,13 @@ def check_artifact_hygiene(repo_root: Path, changed_files: Sequence[str]) -> Dic
     ls_proc = _run(["git", "ls-files", "--", *TRACKED_FORBIDDEN_PATTERNS], repo_root, timeout=15)
     tracked_forbidden = [line.strip().replace("\\", "/") for line in ls_proc.stdout.splitlines() if line.strip()]
     untracked_forbidden = [p for p in changed_files if UNTRACKED_FORBIDDEN_RE.match(p)]
-    stage_reports = [p for p in changed_files if UNAUTHORIZED_STAGE_REPORT_RE.match(p)]
+    tracked_eng_proc = _run(["git", "ls-files", "--", "docs/engineering/"], repo_root, timeout=15)
+    tracked_eng = {line.strip().replace("\\", "/") for line in tracked_eng_proc.stdout.splitlines() if line.strip()}
+    stage_reports = [
+        p for p in changed_files
+        if UNAUTHORIZED_STAGE_REPORT_RE.match(p)
+        and not (p in tracked_eng and not (repo_root / p).exists())
+    ]
     ok = ls_proc.returncode == 0 and not tracked_forbidden and not untracked_forbidden and not stage_reports
     return {
         "ok": ok,
@@ -167,7 +173,6 @@ def directive_files_to_check(repo_root: Path) -> List[Path]:
     candidates: List[Path] = [
         repo_root / "AGENTS.md",
         repo_root / "CLAUDE.md",
-        repo_root / "INSTRUCTIONS.md",
         repo_root / "docs" / "governance" / "AI_DEVELOPMENT_MANAGEMENT.md",
         repo_root / "docs" / "governance" / "project-state.md",
     ]
@@ -289,7 +294,7 @@ def select_test_targets(changed_files: Sequence[str], mode: str = "scoped") -> T
     any_python = any(p.startswith("python/") and p.endswith(".py") for p in normalized)
     any_governance = any(
         p.startswith((".agents/", ".claude/", "docs/agents/", "docs/governance/", "scripts/"))
-        or p in ("AGENTS.md", "CLAUDE.md", "INSTRUCTIONS.md", ".gitignore")
+        or p in ("AGENTS.md", "CLAUDE.md", ".gitignore")
         for p in normalized
     )
     any_ui = any(p.startswith(("static/", "tests/js/")) or p == "package.json" for p in normalized)

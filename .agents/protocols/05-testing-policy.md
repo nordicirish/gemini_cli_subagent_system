@@ -135,7 +135,7 @@ When running baseline or verification suites, any failure must be captured and e
 
 ## 6. Truth in Reporting & Acceptance Categories
 
-All verification reporting in Gemini completion handovers must classify test outcomes into the five standard states:
+All verification reporting in stage completion handovers must classify test outcomes into the five standard states:
 
 - **Passed:** Required verification completed with zero errors and exit code 0.
 - **Failed:** A reproducible failure or confirmed defect.
