@@ -899,13 +899,15 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
             self.assertNotIn("Gemini 3.8 Flash Extended", txt, f"Stale Gemini 3.8 ref in {rel_path}")
 
     def test_hydrogen_tier_defaults_and_retired_flash_normalization(self):
-        """Antigravity runtime defaults to Gemini 4 Hydrogen and upgrades retired 3.8 Flash IDs."""
-        self.assertEqual(agent_framework.DEFAULT_MODEL_PRO, "gemini-4-hydrogen-high")
-        self.assertEqual(agent_framework.DEFAULT_MODEL_THINKING, "gemini-4-hydrogen-high")
-        self.assertEqual(agent_framework.DEFAULT_MODEL_FLASH, "gemini-4-hydrogen-low")
-        self.assertEqual(agent_framework.DEFAULT_MODEL_GEMMA, "gemini-4-hydrogen-low")
+        """Antigravity runtime defaults to Gemini Helium tiers and upgrades retired 3.8 Flash IDs."""
+        self.assertEqual(agent_framework.DEFAULT_MODEL_ORCHESTRATOR, "gemini-helium-high")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_PRO, "gemini-helium-high")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_THINKING, "gemini-helium-high")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_FLASH, "gemini-helium-low")
+        self.assertEqual(agent_framework.DEFAULT_MODEL_GEMMA, "gemini-helium-low")
 
         default_names = [m["name"] for m in agent_framework.DEFAULT_ANTIGRAVITY_MODELS]
+        self.assertIn("gemini-helium-medium", default_names)
         self.assertFalse(any("gemini-3.8-flash" in n for n in default_names))
         for tier_models in agent_framework.MODEL_MAPPING.values():
             self.assertFalse(any("gemini-3.8-flash" in m for m in tier_models))
@@ -934,29 +936,29 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         self.assertEqual(
             chosen,
             [
-                "gemini-4-hydrogen-high",
-                "gemini-4-hydrogen-high",
-                "gemini-4-hydrogen-low",
-                "gemini-4-hydrogen-low",
-                "gemini-4-hydrogen-low",
+                "gemini-helium-high",
+                "gemini-helium-high",
+                "gemini-helium-low",
+                "gemini-helium-low",
+                "gemini-helium-low",
                 "gemini-4-hydrogen-low",
                 "gemini-4-hydrogen-medium",
                 "gemini-4-hydrogen-high",
             ],
         )
 
-        # The Council starts on medium; a retired ID in config is ignored, a current one is honoured.
+        # The Council starts on high; a retired ID in config is ignored, a current one is honoured.
         for configured, expected in (
-            (None, "gemini-4-hydrogen-medium"),
-            ("", "gemini-4-hydrogen-medium"),
-            ("gemini-3.8-flash-high", "gemini-4-hydrogen-medium"),
+            (None, "gemini-helium-high"),
+            ("", "gemini-helium-high"),
+            ("gemini-3.8-flash-high", "gemini-helium-high"),
             ("gemini-4-hydrogen-high", "gemini-4-hydrogen-high"),
             (" gemini-4-neon-high ", "gemini-4-neon-high"),
         ):
             self.framework._local_config = {"ANTIGRAVITY_MODEL_PRO": configured}
             self.assertEqual(self.framework._resolve_orchestrator(), expected, configured)
         self.framework._local_config = {}
-        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-4-hydrogen-medium")
+        self.assertEqual(self.framework._resolve_orchestrator(), "gemini-helium-high")
 
     def test_stage_a_bounded_prompt_hard_cap_and_orchestrator_telemetry(self):
         """Stage A: _build_bounded_prompt enforces <= max_bytes on huge prompts and create_chat_session records usage + Instruct Len."""

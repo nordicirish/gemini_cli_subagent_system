@@ -46,7 +46,7 @@ DEFAULT_GEMINI_FREE_MODEL_CHAIN: List[str] = [
     "gemini-3.6-flash",
     "gemini-2.5-flash",
 ]
-DEFAULT_ANTIGRAVITY_FALLBACK_MODEL = "gemini-4-hydrogen-low"
+DEFAULT_ANTIGRAVITY_FALLBACK_MODEL = "gemini-helium-low"
 _RETIRED_ANTIGRAVITY_MODEL_MAP: Dict[str, str] = {
     "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
     "gemini-3.8-flash-medium": "gemini-4-hydrogen-medium",

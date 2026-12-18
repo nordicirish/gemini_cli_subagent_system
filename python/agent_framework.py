@@ -419,11 +419,11 @@ types = SimpleNamespace(Part=Part)
 # Antigravity App Agent Runtime (Local agy CLI integration)
 # ---------------------------------------------------------------------------
 # The Council orchestrator; PRO / THINKING subagents keep DEFAULT_MODEL_PRO / DEFAULT_MODEL_THINKING.
-DEFAULT_MODEL_ORCHESTRATOR = "gemini-4-hydrogen-medium"
-DEFAULT_MODEL_PRO = "gemini-4-hydrogen-high"
-DEFAULT_MODEL_FLASH = "gemini-4-hydrogen-low"
-DEFAULT_MODEL_GEMMA = "gemini-4-hydrogen-low"
-DEFAULT_MODEL_THINKING = "gemini-4-hydrogen-high"
+DEFAULT_MODEL_ORCHESTRATOR = "gemini-helium-high"
+DEFAULT_MODEL_PRO = "gemini-helium-high"
+DEFAULT_MODEL_FLASH = "gemini-helium-low"
+DEFAULT_MODEL_GEMMA = "gemini-helium-low"
+DEFAULT_MODEL_THINKING = "gemini-helium-high"
 
 RETIRED_ANTIGRAVITY_MODEL_MAP: Dict[str, str] = {
     "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
@@ -826,6 +826,10 @@ DEFAULT_ANTIGRAVITY_MODELS: List[Dict[str, str]] = [
     {"name": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (XHigh)", "provider": "antigravity"},
     {"name": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)", "provider": "antigravity"},
     {"name": "gemini-4-neon-low", "label": "Gemini 4 Neon (Low)", "provider": "antigravity"},
+    {"name": "gemini-helium-high", "label": "Gemini Helium (High)", "provider": "antigravity"},
+    {"name": "gemini-helium-xhigh", "label": "Gemini Helium (XHigh)", "provider": "antigravity"},
+    {"name": "gemini-helium-medium", "label": "Gemini Helium (Medium)", "provider": "antigravity"},
+    {"name": "gemini-helium-low", "label": "Gemini Helium (Low)", "provider": "antigravity"},
     {"name": "gemini-4-hydrogen-high", "label": "Gemini 4 Hydrogen (High)", "provider": "antigravity"},
     {"name": "gemini-4-hydrogen-xhigh", "label": "Gemini 4 Hydrogen (XHigh)", "provider": "antigravity"},
     {"name": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)", "provider": "antigravity"},
@@ -2144,6 +2148,7 @@ def enable_handshake_file_logging(log_file: str = handshake_log_file) -> logging
 MODEL_MAPPING = {
     "PRO":      [
         "gemini-4-neon-high",
+        "gemini-helium-high",
         "gemini-4-hydrogen-high",
         "gemini-4-argon-high",
         "gemini-4-carbon-high",

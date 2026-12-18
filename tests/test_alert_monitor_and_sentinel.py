@@ -511,7 +511,7 @@ class TestAlertSentinelFallbackAndPrivacy(unittest.TestCase):
 
         self.assertEqual(res["status"], "OK")
         self.assertEqual(res["provider_used"], "antigravity")
-        self.assertEqual(ag_calls, ["gemini-4-hydrogen-low"])
+        self.assertEqual(ag_calls, ["gemini-helium-low"])
         self.assertTrue(status["api_key_configured"])
         self.assertNotIn("super-secret-value-123", json.dumps(status))
 
