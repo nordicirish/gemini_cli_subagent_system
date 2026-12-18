@@ -581,6 +581,17 @@ async function main() {
         assert.strictEqual(px('Re-evaluate on a VWAP reclaim above $1,004.27 with rVol'), 1004.27);
         assert.strictEqual(px('TRIM AVEX — Limit sell 16 shares (15%) at $15.89 (staggered $15.89–$16.01)'), 15.89);
         assert.strictEqual(px('Stop at $12.43, then trail'), 12.43, 'a comma after the price must not truncate it');
+        assert.strictEqual(
+            px('WATCH / REJECT IMMEDIATE BUY GOOG — Hold EUR 1,766.41 ($1,887.23) cash; only reconsider 6 sh (~$1,669) on a pullback to VWAP ($275.42) or a confirmed >= 1.50x volume breakout above $278.68'),
+            275.42,
+            'pullback to VWAP should win over cash balance',
+        );
+        assert.strictEqual(
+            px('Hold EUR 1,766.41 ($1,887.23) cash; breakout above $278.68'),
+            278.68,
+            'breakout above should win over cash balance',
+        );
+        assert.strictEqual(px('Hold ($1,887.23) cash'), null, 'cash-only amount must not be armed');
         assert.strictEqual(px('no price here'), null);
     });
     check('Council report: Stage 0 audit collapsed, compute-tier line dropped, brief and telemetry kept', () => {
@@ -993,10 +1004,12 @@ async function main() {
         '### 🎯 Actionable Recommendations',
         '- **[LESSON] UMAC** — Tighten pre-PCE stop by 50%.',
         '- **[TRIGGER] NVDA** — Arm defensive support stop at $118.50.',
+        '- **[AVOID] FRVO** — Below $17.99 VWAP with weak volume.',
     ].join('\n'), false, 0.05, { prompt_tokens: 100, candidates_tokens: 50 }, 'gemini-4-hydrogen-high');
     const latestChatMsg = [...window.document.querySelectorAll('.modern-message.ai')].slice(-1)[0];
     const saveLessonBtn = latestChatMsg.querySelector('.reco-action-btn.save-lesson');
-    const armRecoBtn = latestChatMsg.querySelector('.reco-action-btn.arm-trigger');
+    const armRecoBtns = Array.from(latestChatMsg.querySelectorAll('.reco-action-btn.arm-trigger'));
+    const armRecoBtn = armRecoBtns[0];
     if (saveLessonBtn) saveLessonBtn.click();
     if (armRecoBtn) armRecoBtn.click();
     await new Promise((r) => setTimeout(r, 80));
@@ -1007,6 +1020,7 @@ async function main() {
         assert(pillLi && pillLi.textContent.includes('LESSON UMAC'), `expected space after pill, got: ${pillLi && pillLi.textContent}`);
         assert(saveLessonBtn && calls.includes('POST /api/trade_lessons/add'), '1-click Save Lesson did not POST /api/trade_lessons/add');
         assert(armRecoBtn && armRecoBtn.textContent.includes('Armed') || armRecoBtn.textContent.includes('$118.50'), '1-click Arm Trigger missing');
+        assert.strictEqual(armRecoBtns.length, 1, 'AVOID bullet must not render an Arm Trigger button');
     });
     check('Sentinel 1m Cadence & Daily Peak Predictor UI: exposes 1m option, peak checkbox & Execution modal peak window', () => {
         const ivSelect = window.document.getElementById('sentinel-interval-select');

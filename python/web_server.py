@@ -1533,10 +1533,30 @@ def chat_endpoint(req: ChatRequest):
                     framework.log(f"[System Warning] Council HOLD alert reconciliation skipped: {redact_secrets(str(hold_err))}")
 
                 try:
+                    spot_prices = _live_spot_prices()
+                    held_tickers: Optional[set] = None
+                    try:
+                        basket_rows = (get_persistence_service().get_portfolio_basket() or {}).get("portfolio", []) or []
+                        held_set = set()
+                        for pos in basket_rows:
+                            if not isinstance(pos, dict):
+                                continue
+                            psym = str(pos.get("ticker") or "").strip().upper()
+                            try:
+                                psh = float(pos.get("shares") or 0)
+                            except (TypeError, ValueError):
+                                psh = 0.0
+                            if psym and psh > 0:
+                                held_set.add(psym)
+                        held_tickers = held_set
+                    except Exception:
+                        held_tickers = None
                     extracted_triggers = extract_triggers_from_chat(
                         full_response_original,
                         raw_payload_json=raw_payload_json,
                         known_tickers=known_tickers or None,
+                        spot_prices=spot_prices or None,
+                        held_tickers=held_tickers,
                     )
                     if extracted_triggers:
                         arm_res = ALERT_MONITOR.upsert_rules(

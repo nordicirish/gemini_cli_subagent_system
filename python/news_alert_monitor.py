@@ -67,6 +67,7 @@ MAX_FEED_BYTES = 2 * 1024 * 1024
 MAX_TIER2_PER_CYCLE = 8
 MAX_TICKER_FEEDS = 25
 DEFAULT_STORY_WINDOW_HOURS = 6
+DEFAULT_MAX_ARTICLE_AGE_HOURS = 6
 STORY_ESCALATION_DELTA = 2      # a story re-alerts only if torque rises by >= this much
 STORY_TEXT_SIMILARITY = 0.5     # Jaccard on headline words, for macro/policy items without a ticker
 MAX_STORIES = 300
@@ -203,6 +204,19 @@ def _redact_url(url: str) -> str:
 
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].lower() if isinstance(tag, str) else ""
+
+
+def _parse_utc_ts(raw: Any) -> Optional[float]:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.timestamp()
 
 
 def _parse_dt(raw: Any) -> Optional[str]:
@@ -595,6 +609,7 @@ class NewsAlertMonitor:
             "custom_keywords": [],
             "tier2_threshold": 6,
             "story_window_hours": DEFAULT_STORY_WINDOW_HOURS,
+            "max_article_age_hours": DEFAULT_MAX_ARTICLE_AGE_HOURS,
             "alert_threshold": 7,
             "held_alert_threshold": 5,
             "use_llm": True,
@@ -605,8 +620,8 @@ class NewsAlertMonitor:
         self._stories: List[Dict[str, Any]] = []
         self._last_poll: Dict[str, Any] = {
             "status": "IDLE", "started_at_utc": None, "finished_at_utc": None, "fetched": 0, "new": 0,
-            "tier1_passed": 0, "escalated": 0, "alerts_emitted": 0, "scored_by": None, "model_used": None,
-            "feed_errors": {}, "skipped_reason": None,
+            "stale_skipped": 0, "tier1_passed": 0, "escalated": 0, "alerts_emitted": 0, "scored_by": None,
+            "model_used": None, "feed_errors": {}, "skipped_reason": None,
         }
         self._last_run_ts: Optional[float] = None
         self._load_state()
@@ -674,7 +689,7 @@ class NewsAlertMonitor:
         if not isinstance(updates, dict):
             raise ValueError("config must be a JSON object")
         allowed = {"enabled", "interval_sec", "session_filter", "feeds", "custom_keywords", "tier2_threshold", "story_window_hours",
-                   "alert_threshold", "held_alert_threshold", "use_llm", "model_chain"}
+                   "max_article_age_hours", "alert_threshold", "held_alert_threshold", "use_llm", "model_chain"}
         unknown = set(updates) - allowed
         if unknown:
             raise ValueError(f"Unknown news alert config key(s): {sorted(unknown)}")
@@ -712,11 +727,11 @@ class NewsAlertMonitor:
                         clean.append(k)
                 cfg["custom_keywords"] = clean[:30]
             for key, lo, hi in (("tier2_threshold", 1, 10), ("alert_threshold", 1, 10), ("held_alert_threshold", 1, 10),
-                                ("story_window_hours", 1, 24)):
+                                ("story_window_hours", 1, 24), ("max_article_age_hours", 1, 48)):
                 if key in updates:
                     v = updates[key]
                     if isinstance(v, bool) or not isinstance(v, (int, float)):
-                        raise ValueError(f"{key} must be an integer 1-10")
+                        raise ValueError(f"{key} must be an integer {lo}-{hi}")
                     cfg[key] = int(max(lo, min(hi, int(v))))
             if "model_chain" in updates and isinstance(updates["model_chain"], list):
                 chain = [str(m).strip()[:64] for m in updates["model_chain"] if str(m).strip()]
@@ -899,6 +914,8 @@ class NewsAlertMonitor:
             started = _utc_iso(ts)
             raw_items, errors = self._fetch_all(plan)
 
+            max_age_sec = float(cfg.get("max_article_age_hours") or DEFAULT_MAX_ARTICLE_AGE_HOURS) * 3600.0
+            stale_skipped = 0
             with self._lock:
                 cutoff = ts - DEDUPE_TTL_SEC
                 self._seen = {h: t for h, t in self._seen.items() if t >= cutoff}
@@ -909,6 +926,10 @@ class NewsAlertMonitor:
                     if h in self._seen or h in batch_seen:
                         continue
                     batch_seen.add(h)
+                    pub_ts = _parse_utc_ts(it.get("published_utc"))
+                    if pub_ts is not None and (ts - pub_ts) > max_age_sec:
+                        stale_skipped += 1
+                        continue
                     it["item_id"] = h
                     fresh.append(it)
                 for h in batch_seen:
@@ -1030,6 +1051,7 @@ class NewsAlertMonitor:
                     "finished_at_utc": _utc_iso(self._clock()),
                     "fetched": len(raw_items),
                     "new": len(fresh),
+                    "stale_skipped": stale_skipped,
                     "tier1_passed": len(passed),
                     "escalated": len(escalated),
                     "alerts_emitted": emitted,

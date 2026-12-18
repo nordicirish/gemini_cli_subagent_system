@@ -27,7 +27,7 @@ try:
 except ImportError:
     from python.market_timing import timing_context
     from python.macro_calendar import DEFAULT_MACRO_CALENDAR_PATH
-SESSION_STICKY_MANDATES: Set[str] = {"ENH_16_E"}
+SESSION_STICKY_MANDATES: Set[str] = {"ENH_16_E", "ENH_17_B"}
 _HOLD_DEFENSIVE_ACTIONS: Set[str] = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE"}
 
 
@@ -49,6 +49,35 @@ def _in_open_noise_window(ts: float) -> bool:
 def _ny_session_date(now_ts: Optional[float] = None) -> str:
     ts = time.time() if now_ts is None else float(now_ts)
     return datetime.fromtimestamp(ts, tz=NY_TZ).strftime("%Y-%m-%d")
+
+
+def _parse_event_ts(ev: Dict[str, Any]) -> Optional[float]:
+    raw_ts = str(ev.get("triggered_at_utc") or "").strip()
+    if not raw_ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.timestamp()
+
+
+def _event_ny_session_date(ev: Dict[str, Any]) -> Optional[str]:
+    ev_ts = _parse_event_ts(ev)
+    if ev_ts is None:
+        return None
+    return datetime.fromtimestamp(ev_ts, tz=NY_TZ).strftime("%Y-%m-%d")
+
+
+def _sentinel_cooldown_group(label: str) -> Optional[str]:
+    low = str(label or "").strip().lower()
+    if "vwap" in low:
+        return "vwap"
+    if "gamma flip" in low:
+        return "gamma_flip"
+    return None
 
 VALID_METRICS: Set[str] = {
     "price",
@@ -623,6 +652,35 @@ class AlertMonitor:
                 return False
         return True
 
+    def _last_sentinel_group_event_ts(self, ticker: str, group: str) -> Optional[float]:
+        newest: Optional[float] = None
+        for ev in self._events:
+            if str(ev.get("source") or "").lower() != "sentinel":
+                continue
+            if _normalize_ticker(ev.get("ticker")) != ticker:
+                continue
+            if _sentinel_cooldown_group(ev.get("label") or "") != group:
+                continue
+            ev_ts = _parse_event_ts(ev)
+            if ev_ts is None:
+                continue
+            if newest is None or ev_ts > newest:
+                newest = ev_ts
+        return newest
+
+    def _has_session_mandate_event(self, ticker: str, rule_id: str, today_ny: str) -> bool:
+        full_rule_id = f"mandate:{rule_id}"
+        for ev in self._events:
+            if ev.get("source") != "analytics":
+                continue
+            if _normalize_ticker(ev.get("ticker")) != ticker:
+                continue
+            if ev.get("rule_id") != full_rule_id:
+                continue
+            if _event_ny_session_date(ev) == today_ny:
+                return True
+        return False
+
     def evaluate_snapshot(
         self,
         tickers: List[Dict[str, Any]],
@@ -708,6 +766,12 @@ class AlertMonitor:
                 cooldown = int(rule.get("cooldown_sec", 300) or 0)
                 if last_trig_ts is not None and (ts - last_trig_ts) < cooldown:
                     continue
+                if str(rule.get("source") or "").lower() == "sentinel" and cooldown > 0:
+                    grp = _sentinel_cooldown_group(rule.get("label") or "")
+                    if grp is not None:
+                        last_grp_ts = self._last_sentinel_group_event_ts(rule["ticker"], grp)
+                        if last_grp_ts is not None and (ts - last_grp_ts) < cooldown:
+                            continue
 
                 now_iso = _utc_now_iso(ts)
                 rule["last_triggered_ts"] = ts
@@ -844,6 +908,8 @@ class AlertMonitor:
                 for m, rule_id, severity, trim_pct in alertable_mandates:
                     cd_key = f"{ticker}|{rule_id}"
                     if cd_key in self._suppressed_mandates:
+                        continue
+                    if rule_id in SESSION_STICKY_MANDATES and self._has_session_mandate_event(ticker, rule_id, today_ny):
                         continue
                     last_ts = self._mandate_cooldowns.get(cd_key)
                     if last_ts is not None and (ts - last_ts) < max(0, int(cooldown_sec)):
@@ -1016,10 +1082,15 @@ _PROSE_NON_TICKERS: Set[str] = {
 }
 
 
+_AVOID_REJECT_LINE_RE = re.compile(r"^\s*(?:[*\-+]|\d+[.)])?\s*(?:AVOID|REJECT)\b", re.IGNORECASE)
+
+
 def extract_triggers_from_chat(
     response_text: str,
     raw_payload_json: Optional[str] = None,
     known_tickers: Optional[Iterable[str]] = None,
+    spot_prices: Optional[Dict[str, float]] = None,
+    held_tickers: Optional[Iterable[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Extracts auto-armable key-level alert triggers from AI Council responses.
 
@@ -1031,6 +1102,18 @@ def extract_triggers_from_chat(
     allowed_tickers: Optional[Set[str]] = (
         {str(t).strip().upper() for t in known_tickers if str(t).strip()}
         if known_tickers is not None
+        else None
+    )
+    spot_map: Dict[str, float] = {}
+    if isinstance(spot_prices, dict):
+        for k, raw_v in spot_prices.items():
+            sym_k = _normalize_ticker(k)
+            val_k = _safe_float(raw_v)
+            if sym_k and val_k is not None and val_k > 0:
+                spot_map[sym_k] = val_k
+    held_set: Optional[Set[str]] = (
+        {t for t in (_normalize_ticker(h) for h in held_tickers) if t}
+        if held_tickers is not None
         else None
     )
 
@@ -1076,17 +1159,25 @@ def extract_triggers_from_chat(
     # and armed a trigger at $1.00.
     price_pat = r"(?P<price>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)"
     up_re = re.compile(
-        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:reclaim|breakout(?:\s+above)?|above|resistance(?:\s+near|\s+at)?|trim[^\n]{{0,20}}?near)\s*(?i:>=|>|at|near)?\s*\${price_pat}",
+        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:reclaim|breakout(?:\s+above)?|above|resistance(?:\s+near|\s+at)?)\s*(?i:>=|>|at|near)?\s*\${price_pat}",
+    )
+    trim_re = re.compile(
+        rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:trim[^\n]{{0,20}}?(?:near|at|@))\s*\${price_pat}",
     )
     down_re = re.compile(
         rf"\b(?P<sym>{sym_pat})\b[^\n]{{0,60}}?(?i:below|stop(?:\s+at|\s+loss|\s+below)?|support(?:\s+near|\s+at)?|breakdown(?:\s+below)?)\s*(?i:<=|<|at|below)?\s*\${price_pat}",
     )
+    up_op = "crosses_above" if spot_map else ">="
+    down_op = "crosses_below" if spot_map else "<="
+    use_context_guards = bool(spot_map) or held_set is not None
 
     for line in response_text.splitlines():
         clean_line = re.sub(r"[*_`#>\[\]]", " ", line)
-        for regex, op, severity, tag in (
-            (up_re, ">=", "info", "Resistance / Reclaim"),
-            (down_re, "<=", "warning", "Support / Stop"),
+        is_avoid_or_reject = bool(_AVOID_REJECT_LINE_RE.match(clean_line))
+        for regex, op, severity, tag, kind in (
+            (up_re, up_op, "info", "Resistance / Reclaim", "up"),
+            (trim_re, up_op, "warning", "Trim Target", "trim"),
+            (down_re, down_op, "warning", "Support / Stop", "down"),
         ):
             for m in regex.finditer(clean_line):
                 sym = m.group("sym").upper()
@@ -1094,9 +1185,23 @@ def extract_triggers_from_chat(
                     continue
                 if allowed_tickers is not None and sym not in allowed_tickers:
                     continue
+                if use_context_guards and kind == "down" and is_avoid_or_reject:
+                    continue
+                if held_set is not None and kind in ("down", "trim") and sym not in held_set:
+                    continue
                 price_val = _safe_float(m.group("price").replace(",", ""))
                 if price_val is None or price_val <= 0:
                     continue
+                spot = spot_map.get(sym)
+                if spot is not None:
+                    # Reject implausible ratios (e.g. cash balance / notional leakage).
+                    if price_val < spot * 0.5 or price_val > spot * 2.0:
+                        continue
+                    # Reject already-satisfied descriptive prose levels.
+                    if kind in ("up", "trim") and spot >= price_val * 0.999:
+                        continue
+                    if kind == "down" and spot <= price_val * 1.001:
+                        continue
                 sig = (sym, op, round(price_val, 2))
                 if sig in seen:
                     continue

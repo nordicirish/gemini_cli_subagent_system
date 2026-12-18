@@ -54,13 +54,23 @@ window.stripRuleReferences = stripRuleReferences;
 // ("$1,741.54"); accepts thousands separators. Returns a match whose [1] is the price text (commas kept).
 const _PRICE_SRC = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)`;
 const _TRIGGER_PRICE_RE = new RegExp(
-    String.raw`\b(?:breach(?:es|ed)?|breaks?\s+(?:below|above)|(?:drops?|falls?|closes?)\s+below|rises?\s+above|reclaim(?:s|ed)?(?:\s+above)?|loses?)\s+(?:of\s+|the\s+)?`
+    String.raw`\b(?:breach(?:es|ed)?|breaks?\s+(?:below|above)|breakout\s+above|pullback\s+to(?:\s+VWAP)?\s*\(?|(?:drops?|falls?|closes?)\s+below|rises?\s+above|reclaim(?:s|ed)?(?:\s+above)?|loses?)\s*(?:of\s+|the\s+)?`
     + _PRICE_SRC,
     'i'
 );
+const _CASH_AFTER_PRICE_RE = /^\s*\)?\s*(?:cash|nav|equity|balance)\b/i;
 function extractTriggerPrice(text) {
     const s = String(text ?? '');
-    return s.match(_TRIGGER_PRICE_RE) || s.match(new RegExp(_PRICE_SRC));
+    const explicit = s.match(_TRIGGER_PRICE_RE);
+    if (explicit) return explicit;
+    const globalRe = new RegExp(_PRICE_SRC, 'g');
+    let m;
+    while ((m = globalRe.exec(s)) !== null) {
+        const after = s.slice(m.index + m[0].length);
+        if (_CASH_AFTER_PRICE_RE.test(after)) continue;
+        return m;
+    }
+    return null;
 }
 window.extractTriggerPrice = extractTriggerPrice;
 
@@ -1409,7 +1419,7 @@ const ModernChat = {
                 li.appendChild(btn);
             }
 
-            if (sym && priceMatch) {
+            if (sym && priceMatch && action !== 'AVOID' && action !== 'REJECT') {
                 const targetPrice = Number(String(priceMatch[1]).replace(/,/g, ''));
                 if (Number.isFinite(targetPrice) && targetPrice > 0) {
                     const isDownside = /\b(stop|support|below|breach|downside|trim|sell|floor|tripwire)\b/i.test(fullText);

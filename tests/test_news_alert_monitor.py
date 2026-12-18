@@ -554,6 +554,47 @@ class TestStoryGrouping(NewsMonitorTestBase):
         self.assertFalse(self._news_events()[0]["acknowledged"])
         self.assertEqual(ev["severity"], "info")
 
+    def test_stale_articles_skipped_while_fresh_and_dateless_alert(self):
+        from datetime import timezone
+        now_dt = datetime.fromtimestamp(IN_SESSION_TS, tz=timezone.utc)
+        fresh_pub = datetime.fromtimestamp(IN_SESSION_TS - 30 * 60, tz=timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        stale_pub = datetime.fromtimestamp(IN_SESSION_TS - 18 * 3600, tz=timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        mixed_rss = f"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Fed</title>
+<item><title>Old tariff headline from yesterday</title>
+<link>https://example.com/old-tariff</link>
+<description>Stale tariff story.</description>
+<pubDate>{stale_pub}</pubDate></item>
+<item><title>Fresh FOMC emergency rate cut statement</title>
+<link>https://example.com/fresh-fomc</link>
+<description>Federal funds rate lowered.</description>
+<pubDate>{fresh_pub}</pubDate></item>
+<item><title>Dateless tariff executive order update</title>
+<link>https://example.com/dateless-tariff</link>
+<description>No pubDate element.</description></item>
+</channel></rss>"""
+        self.assertTrue(now_dt.tzinfo is not None)
+        mon = self._monitor(routes={
+            "federalreserve.gov": (200, mixed_rss),
+            "sec.gov/cgi-bin/browse-edgar": (200, '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>'),
+            "headline?s=": (200, YAHOO_EMPTY),
+        })
+        mon.update_config({"tier2_threshold": 1, "alert_threshold": 5}, persist=False)
+        res = mon.run_once()
+        self.assertEqual(res["stale_skipped"], 1)
+        self.assertEqual(res["new"], 2)
+        titles = {h["title"] for h in mon.get_status()["recent_hits"]}
+        self.assertNotIn("Old tariff headline from yesterday", titles)
+        self.assertIn("Fresh FOMC emergency rate cut statement", titles)
+        self.assertIn("Dateless tariff executive order update", titles)
+        # Re-running sees the stale hash as already seen so it is never re-processed
+        res2 = mon.run_once()
+        self.assertEqual(res2["stale_skipped"], 0)
+        self.assertEqual(res2["new"], 0)
+        # Config validation clamps max_article_age_hours to 1..48
+        self.assertEqual(mon.update_config({"max_article_age_hours": 0}, persist=False)["config"]["max_article_age_hours"], 1)
+        self.assertEqual(mon.update_config({"max_article_age_hours": 99}, persist=False)["config"]["max_article_age_hours"], 48)
+
 
 if __name__ == "__main__":
     unittest.main()

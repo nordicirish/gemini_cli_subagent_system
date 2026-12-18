@@ -225,6 +225,10 @@ PEAK_SELL_LABEL = "Predicted Daily Peak Sell"
 PEAK_SELL_MIN_HEADROOM = 0.001
 # After a peak-sell fires, re-arm for that ticker only if the new limit is this much higher (0.5%).
 PEAK_SELL_REARM_STEP = 0.005
+# Minimum spot separation from VWAP / Gamma Flip before arming a crossing trigger (0.15%).
+VWAP_ARM_MIN_SEPARATION = 0.0015
+# Minimum cooldown between VWAP or Gamma Flip alerts for the same ticker (15 min).
+SENTINEL_KEY_LEVEL_COOLDOWN_SEC = 900
 
 
 def _peak_sell_fired_today(events: Iterable[Dict[str, Any]], now_ts: float) -> Dict[str, float]:
@@ -355,7 +359,7 @@ def build_deterministic_triggers(
             if rsi is not None and rsi >= 75.0:
                 continue
             if vwap is not None and vwap > 0:
-                if price < vwap and (vwap - price) / price <= 0.05:
+                if price < vwap and VWAP_ARM_MIN_SEPARATION <= (vwap - price) / price <= 0.05:
                     _add_rule({
                         "ticker": sym,
                         "metric": "price",
@@ -365,6 +369,7 @@ def build_deterministic_triggers(
                         "severity": "info",
                         "label": "Entry: VWAP Reclaim",
                         "one_shot": True,
+                        "cooldown_sec": SENTINEL_KEY_LEVEL_COOLDOWN_SEC,
                     }, per_cap=2)
                 elif trend == "UP" and vwap * 1.003 <= price <= vwap * 1.04:
                     _add_rule({
@@ -417,7 +422,7 @@ def build_deterministic_triggers(
                     "one_shot": True,
                 })
 
-        if vwap is not None and vwap > 0:
+        if vwap is not None and vwap > 0 and abs(price - vwap) / vwap >= VWAP_ARM_MIN_SEPARATION:
             if price >= vwap:
                 _add_rule({
                     "ticker": sym,
@@ -428,6 +433,7 @@ def build_deterministic_triggers(
                     "severity": "warning",
                     "label": "VWAP Breakdown",
                     "one_shot": True,
+                    "cooldown_sec": SENTINEL_KEY_LEVEL_COOLDOWN_SEC,
                 })
             else:
                 _add_rule({
@@ -439,6 +445,7 @@ def build_deterministic_triggers(
                     "severity": "info",
                     "label": "VWAP Reclaim",
                     "one_shot": True,
+                    "cooldown_sec": SENTINEL_KEY_LEVEL_COOLDOWN_SEC,
                 })
 
         if fib_next is not None and fib_next >= price * 1.002:
@@ -467,7 +474,7 @@ def build_deterministic_triggers(
         gflip = _safe_float(item.get("gamma_flip"))
         if gflip is None and isinstance(vs_tickers.get(sym), dict):
             gflip = _safe_float(vs_tickers[sym].get("gamma_flip_multi_expiry"))
-        if gflip is not None and gflip > 0 and abs(gflip - price) / price <= 0.12:
+        if gflip is not None and gflip > 0 and VWAP_ARM_MIN_SEPARATION <= abs(gflip - price) / price <= 0.12:
             _add_rule({
                 "ticker": sym,
                 "metric": "price",
@@ -476,6 +483,7 @@ def build_deterministic_triggers(
                 "severity": "warning",
                 "label": "Gamma Flip Boundary",
                 "one_shot": True,
+                "cooldown_sec": SENTINEL_KEY_LEVEL_COOLDOWN_SEC,
             })
 
     for macro in public_payload.get("macro") or []:

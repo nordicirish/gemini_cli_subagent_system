@@ -953,5 +953,158 @@ class TestAlertEventLoggingAndBacktest(unittest.TestCase):
         self.assertEqual(alert_bt["by_rule"]["mandate:MANDATE_52"]["false_alarm_rate_pct"], 0.0)
 
 
+class TestAlertAccuracyFixes(unittest.TestCase):
+    """Regressions from the 2026-12-18 alert vs. telemetry audit."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state_path = os.path.join(self.tmp.name, "triggers.json")
+        self.monitor = AlertMonitor(state_path=self.state_path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_enh_17_b_fires_once_per_ny_session_even_unacknowledged_and_across_reload(self):
+        t0 = 1795620000.0  # 2026-11-25 NY session
+        pos = [{
+            "ticker": "UMAC",
+            "valid_telemetry": True,
+            "price": 11.27,
+            "vwap": 10.90,
+            "session_change_pct": 5.0,
+            "dealer_posture": "LONG_GAMMA",
+            "tranches": {},
+            "triggered_mandates": [{
+                "rule_id": "ENH_17_B",
+                "action": "GAMMA_WHIPLASH_LOCK",
+                "severity": "warning",
+                "detail": "Intraday LONG->SHORT->LONG gamma flip detected.",
+            }],
+        }]
+        first = self.monitor.record_mandate_alerts(pos, market_status="OPEN", cooldown_sec=900, now_ts=t0)
+        self.assertEqual(len(first), 1)
+        # Past cooldown, still unacknowledged -> must NOT re-emit same NY session
+        self.assertEqual(
+            self.monitor.record_mandate_alerts(pos, market_status="OPEN", cooldown_sec=900, now_ts=t0 + 1800),
+            [],
+        )
+        # Across disk reload -> still suppressed for the same NY session
+        reloaded = AlertMonitor(state_path=self.state_path)
+        self.assertEqual(
+            reloaded.record_mandate_alerts(pos, market_status="OPEN", cooldown_sec=900, now_ts=t0 + 3600),
+            [],
+        )
+        # Next NY session date resets and allows firing again
+        next_day = reloaded.record_mandate_alerts(pos, market_status="OPEN", cooldown_sec=900, now_ts=t0 + 86400.0)
+        self.assertEqual(len(next_day), 1)
+
+    def test_sentinel_vwap_and_gamma_flip_share_event_history_cooldown_and_hysteresis(self):
+        t0 = 1764522000.0  # 2025-11-30 12:00 ET (outside opening noise window)
+        # Arm and fire VWAP Breakdown on AKAM
+        self.monitor.upsert_rules([{
+            "ticker": "AKAM", "metric": "price", "op": "crosses_below", "target": 117.54,
+            "severity": "warning", "label": "VWAP Breakdown", "one_shot": True, "cooldown_sec": 900,
+        }], source="sentinel", replace_source=True)
+        self.assertEqual(self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.70, vwap=117.54)], market_status="OPEN", now_ts=t0), [])
+        fired = self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.42, vwap=117.54)], market_status="OPEN", now_ts=t0 + 30)
+        self.assertEqual([e["label"] for e in fired], ["VWAP Breakdown"])
+
+        # Prune and re-arm opposite VWAP Reclaim rule (AKAM whipsaw scenario)
+        self.monitor.prune_stale_auto_rules(["AKAM"])
+        self.monitor.upsert_rules([{
+            "ticker": "AKAM", "metric": "price", "op": "crosses_above", "target": 117.54,
+            "severity": "info", "label": "VWAP Reclaim", "one_shot": True, "cooldown_sec": 900,
+        }], source="sentinel", replace_source=True)
+        self.assertEqual(self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.42, vwap=117.54)], market_status="OPEN", now_ts=t0 + 60), [])
+        # Suppressed within 900s cooldown
+        self.assertEqual(self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.63, vwap=117.54)], market_status="OPEN", now_ts=t0 + 120), [])
+
+        # Re-seed below and cross again after 900s -> allowed
+        self.assertEqual(self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.40, vwap=117.54)], market_status="OPEN", now_ts=t0 + 950), [])
+        fired2 = self.monitor.evaluate_snapshot([_valid_tick("AKAM", 117.65, vwap=117.54)], market_status="OPEN", now_ts=t0 + 960)
+        self.assertEqual([e["label"] for e in fired2], ["VWAP Reclaim"])
+
+        # Gamma Flip re-arm cooldown
+        self.monitor.upsert_rules([{
+            "ticker": "UMAC", "metric": "price", "op": "crosses_above", "target": 11.16,
+            "severity": "warning", "label": "Gamma Flip Boundary", "one_shot": True, "cooldown_sec": 900,
+        }], source="sentinel", replace_source=True)
+        self.monitor.evaluate_snapshot([_valid_tick("UMAC", 11.05, vwap=10.80)], market_status="OPEN", now_ts=t0 + 1000)
+        gf1 = self.monitor.evaluate_snapshot([_valid_tick("UMAC", 11.20, vwap=10.80)], market_status="OPEN", now_ts=t0 + 1020)
+        self.assertEqual(len(gf1), 1)
+        self.monitor.prune_stale_auto_rules(["UMAC"])
+        self.monitor.upsert_rules([{
+            "ticker": "UMAC", "metric": "price", "op": "crosses_above", "target": 11.16,
+            "severity": "warning", "label": "Gamma Flip Boundary", "one_shot": True, "cooldown_sec": 900,
+        }], source="sentinel", replace_source=True)
+        self.monitor.evaluate_snapshot([_valid_tick("UMAC", 11.10, vwap=10.80)], market_status="OPEN", now_ts=t0 + 1100)
+        self.assertEqual(self.monitor.evaluate_snapshot([_valid_tick("UMAC", 11.22, vwap=10.80)], market_status="OPEN", now_ts=t0 + 1120), [])
+
+        # Hysteresis: build_deterministic_triggers skips VWAP & Gamma Flip within 0.15% of spot
+        near_payload = {
+            "tickers": [{
+                "ticker": "UMAC", "price": 10.78, "vwap": 10.77, "gamma_flip": 10.79,
+                "rsi": 55.0, "trend": "UP", "fib": {},
+            }],
+            "macro": [],
+        }
+        near_rules = alert_sentinel.build_deterministic_triggers(near_payload, peak_predictor_enabled=False, held_tickers={"UMAC"})
+        self.assertEqual(near_rules, [])
+
+        # Outside 0.15% buffer, both arm with 900s cooldown
+        clear_payload = {
+            "tickers": [{
+                "ticker": "UMAC", "price": 10.90, "vwap": 10.75, "gamma_flip": 11.00,
+                "rsi": 55.0, "trend": "UP", "fib": {},
+            }],
+            "macro": [],
+        }
+        clear_rules = alert_sentinel.build_deterministic_triggers(clear_payload, peak_predictor_enabled=False, held_tickers={"UMAC"})
+        by_label = {r["label"]: r for r in clear_rules}
+        self.assertEqual(by_label["VWAP Breakdown"]["cooldown_sec"], 900)
+        self.assertEqual(by_label["Gamma Flip Boundary"]["cooldown_sec"], 900)
+
+    def test_prose_extractor_trim_direction_avoid_filter_and_spot_guards(self):
+        from decision_backtester import infer_alert_action
+
+        # 1. Without spot_prices, "trim near $34.82" maps to Trim Target -> TRIM (never BUY)
+        trim_only = extract_triggers_from_chat(
+            "- DFTX trim near $34.82 on bounce.",
+            known_tickers={"DFTX"},
+        )
+        self.assertEqual(len(trim_only), 1)
+        self.assertIn("Trim Target", trim_only[0]["label"])
+        self.assertEqual(infer_alert_action(trim_only[0]), "TRIM")
+
+        # 2. With spot_prices + held_tickers: filter satisfied, AVOID, unheld stop/trim, and cash-ratio leakage
+        prose = "\n".join([
+            "- DFTX trim near $34.82 on bounce.",
+            "- REGN reclaim above $1,029.01 confirms strength.",
+            "- AVOID FRVO — below $17.99 VWAP with weak volume.",
+            "- WATCH GOOG — breakout above $1,887.23 cash buffer.",
+            "- UMAC breakout above $12.00 on volume.",
+            "- HOLD AVEX — stop below $17.00 on close.",
+            "- WATCH KOPN — stop below $2.20 on close.",
+        ])
+        out = extract_triggers_from_chat(
+            prose,
+            known_tickers={"DFTX", "REGN", "FRVO", "GOOG", "UMAC", "AVEX", "KOPN"},
+            spot_prices={
+                "DFTX": 34.87,   # >= 34.82 (already passed) -> skipped
+                "REGN": 1029.90, # >= 1029.01 (already passed) -> skipped
+                "FRVO": 17.89,   # AVOID line + unheld + <= 17.99 -> skipped
+                "GOOG": 279.00,  # 1887.23 > 2x spot -> skipped
+                "UMAC": 11.50,   # valid upcoming breakout -> crosses_above
+                "AVEX": 18.14,   # held, valid downside stop -> crosses_below
+                "KOPN": 2.78,    # unheld downside stop -> skipped
+            },
+            held_tickers={"DFTX", "REGN", "UMAC", "AVEX"},
+        )
+        self.assertEqual(
+            {(r["ticker"], r["op"], r["target"]) for r in out},
+            {("UMAC", "crosses_above", 12.0), ("AVEX", "crosses_below", 17.0)},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
