@@ -670,8 +670,6 @@ const dTradeFilter = document.getElementById('trade-filter');
 const dTradeCount = document.getElementById('trade-count');
 const dTradeGroup = document.getElementById('trade-group-month');
 let _allTrades = [];
-// The sale whose average cost is being corrected (trade_id), or null.
-let _tradeCorrectingId = null;
 // The buy/sell currently being edited inline (trade_id), or null.
 let _tradeEditingId = null;
 // Months the owner opened or closed; any other month starts open only if it is the newest.
@@ -847,12 +845,8 @@ function _tradeRowHtml(t) {
     const pnlTxt = pnl === null ? '—' : _tradePnlText(pnl);
     const noteAttr = t.note ? ` title="${_tradeEsc(t.note)}"` : '';
     const hasId = /^[0-9a-f]{32}$/.test(String(t.trade_id || ''));
-    const canFix = isSell && hasId;
     const editBtn = hasId
         ? ` <button type="button" class="trade-edit-btn" data-trade="${_tradeEsc(t.trade_id)}" title="Edit shares, fill price, fee, FX rate, or note">Edit</button>`
-        : '';
-    const fixBtn = canFix
-        ? ` <button type="button" class="trade-fix-btn" data-trade="${_tradeEsc(t.trade_id)}" title="Correct the average cost this sale was booked against">Fix cost</button>`
         : '';
     return `
         <tr${noteAttr}>
@@ -863,110 +857,8 @@ function _tradeRowHtml(t) {
             <td class="num">${money(price, '$')}</td>
             <td class="num" title="${mktTitle}">${mktTxt}</td>
             <td class="num">${feeTxt}</td>
-            <td class="num"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}${fixBtn}</td>
-        </tr>${canFix && t.trade_id === _tradeCorrectingId ? _tradeFixRowHtml(t) : ''}${hasId && t.trade_id === _tradeEditingId ? _tradeEditRowHtml(t) : ''}`;
-}
-
-// Realized P&L (EUR) a sale would show at average cost `wac`: proceeds less fee, less shares x cost.
-// A preview only; the server recomputes it exactly.
-function _tradeFixPnl(t, wac) {
-    const shares = _tradeNum(t.shares);
-    const price = _tradeNum(t.price_usd);
-    const rate = _tradeNum(t.eurusd_rate);
-    if (!(shares > 0 && price > 0 && rate > 0 && wac > 0)) return null;
-    const feeN = _tradeNum(t.fee) || 0;
-    const feeEur = t.fee_currency === 'USD' ? feeN / rate : feeN;
-    return Math.round(((shares * price) / rate - feeEur - shares * wac) * 100) / 100;
-}
-
-// The holding can follow the correction only from the stock's latest trade, while shares remain.
-function _tradeFixCanUpdateHolding(t) {
-    const latest = _tradeWacByTicker().get(String(t.ticker || '').trim().toUpperCase());
-    return Boolean(latest && latest.trade === t && _tradeNum(t.shares_after) > 0);
-}
-
-function _tradeFixRowHtml(t) {
-    const wac = _tradeNum(t.wac_eur_before);
-    const holdingOpt = _tradeFixCanUpdateHolding(t)
-        ? `<label class="trade-fix-holding"><input type="checkbox" class="trade-fix-update-holding"> Also set your ${_tradeEsc(t.ticker)} holding's average cost to this</label>`
-        : '';
-    return `
-        <tr class="trade-fix-row"><td colspan="8">
-            <form class="trade-fix-form" data-trade="${_tradeEsc(t.trade_id)}">
-                <label>Average cost (€) this sale should have used
-                    <input type="text" inputmode="decimal" class="trade-fix-wac" autocomplete="off" value="${wac === null ? '' : _tradeEsc(t.wac_eur_before)}">
-                </label>
-                ${holdingOpt}
-                <span class="trade-fix-preview card-hint"></span>
-                <button type="submit" class="glow-btn mini">Save correction</button>
-                <button type="button" class="glow-btn outline mini trade-fix-cancel">Cancel</button>
-                <span class="trade-fix-msg" role="status" aria-live="polite"></span>
-            </form>
-        </td></tr>`;
-}
-
-function _tradeFixWac(form) {
-    const input = form.querySelector('.trade-fix-wac');
-    const raw = input ? String(input.value || '').trim().replace(',', '.') : '';
-    return /^[0-9]{1,9}([.][0-9]{1,4})?$/.test(raw) && Number(raw) > 0 ? raw : null;
-}
-
-function _tradeFixPreview(form) {
-    const t = _allTrades.find((x) => x.trade_id === form.dataset.trade);
-    const out = form.querySelector('.trade-fix-preview');
-    if (!t || !out) return;
-    const wac = _tradeFixWac(form);
-    const now = _tradeNum(t.realized_pnl_eur);
-    const next = wac === null ? null : _tradeFixPnl(t, Number(wac));
-    out.textContent = next === null
-        ? 'Enter the average cost in euros, up to 4 decimal places.'
-        : `Realized P&L: ${now === null ? '—' : _tradePnlText(now)} → ${_tradePnlText(next)}`;
-}
-
-async function _submitTradeFix(form) {
-    const msg = form.querySelector('.trade-fix-msg');
-    const say = (text, cls) => { if (msg) { msg.className = `trade-fix-msg ${cls || ''}`.trim(); msg.textContent = text; } };
-    const wac = _tradeFixWac(form);
-    if (wac === null) {
-        say('Enter the average cost in euros (> 0, up to 4 decimal places).', 'text-red');
-        return;
-    }
-    const holdingBox = form.querySelector('.trade-fix-update-holding');
-    const body = { wac_eur: wac, update_holding: Boolean(holdingBox && holdingBox.checked) };
-    form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-    say('Saving…', 'text-muted');
-    try {
-        const res = await fetch(`${API_BASE_PORTFOLIO}/trades/${encodeURIComponent(form.dataset.trade)}/correct_cost`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-        let data = null;
-        try { data = await res.json(); } catch (_) { data = null; }
-        if (!res.ok || !data || data.status !== 'success') {
-            say((data && (data.detail || data.message)) || `Could not save the correction (HTTP ${res.status})`, 'text-red');
-            form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-            return;
-        }
-        const t = data.trade || {};
-        const pnl = _tradeNum(t.realized_pnl_eur);
-        _tradeCorrectingId = null;
-        _setTradeFeedback(
-            `Corrected: ${t.ticker} sale now uses an average cost of ${_wacMoney(t.wac_eur_before, '€')}`
-            + `${pnl === null ? '' : `, realized P&L ${_tradePnlText(pnl)}`}.`
-            + `${data.holding_updated ? ` Your ${t.ticker} holding's average cost is now ${_wacMoney(t.wac_eur_before, '€')}.` : ''}`,
-            'text-green',
-        );
-        await loadTrades();
-        if (data.holding_updated) {
-            await fetchPortfolio(true);
-            if (typeof pollData === 'function') await pollData();
-            if (typeof refreshQuantAnalyticsLive === 'function') await refreshQuantAnalyticsLive({ force: true });
-        }
-    } catch (err) {
-        say((err && err.message) || 'Could not save the correction', 'text-red');
-        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-    }
+            <td class="num"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}</td>
+        </tr>${hasId && t.trade_id === _tradeEditingId ? _tradeEditRowHtml(t) : ''}`;
 }
 
 function _tradeEditRowHtml(t) {
@@ -1195,7 +1087,6 @@ if (dTradesBody) {
     dTradesBody.addEventListener('click', (e) => {
         const editBtn = e.target.closest && e.target.closest('.trade-edit-btn');
         if (editBtn) {
-            _tradeCorrectingId = null;
             _tradeEditingId = _tradeEditingId === editBtn.dataset.trade ? null : editBtn.dataset.trade;
             renderTradeRows();
             const form = dTradesBody.querySelector('.trade-edit-form');
@@ -1211,24 +1102,6 @@ if (dTradesBody) {
             renderTradeRows();
             return;
         }
-        const fix = e.target.closest && e.target.closest('.trade-fix-btn');
-        if (fix) {
-            _tradeEditingId = null;
-            _tradeCorrectingId = _tradeCorrectingId === fix.dataset.trade ? null : fix.dataset.trade;
-            renderTradeRows();
-            const form = dTradesBody.querySelector('.trade-fix-form');
-            if (form) {
-                _tradeFixPreview(form);
-                const input = form.querySelector('.trade-fix-wac');
-                if (input) input.focus();
-            }
-            return;
-        }
-        if (e.target.closest && e.target.closest('.trade-fix-cancel')) {
-            _tradeCorrectingId = null;
-            renderTradeRows();
-            return;
-        }
         const btn = e.target.closest && e.target.closest('.trade-month-btn');
         if (!btn) return;
         _tradeMonthToggles.set(btn.dataset.month, btn.getAttribute('aria-expanded') !== 'true');
@@ -1236,9 +1109,7 @@ if (dTradesBody) {
     });
     dTradesBody.addEventListener('input', (e) => {
         const editForm = e.target.closest && e.target.closest('.trade-edit-form');
-        if (editForm) { _tradeEditPreview(editForm); return; }
-        const form = e.target.closest && e.target.closest('.trade-fix-form');
-        if (form) _tradeFixPreview(form);
+        if (editForm) _tradeEditPreview(editForm);
     });
     dTradesBody.addEventListener('change', (e) => {
         const editForm = e.target.closest && e.target.closest('.trade-edit-form');
@@ -1246,15 +1117,9 @@ if (dTradesBody) {
     });
     dTradesBody.addEventListener('submit', (e) => {
         const editForm = e.target.closest && e.target.closest('.trade-edit-form');
-        if (editForm) {
-            e.preventDefault();
-            _submitTradeEdit(editForm);
-            return;
-        }
-        const form = e.target.closest && e.target.closest('.trade-fix-form');
-        if (!form) return;
+        if (!editForm) return;
         e.preventDefault();
-        _submitTradeFix(form);
+        _submitTradeEdit(editForm);
     });
 }
 loadTrades();
