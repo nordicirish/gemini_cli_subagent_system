@@ -880,6 +880,214 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
             "correlation_id": cid,
         }
 
+    def edit_trade(
+        self,
+        trade_id: str,
+        patch: Dict[str, Any],
+        apply_to_portfolio: bool = True,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Edits a recorded BUY or SELL (shares, price_usd, fee, fee_currency, eurusd_rate, wac_eur_before, note)
+        and recomputes its shares_after, wac_eur_after, realized_pnl_eur, and cash_eur_after.
+
+        When `apply_to_portfolio=True`:
+        - Adjusts EUR cash (and mirrored USD cash) by the exact cash delta `(new_cash_after - old_cash_after)`.
+        - Updates the holding (shares and/or WAC) if affected and this trade is the stock's latest trade.
+        """
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource="trade_journal",
+            payload={"trade_id": trade_id, "patch": patch, "apply_to_portfolio": apply_to_portfolio},
+            caller_role=caller_role,
+        )
+        tid = str(trade_id or "").strip().lower()
+        if len(tid) != 32 or any(c not in "0123456789abcdef" for c in tid):
+            raise PersistenceValidationError("Unknown trade")
+        if not isinstance(apply_to_portfolio, bool):
+            raise PersistenceValidationError("apply_to_portfolio must be true or false")
+        if not isinstance(patch, dict) or not patch:
+            raise PersistenceValidationError("At least one field to edit is required")
+
+        cid = uuid.uuid4().hex
+        warnings: List[str] = []
+        holding_updated = False
+        cash_updated = False
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=True) as uow:
+                row = uow.trade_journal.get_trade("PRIMARY", tid)
+                if row is None:
+                    raise PersistenceValidationError("Unknown trade")
+                ticker = row["ticker"]
+                side = row["side"]
+
+                shares = (
+                    validate_financial_decimal(patch["shares"], "shares", max_scale=4, allow_zero=False)
+                    if "shares" in patch and patch["shares"] is not None
+                    else row["shares"]
+                )
+                price_usd = (
+                    validate_financial_decimal(patch["price_usd"], "price_usd", max_scale=4, allow_zero=False)
+                    if "price_usd" in patch and patch["price_usd"] is not None
+                    else row["price_usd"]
+                )
+                rate = (
+                    validate_financial_decimal(patch["eurusd_rate"], "eurusd_rate", max_scale=6, allow_zero=False)
+                    if "eurusd_rate" in patch and patch["eurusd_rate"] is not None
+                    else row["eurusd_rate"]
+                )
+
+                if "fee" in patch:
+                    raw_fee = patch["fee"]
+                    if raw_fee is None or str(raw_fee).strip() == "":
+                        fee = None
+                        fee_currency = None
+                    else:
+                        fee = validate_financial_decimal(raw_fee, "fee", max_scale=2, allow_zero=True)
+                        if fee == Decimal("0"):
+                            fee = None
+                            fee_currency = None
+                        else:
+                            fc = str(patch.get("fee_currency") or row.get("fee_currency") or "EUR").strip().upper()
+                            if fc not in ("EUR", "USD"):
+                                raise PersistenceValidationError("fee_currency must be EUR or USD")
+                            fee_currency = fc
+                else:
+                    fee = row["fee"]
+                    fee_currency = row["fee_currency"]
+                    if fee is not None and "fee_currency" in patch and patch["fee_currency"] is not None:
+                        fc = str(patch["fee_currency"]).strip().upper()
+                        if fc not in ("EUR", "USD"):
+                            raise PersistenceValidationError("fee_currency must be EUR or USD")
+                        fee_currency = fc
+
+                if "wac_eur_before" in patch and patch["wac_eur_before"] is not None:
+                    if side != "SELL":
+                        raise PersistenceValidationError("Average cost before trade can only be edited on a sale")
+                    wac_before = validate_financial_decimal(
+                        patch["wac_eur_before"], "wac_eur_before", max_scale=4, allow_zero=False
+                    )
+                else:
+                    wac_before = row["wac_eur_before"]
+
+                if "note" in patch:
+                    raw_note = patch["note"]
+                    note = (str(raw_note).strip()[:500] or None) if raw_note is not None else None
+                else:
+                    note = row["note"]
+
+                effect = compute_trade_effect(
+                    side=side,
+                    shares=shares,
+                    price_usd=price_usd,
+                    eurusd_rate=rate,
+                    held_shares=row["shares_before"],
+                    held_wac_eur=wac_before,
+                    cash_eur=row["cash_eur_before"],
+                    fee=fee,
+                    fee_currency=fee_currency,
+                )
+                cash_delta = (effect.cash_eur_after - row["cash_eur_after"]).quantize(Decimal("0.01"))
+                holding_changed = (
+                    effect.shares_after != row["shares_after"]
+                    or effect.wac_eur_after != row["wac_eur_after"]
+                )
+
+                if apply_to_portfolio:
+                    if holding_changed:
+                        latest = uow.trade_journal.list_trades("PRIMARY", ticker=ticker, limit=1)
+                        if not latest or latest[0]["trade_id"] != tid:
+                            raise PersistenceValidationError(
+                                f"There is a later {ticker} trade, so the holding cannot be updated automatically. "
+                                "Untick 'Also update holdings & cash' to edit the journal entry only, then adjust holdings manually."
+                            )
+                        pos = uow.positions.get_position("PRIMARY", ticker)
+                        cur_shares = Decimal(pos.shares) if pos else Decimal("0")
+                        if cur_shares != row["shares_after"]:
+                            raise PersistenceValidationError(
+                                f"Your {ticker} holding is {cur_shares} shares, not the {row['shares_after']} this trade left. "
+                                "Untick 'Also update holdings & cash' to edit the journal entry only, then adjust holdings manually."
+                            )
+                        if effect.shares_after > Decimal("0"):
+                            uow.positions.upsert_position(
+                                account_id="PRIMARY",
+                                ticker=ticker,
+                                shares=effect.shares_after,
+                                wac_eur=effect.wac_eur_after,
+                                correlation_id=cid,
+                                caller_role=caller_role,
+                            )
+                        elif pos is not None:
+                            uow.positions.delete_position(
+                                "PRIMARY", ticker, correlation_id=cid, caller_role=caller_role
+                            )
+                        holding_updated = True
+
+                    if cash_delta != Decimal("0.00"):
+                        cash_rec = uow.cash.get_cash("PRIMARY", "EUR")
+                        cur_eur = Decimal(cash_rec.amount) if cash_rec else Decimal("0.00")
+                        new_eur = (cur_eur + cash_delta).quantize(Decimal("0.01"))
+                        if new_eur < Decimal("0.00"):
+                            shortfall = -new_eur
+                            new_eur = Decimal("0.00")
+                            warnings.append(
+                                f"Adjusted cash fell below EUR 0.00 by EUR {shortfall}, so cash was set to EUR 0.00. "
+                                "Please check your actual cash balance under Edit holdings & cash."
+                            )
+                        uow.cash.set_cash_balance(
+                            account_id="PRIMARY", currency="EUR", amount=new_eur,
+                            correlation_id=cid, caller_role=caller_role,
+                        )
+                        usd_after = self._resolve_usd_cash(new_eur, None)
+                        if usd_after is not None:
+                            uow.cash.set_cash_balance(
+                                account_id="PRIMARY", currency="USD", amount=usd_after,
+                                correlation_id=cid, caller_role=caller_role,
+                            )
+                        cash_updated = True
+
+                change = uow.trade_journal.update_trade(
+                    "PRIMARY",
+                    tid,
+                    {
+                        "shares": shares,
+                        "price_usd": price_usd,
+                        "fee": fee,
+                        "fee_currency": fee_currency,
+                        "eurusd_rate": rate,
+                        "shares_after": effect.shares_after,
+                        "wac_eur_before": effect.wac_eur_before,
+                        "wac_eur_after": effect.wac_eur_after,
+                        "realized_pnl_eur": effect.realized_pnl_eur,
+                        "cash_eur_after": effect.cash_eur_after,
+                        "cash_shortfall_eur": effect.cash_shortfall_eur,
+                        "note": note,
+                    },
+                    correlation_id=cid,
+                    caller_role=caller_role,
+                )
+                updated = uow.trade_journal.get_trade("PRIMARY", tid)
+        except TradeRejectedError as tre:
+            raise PersistenceValidationError(str(tre)) from tre
+        except TransactionIntegrityError as tie:
+            raise PersistenceIntegrityError(f"Transaction integrity failure: {tie}") from tie
+        except (PermissionError, PersistenceValidationError, PersistenceIntegrityError):
+            raise
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        except Exception as e:
+            raise PersistenceError(f"Failed to edit trade in SQLite: {e}") from e
+
+        return {
+            "status": "success",
+            "trade": self._trade_public(updated),
+            "previous": change["before"],
+            "cash_delta_eur": cash_delta,
+            "cash_updated": cash_updated,
+            "holding_updated": holding_updated,
+            "warnings": warnings,
+            "correlation_id": cid,
+        }
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         try:
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:

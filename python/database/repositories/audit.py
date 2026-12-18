@@ -361,7 +361,7 @@ class FinancialChangelogRepository(BaseRepository):
             else "{}"
         )
 
-        # R1.3: Fail-closed state verification: accept only the seven explicitly supported mutation operations
+        # R1.3: Fail-closed state verification: accept only the explicitly supported mutation operations
         SUPPORTED_OPERATIONS = frozenset({
             "set_cash_balance",
             "delete_cash",
@@ -370,6 +370,7 @@ class FinancialChangelogRepository(BaseRepository):
             "upsert_watchlist_item",
             "remove_watchlist_item",
             "correct_trade_cost",
+            "edit_trade",
         })
         if norm_op not in SUPPORTED_OPERATIONS:
             raise ValidationError(
@@ -543,6 +544,30 @@ class FinancialChangelogRepository(BaseRepository):
             if row is None:
                 raise IntegrityConflictError(f"State verification failed: trade does not exist for '{norm_target}'.")
             if (row[0], row[1], row[2]) != (after["wac_eur_before"], after["wac_eur_after"], after["realized_pnl_eur"]):
+                raise IntegrityConflictError("State verification failed: database trade state does not match after_state.")
+        elif norm_op == "edit_trade":
+            if len(parts) != 3 or parts[0] != "trade_journal" or not parts[1] or not parts[2]:
+                raise ValidationError(f"Malformed target_resource for trade operation '{norm_op}': '{norm_target}'")
+            account_id, trade_id = parts[1], parts[2]
+            after = mutation_capability.after_state
+            allowed_cols = frozenset({
+                "shares", "price_usd", "fee", "fee_currency", "eurusd_rate",
+                "shares_after", "wac_eur_before", "wac_eur_after",
+                "realized_pnl_eur", "cash_eur_after", "cash_shortfall_eur", "note",
+            })
+            if not isinstance(after, dict) or after.get("trade_id") != trade_id:
+                raise IntegrityConflictError("State verification failed: trade after_state does not match target_resource.")
+            cols = [k for k in after.keys() if k != "trade_id"]
+            if not cols or any(k not in allowed_cols for k in cols):
+                raise IntegrityConflictError("State verification failed: edit_trade after_state contains invalid columns.")
+            cur.execute(
+                f"SELECT {', '.join(cols)} FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+                (account_id, trade_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise IntegrityConflictError(f"State verification failed: trade does not exist for '{norm_target}'.")
+            if tuple(row) != tuple(after[c] for c in cols):
                 raise IntegrityConflictError("State verification failed: database trade state does not match after_state.")
         else:
             raise ValidationError(f"Unsupported financial mutation operation: '{norm_op}'")

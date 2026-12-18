@@ -70,6 +70,11 @@ _REQUIRED_COLUMNS = frozenset({
 })
 _MAX_TEXT = 500
 _COST_FIELDS = ("wac_eur_before", "wac_eur_after", "realized_pnl_eur")
+_EDITABLE_FIELDS = (
+    "shares", "price_usd", "fee", "fee_currency", "eurusd_rate",
+    "shares_after", "wac_eur_before", "wac_eur_after",
+    "realized_pnl_eur", "cash_eur_after", "cash_shortfall_eur", "note",
+)
 
 
 def _validate_trade_id(trade_id: Any) -> str:
@@ -210,6 +215,72 @@ class TradeJournalRepository(BaseRepository):
                 correlation_id=cid,
                 actor_role=effective_actor,
                 operation_name="correct_trade_cost",
+                target_resource=target_resource,
+                before_state=before_state,
+                after_state=after_state,
+                approval_digest=None,
+                timestamp_utc=valid_ts,
+            )
+            FinancialChangelogRepository(self._conn).append_entry(mutation_capability=cap)
+        return {"before": before_state, "after": after_state, "correlation_id": cid}
+
+    def update_trade(
+        self,
+        account_id: str,
+        trade_id: str,
+        fields: Dict[str, Any],
+        correlation_id: Optional[str] = None,
+        caller_role: Optional[str] = None,
+        timestamp_utc: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Updates an existing trade_journal row's editable fill/computed fields atomically with changelog."""
+        self._check_active()
+        norm_account = validate_identifier(account_id, "account_id")
+        norm_id = _validate_trade_id(trade_id)
+        if not isinstance(fields, dict) or not fields:
+            raise ValidationError("fields must be a non-empty dictionary")
+        unknown = set(fields) - set(_EDITABLE_FIELDS)
+        if unknown:
+            raise ValidationError(f"Non-editable trade_journal field(s): {sorted(unknown)}")
+
+        cols = [c for c in _EDITABLE_FIELDS if c in fields]
+        after_state: Dict[str, Any] = {"trade_id": norm_id}
+        for col in cols:
+            after_state[col] = _to_text(col, fields[col])
+
+        valid_ts = validate_timestamp_utc(timestamp_utc)
+        cid = correlation_id or uuid.uuid4().hex
+        effective_actor = _resolve_effective_actor(caller_role)
+        target_resource = f"trade_journal/{norm_account}/{norm_id}"
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource=target_resource,
+            payload=after_state,
+            caller_role=effective_actor,
+        )
+
+        from python.database.repositories.audit import FinancialChangelogRepository
+
+        with repository_transaction(self._conn, uow=self._uow):
+            found = self._conn.execute(
+                f"SELECT {', '.join(cols)} FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+                (norm_account, norm_id),
+            ).fetchone()
+            if found is None:
+                raise ValidationError("No recorded trade with that id")
+            before_state: Dict[str, Any] = {"trade_id": norm_id, **dict(zip(cols, found))}
+            assignments = ", ".join(f"{col} = ?" for col in cols)
+            self._conn.execute(
+                f"UPDATE trade_journal SET {assignments} WHERE account_id = ? AND trade_id = ?",
+                tuple(after_state[col] for col in cols) + (norm_account, norm_id),
+            )
+            increment_db_revision(self._conn, valid_ts)
+            cap = _FinancialMutationCapability(
+                credential=_acquire_mutation_credential(),
+                connection=self._conn,
+                correlation_id=cid,
+                actor_role=effective_actor,
+                operation_name="edit_trade",
                 target_resource=target_resource,
                 before_state=before_state,
                 after_state=after_state,

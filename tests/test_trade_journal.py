@@ -524,6 +524,60 @@ class TestTradeRoutes(unittest.TestCase):
                 self.assertEqual(r.status_code, 422, r.text)
         self.assertEqual(self.client.get("/api/trades").json()["trades"], [])
 
+    def test_edit_trade_route_sell_price_and_buy_reconcile(self):
+        # 1. Record a SELL with a typo price ($19.10 instead of $119.10)
+        r = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "SELL", "shares": "4", "price_usd": "19.10",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-01T19:30:00Z",
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        sell_id = r.json()["trade"]["trade_id"]
+
+        # Reject bad payloads / unknown trade id
+        for payload in ({"price_usd": True}, {"price_usd": "119.10", "bogus": 1}, {}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.put(f"/api/trades/{sell_id}", json=payload).status_code, 422)
+        self.assertEqual(self.client.put(f"/api/trades/{'f' * 32}", json={"price_usd": "119.10"}).status_code, 422)
+
+        # Fix the sell price to $119.10 -> cash delta = +400 USD / 1.10 = +363.64 EUR
+        ed = self.client.put(f"/api/trades/{sell_id}", json={
+            "price_usd": "119.10", "note": "Fixed typo", "apply_to_portfolio": True,
+        })
+        self.assertEqual(ed.status_code, 200, ed.text)
+        body = ed.json()
+        self.assertEqual(D(str(body["trade"]["price_usd"])), D("119.10"))
+        self.assertEqual(body["trade"]["note"], "Fixed typo")
+        self.assertEqual(D(str(body["cash_delta_eur"])), D("363.64"))
+        self.assertTrue(body["cash_updated"])
+        self.assertFalse(body["holding_updated"])
+
+        # 2. Record a BUY and edit its shares & price -> holding + cash both update
+        rb = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "BUY", "shares": "2", "price_usd": "110.00",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-01T20:00:00Z",
+        })
+        self.assertEqual(rb.status_code, 200, rb.text)
+        buy_id = rb.json()["trade"]["trade_id"]
+
+        eb = self.client.put(f"/api/trades/{buy_id}", json={
+            "shares": "3", "price_usd": "121.00", "apply_to_portfolio": True,
+        })
+        self.assertEqual(eb.status_code, 200, eb.text)
+        bbody = eb.json()
+        self.assertTrue(bbody["holding_updated"])
+        self.assertTrue(bbody["cash_updated"])
+        self.assertEqual(D(str(bbody["trade"]["shares"])), D("3"))
+        self.assertEqual(D(str(bbody["trade"]["shares_after"])), D("9"))
+
+        # 3. Editing an older trade's shares with apply_to_portfolio=True is blocked fail-closed;
+        #    with apply_to_portfolio=False it updates journal-only.
+        blocked = self.client.put(f"/api/trades/{sell_id}", json={"shares": "3", "apply_to_portfolio": True})
+        self.assertEqual(blocked.status_code, 422)
+        journal_only = self.client.put(f"/api/trades/{sell_id}", json={"shares": "3", "apply_to_portfolio": False})
+        self.assertEqual(journal_only.status_code, 200, journal_only.text)
+        self.assertFalse(journal_only.json()["holding_updated"])
+        self.assertFalse(journal_only.json()["cash_updated"])
+
 
 if __name__ == "__main__":
     unittest.main()

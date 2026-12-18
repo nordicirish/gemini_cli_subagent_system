@@ -672,6 +672,8 @@ const dTradeGroup = document.getElementById('trade-group-month');
 let _allTrades = [];
 // The sale whose average cost is being corrected (trade_id), or null.
 let _tradeCorrectingId = null;
+// The buy/sell currently being edited inline (trade_id), or null.
+let _tradeEditingId = null;
 // Months the owner opened or closed; any other month starts open only if it is the newest.
 const _tradeMonthToggles = new Map();
 
@@ -844,7 +846,11 @@ function _tradeRowHtml(t) {
     const pnlCls = pnl === null ? 'text-muted' : (pnl >= 0 ? 'text-green' : 'text-red');
     const pnlTxt = pnl === null ? '—' : _tradePnlText(pnl);
     const noteAttr = t.note ? ` title="${_tradeEsc(t.note)}"` : '';
-    const canFix = isSell && /^[0-9a-f]{32}$/.test(String(t.trade_id || ''));
+    const hasId = /^[0-9a-f]{32}$/.test(String(t.trade_id || ''));
+    const canFix = isSell && hasId;
+    const editBtn = hasId
+        ? ` <button type="button" class="trade-edit-btn" data-trade="${_tradeEsc(t.trade_id)}" title="Edit shares, fill price, fee, FX rate, or note">Edit</button>`
+        : '';
     const fixBtn = canFix
         ? ` <button type="button" class="trade-fix-btn" data-trade="${_tradeEsc(t.trade_id)}" title="Correct the average cost this sale was booked against">Fix cost</button>`
         : '';
@@ -857,8 +863,8 @@ function _tradeRowHtml(t) {
             <td class="num">${money(price, '$')}</td>
             <td class="num" title="${mktTitle}">${mktTxt}</td>
             <td class="num">${feeTxt}</td>
-            <td class="num"><span class="${pnlCls}">${pnlTxt}</span>${fixBtn}</td>
-        </tr>${canFix && t.trade_id === _tradeCorrectingId ? _tradeFixRowHtml(t) : ''}`;
+            <td class="num"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}${fixBtn}</td>
+        </tr>${canFix && t.trade_id === _tradeCorrectingId ? _tradeFixRowHtml(t) : ''}${hasId && t.trade_id === _tradeEditingId ? _tradeEditRowHtml(t) : ''}`;
 }
 
 // Realized P&L (EUR) a sale would show at average cost `wac`: proceeds less fee, less shares x cost.
@@ -963,6 +969,163 @@ async function _submitTradeFix(form) {
     }
 }
 
+function _tradeEditRowHtml(t) {
+    const isSell = t.side === 'SELL';
+    const feeVal = t.fee === null || t.fee === undefined ? '' : _tradeEsc(t.fee);
+    const feeCcy = t.fee_currency === 'USD' ? 'USD' : 'EUR';
+    const wacField = isSell
+        ? `<label>Avg cost (€)
+               <input type="text" inputmode="decimal" class="trade-edit-wac" autocomplete="off" value="${t.wac_eur_before == null ? '' : _tradeEsc(t.wac_eur_before)}" style="width:90px">
+           </label>`
+        : '';
+    return `
+        <tr class="trade-fix-row trade-edit-row"><td colspan="8">
+            <form class="trade-fix-form trade-edit-form" data-trade="${_tradeEsc(t.trade_id)}">
+                <label>Shares
+                    <input type="text" inputmode="decimal" class="trade-edit-shares" autocomplete="off" value="${_tradeEsc(t.shares)}" style="width:80px">
+                </label>
+                <label>Price ($)
+                    <input type="text" inputmode="decimal" class="trade-edit-price" autocomplete="off" value="${_tradeEsc(t.price_usd)}" style="width:95px">
+                </label>
+                <label>Fee
+                    <input type="text" inputmode="decimal" class="trade-edit-fee" autocomplete="off" value="${feeVal}" placeholder="0" style="width:70px">
+                </label>
+                <select class="trade-edit-fee-ccy" aria-label="Fee currency" style="width:66px">
+                    <option value="EUR"${feeCcy === 'EUR' ? ' selected' : ''}>EUR</option>
+                    <option value="USD"${feeCcy === 'USD' ? ' selected' : ''}>USD</option>
+                </select>
+                <label>EUR/USD
+                    <input type="text" inputmode="decimal" class="trade-edit-fx" autocomplete="off" value="${_tradeEsc(t.eurusd_rate)}" style="width:88px">
+                </label>
+                ${wacField}
+                <label>Note
+                    <input type="text" class="trade-edit-note" autocomplete="off" value="${t.note == null ? '' : _tradeEsc(t.note)}" placeholder="Optional note" style="width:150px">
+                </label>
+                <label class="trade-fix-holding">
+                    <input type="checkbox" class="trade-edit-apply" checked> Also update holdings &amp; cash
+                </label>
+                <span class="trade-edit-preview card-hint"></span>
+                <button type="submit" class="glow-btn mini">Save trade</button>
+                <button type="button" class="glow-btn outline mini trade-edit-cancel">Cancel</button>
+                <span class="trade-edit-msg" role="status" aria-live="polite"></span>
+            </form>
+        </td></tr>`;
+}
+
+function _tradeEditDecimal(form, selector, maxDecimals, allowZero) {
+    const el = form.querySelector(selector);
+    const raw = el ? String(el.value || '').trim().replace(/\s/g, '').replace(',', '.') : '';
+    if (raw === '') return null;
+    const re = new RegExp(`^[0-9]{1,9}(?:[.][0-9]{1,${maxDecimals}})?$`);
+    if (!re.test(raw)) return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || (!allowZero && n <= 0) || (allowZero && n < 0)) return undefined;
+    return raw;
+}
+
+function _tradeEditPreview(form) {
+    const t = _allTrades.find((x) => x.trade_id === form.dataset.trade);
+    const out = form.querySelector('.trade-edit-preview');
+    if (!t || !out) return;
+    const shares = _tradeEditDecimal(form, '.trade-edit-shares', 4, false);
+    const price = _tradeEditDecimal(form, '.trade-edit-price', 4, false);
+    const rate = _tradeEditDecimal(form, '.trade-edit-fx', 6, false);
+    const fee = _tradeEditDecimal(form, '.trade-edit-fee', 2, true);
+    if (!shares || !price || !rate || fee === undefined) {
+        out.textContent = 'Enter valid positive numbers for shares, price, and EUR/USD.';
+        return;
+    }
+    const feeCcyEl = form.querySelector('.trade-edit-fee-ccy');
+    const feeCcy = feeCcyEl ? feeCcyEl.value : 'EUR';
+    const feeN = fee ? Number(fee) : 0;
+    const feeEur = feeCcy === 'USD' ? feeN / Number(rate) : feeN;
+    const grossEur = (Number(shares) * Number(price)) / Number(rate);
+    const cashBefore = _tradeNum(t.cash_eur_before) || 0;
+    const oldCashAfter = _tradeNum(t.cash_eur_after) || 0;
+    const isSell = t.side === 'SELL';
+    const nextCashAfter = isSell
+        ? Math.round((cashBefore + grossEur - feeEur) * 100) / 100
+        : Math.max(0, Math.round((cashBefore - grossEur - feeEur) * 100) / 100);
+    const cashDelta = Math.round((nextCashAfter - oldCashAfter) * 100) / 100;
+    const deltaSign = cashDelta >= 0 ? '+' : '−';
+    const parts = [`Cash delta: ${deltaSign}€${Math.abs(cashDelta).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`];
+    if (isSell) {
+        const wacRaw = _tradeEditDecimal(form, '.trade-edit-wac', 4, false);
+        const wacN = wacRaw ? Number(wacRaw) : _tradeNum(t.wac_eur_before);
+        if (wacN > 0) {
+            const nextPnl = Math.round((grossEur - feeEur - Number(shares) * wacN) * 100) / 100;
+            const oldPnl = _tradeNum(t.realized_pnl_eur);
+            parts.push(`Realized P&L: ${oldPnl === null ? '—' : _tradePnlText(oldPnl)} → ${_tradePnlText(nextPnl)}`);
+        }
+    }
+    out.textContent = parts.join(' · ');
+}
+
+async function _submitTradeEdit(form) {
+    const t = _allTrades.find((x) => x.trade_id === form.dataset.trade);
+    const msg = form.querySelector('.trade-edit-msg');
+    const say = (text, cls) => { if (msg) { msg.className = `trade-edit-msg ${cls || ''}`.trim(); msg.textContent = text; } };
+    if (!t) return;
+    const shares = _tradeEditDecimal(form, '.trade-edit-shares', 4, false);
+    const price = _tradeEditDecimal(form, '.trade-edit-price', 4, false);
+    const rate = _tradeEditDecimal(form, '.trade-edit-fx', 6, false);
+    const fee = _tradeEditDecimal(form, '.trade-edit-fee', 2, true);
+    if (!shares) { say('Enter valid shares (> 0, up to 4 decimals).', 'text-red'); return; }
+    if (!price) { say('Enter a valid fill price in USD (> 0, up to 4 decimals).', 'text-red'); return; }
+    if (!rate) { say('Enter a valid EUR/USD rate (> 0, up to 6 decimals).', 'text-red'); return; }
+    if (fee === undefined) { say('Enter a valid fee (>= 0, up to 2 decimals) or leave blank.', 'text-red'); return; }
+
+    const feeCcyEl = form.querySelector('.trade-edit-fee-ccy');
+    const noteEl = form.querySelector('.trade-edit-note');
+    const applyEl = form.querySelector('.trade-edit-apply');
+    const body = {
+        shares,
+        price_usd: price,
+        fee,
+        fee_currency: fee ? (feeCcyEl ? feeCcyEl.value : 'EUR') : null,
+        eurusd_rate: rate,
+        note: noteEl ? String(noteEl.value || '').trim() : null,
+        apply_to_portfolio: Boolean(applyEl && applyEl.checked),
+    };
+    if (t.side === 'SELL') {
+        const wac = _tradeEditDecimal(form, '.trade-edit-wac', 4, false);
+        if (!wac) { say('Enter a valid average cost in EUR (> 0, up to 4 decimals).', 'text-red'); return; }
+        body.wac_eur_before = wac;
+    }
+
+    form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    say('Saving…', 'text-muted');
+    try {
+        const res = await fetch(`${API_BASE_PORTFOLIO}/trades/${encodeURIComponent(form.dataset.trade)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        if (!res.ok || !data || data.status !== 'success') {
+            say((data && (data.detail || data.message)) || `Could not save changes (HTTP ${res.status})`, 'text-red');
+            form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+            return;
+        }
+        const saved = data.trade || {};
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        _tradeEditingId = null;
+        const summary = `Updated: ${saved.side === 'SELL' ? 'Sell' : 'Buy'} ${saved.shares} ${saved.ticker} @ $${saved.price_usd}.`
+            + `${data.cash_updated ? ' Cash adjusted.' : ''}${data.holding_updated ? ' Holding updated.' : ''}`;
+        _setTradeFeedback(warnings.length ? `${summary} ⚠️ ${warnings.join(' ')}` : summary, warnings.length ? 'text-yellow' : 'text-green');
+        await loadTrades();
+        if (data.holding_updated || data.cash_updated) {
+            await fetchPortfolio(true);
+            if (typeof pollData === 'function') await pollData();
+            if (typeof refreshQuantAnalyticsLive === 'function') await refreshQuantAnalyticsLive({ force: true });
+        }
+    } catch (err) {
+        say((err && err.message) || 'Could not save changes', 'text-red');
+        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+    }
+}
+
 async function loadTrades() {
     if (!dTradesBody) return;
     try {
@@ -1030,8 +1193,27 @@ if (dTradeGroup) {
 }
 if (dTradesBody) {
     dTradesBody.addEventListener('click', (e) => {
+        const editBtn = e.target.closest && e.target.closest('.trade-edit-btn');
+        if (editBtn) {
+            _tradeCorrectingId = null;
+            _tradeEditingId = _tradeEditingId === editBtn.dataset.trade ? null : editBtn.dataset.trade;
+            renderTradeRows();
+            const form = dTradesBody.querySelector('.trade-edit-form');
+            if (form) {
+                _tradeEditPreview(form);
+                const input = form.querySelector('.trade-edit-price');
+                if (input) input.focus();
+            }
+            return;
+        }
+        if (e.target.closest && e.target.closest('.trade-edit-cancel')) {
+            _tradeEditingId = null;
+            renderTradeRows();
+            return;
+        }
         const fix = e.target.closest && e.target.closest('.trade-fix-btn');
         if (fix) {
+            _tradeEditingId = null;
             _tradeCorrectingId = _tradeCorrectingId === fix.dataset.trade ? null : fix.dataset.trade;
             renderTradeRows();
             const form = dTradesBody.querySelector('.trade-fix-form');
@@ -1053,10 +1235,22 @@ if (dTradesBody) {
         renderTradeRows();
     });
     dTradesBody.addEventListener('input', (e) => {
+        const editForm = e.target.closest && e.target.closest('.trade-edit-form');
+        if (editForm) { _tradeEditPreview(editForm); return; }
         const form = e.target.closest && e.target.closest('.trade-fix-form');
         if (form) _tradeFixPreview(form);
     });
+    dTradesBody.addEventListener('change', (e) => {
+        const editForm = e.target.closest && e.target.closest('.trade-edit-form');
+        if (editForm) _tradeEditPreview(editForm);
+    });
     dTradesBody.addEventListener('submit', (e) => {
+        const editForm = e.target.closest && e.target.closest('.trade-edit-form');
+        if (editForm) {
+            e.preventDefault();
+            _submitTradeEdit(editForm);
+            return;
+        }
         const form = e.target.closest && e.target.closest('.trade-fix-form');
         if (!form) return;
         e.preventDefault();

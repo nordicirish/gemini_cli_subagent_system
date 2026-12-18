@@ -230,6 +230,17 @@ class PersistenceService:
             trade_id=trade_id, wac_eur=wac_eur, update_holding=update_holding, caller_role=caller_role,
         )
 
+    def edit_trade(
+        self,
+        trade_id: str,
+        patch: Dict[str, Any],
+        apply_to_portfolio: bool = True,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._adapter.edit_trade(
+            trade_id=trade_id, patch=patch, apply_to_portfolio=apply_to_portfolio, caller_role=caller_role,
+        )
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         return self._adapter.list_trades(ticker=ticker, limit=limit)
 

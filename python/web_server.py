@@ -267,6 +267,36 @@ class TradeCostCorrectionRequest(BaseModel):
             raise ValueError("update_holding must be true or false")
         return v
 
+
+class TradeEditRequest(BaseModel):
+    """Editable fill fields for a recorded BUY or SELL trade."""
+    model_config = ConfigDict(extra="forbid")
+
+    shares: Optional[Decimal] = None
+    price_usd: Optional[Decimal] = None
+    fee: Optional[Decimal] = None
+    fee_currency: Optional[str] = None
+    eurusd_rate: Optional[Decimal] = None
+    wac_eur_before: Optional[Decimal] = None
+    note: Optional[str] = None
+    apply_to_portfolio: bool = True
+
+    @field_validator("shares", "price_usd", "fee", "eurusd_rate", "wac_eur_before", mode="before")
+    @classmethod
+    def _reject_float_fields(cls, v: Any) -> Any:
+        if v is None or v == "":
+            return None
+        if isinstance(v, (float, bool)):
+            raise ValueError("Binary float/bool not allowed at the financial boundary")
+        return v
+
+    @field_validator("apply_to_portfolio", mode="before")
+    @classmethod
+    def _strict_apply_bool(cls, v: Any) -> Any:
+        if not isinstance(v, bool):
+            raise ValueError("apply_to_portfolio must be true or false")
+        return v
+
 # --- LOGGING SYSTEM ---
 _system_logs_queue = None
 _log_subscribers: set[asyncio.Queue] = set()
@@ -2103,6 +2133,51 @@ async def correct_trade_cost_endpoint(trade_id: str, request: Request):
     except Exception as e:
         framework.log(f"[Error] Trade correction failed: {redact_secrets(str(e))}")
         return JSONResponse({"status": "error", "detail": "Failed to correct trade"}, status_code=503)
+
+
+@app.put("/api/trades/{trade_id}")
+async def edit_trade_endpoint(trade_id: str, request: Request):
+    """Edit a recorded BUY or SELL (shares, price, fee, FX rate, sale avg cost, note) and optionally reconcile holdings & cash."""
+    from tool_registry import authorize_financial_mutation
+    authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
+    try:
+        raw_bytes = await request.body()
+        try:
+            raw_payload = json.loads(
+                raw_bytes.decode("utf-8"),
+                parse_float=Decimal,
+                parse_constant=_reject_non_finite_json_constant,
+            )
+            req = TradeEditRequest.model_validate(raw_payload)
+        except (ValidationError, PersistenceValidationError, ValueError) as ve:
+            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+        patch = req.model_dump(exclude_unset=True, exclude={"apply_to_portfolio"})
+        if not patch:
+            return JSONResponse({"status": "error", "detail": "No editable fields provided"}, status_code=422)
+
+        service = get_persistence_service()
+        result = service.edit_trade(trade_id, patch, apply_to_portfolio=req.apply_to_portfolio)
+        t = result.get("trade") or {}
+        framework.log(
+            f"[System] Trade edited: {t.get('side')} {t.get('shares')} {t.get('ticker')} @ ${t.get('price_usd')}"
+            f" (cash delta EUR {result.get('cash_delta_eur')})"
+            f"{' [holding updated]' if result.get('holding_updated') else ''}"
+            f"{' [cash updated]' if result.get('cash_updated') else ''}"
+        )
+        if result.get("holding_updated") or result.get("cash_updated"):
+            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+            _refresh_live_state_after_portfolio_change(service, held)
+        return DecimalJSONResponse(result)
+    except PermissionError:
+        raise
+    except PersistenceValidationError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+    except PersistenceIntegrityError as ie:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ie))}, status_code=409)
+    except Exception as e:
+        framework.log(f"[Error] Trade edit failed: {redact_secrets(str(e))}")
+        return JSONResponse({"status": "error", "detail": "Failed to edit trade"}, status_code=503)
 
 
 @app.get("/api/trades")
