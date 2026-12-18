@@ -2180,6 +2180,36 @@ async def edit_trade_endpoint(trade_id: str, request: Request):
         return JSONResponse({"status": "error", "detail": "Failed to edit trade"}, status_code=503)
 
 
+@app.delete("/api/trades/{trade_id}")
+async def delete_trade_endpoint(trade_id: str, reverse_portfolio: bool = True):
+    """Delete a recorded BUY or SELL and optionally reverse its holdings & EUR/USD cash effect atomically."""
+    from tool_registry import authorize_financial_mutation
+    authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
+    try:
+        service = get_persistence_service()
+        result = service.delete_trade(trade_id, reverse_portfolio=bool(reverse_portfolio))
+        t = result.get("deleted_trade") or {}
+        framework.log(
+            f"[System] Trade deleted: {t.get('side')} {t.get('shares')} {t.get('ticker')} @ ${t.get('price_usd')}"
+            f" (cash delta EUR {result.get('cash_delta_eur')})"
+            f"{' [holding reversed]' if result.get('holding_updated') else ''}"
+            f"{' [cash reversed]' if result.get('cash_updated') else ''}"
+        )
+        if result.get("holding_updated") or result.get("cash_updated"):
+            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+            _refresh_live_state_after_portfolio_change(service, held)
+        return DecimalJSONResponse(result)
+    except PermissionError:
+        raise
+    except PersistenceValidationError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+    except PersistenceIntegrityError as ie:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ie))}, status_code=409)
+    except Exception as e:
+        framework.log(f"[Error] Trade delete failed: {redact_secrets(str(e))}")
+        return JSONResponse({"status": "error", "detail": "Failed to delete trade"}, status_code=503)
+
+
 @app.get("/api/trades")
 def list_trades_endpoint(ticker: Optional[str] = None, limit: int = 200):
     """Recorded trades, newest first (read-only)."""

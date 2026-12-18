@@ -58,6 +58,7 @@ _SUPPORTED_MUTATION_OPERATIONS = frozenset({
     "remove_watchlist_item",
     "correct_trade_cost",
     "edit_trade",
+    "delete_trade",
 })
 
 
@@ -87,7 +88,7 @@ def _create_credential_closure():
         elif method_name in ("upsert_watchlist_item", "remove_watchlist_item"):
             if isinstance(caller_self, WatchlistRepository) and getattr(WatchlistRepository, method_name).__code__ is code:
                 return _private_token
-        elif method_name in ("correct_trade_cost", "update_trade"):
+        elif method_name in ("correct_trade_cost", "update_trade", "delete_trade"):
             from python.database.repositories.trade_journal import TradeJournalRepository
             if isinstance(caller_self, TradeJournalRepository) and getattr(TradeJournalRepository, method_name).__code__ is code:
                 return _private_token

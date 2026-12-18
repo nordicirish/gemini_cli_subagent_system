@@ -14,6 +14,7 @@
  *
  * Options:
  *   --out <file>     PNG to write (default .agents/state/screenshots/demo-ai-council.png, gitignored)
+ *   --view <name>    view to capture: council (default) or portfolio
  *   --scale <n>      device pixel ratio, 1 or 2 (default 2 → 2880x1800 for a 1440x900 viewport)
  *   --width/--height viewport size in CSS px (default 1440x900)
  *
@@ -51,15 +52,19 @@ const BROWSER_CANDIDATES = {
 };
 
 function parseArgs(argv) {
-    const opts = { out: DEFAULT_OUT, scale: 2, width: 1440, height: 900 };
+    const opts = { out: DEFAULT_OUT, view: 'council', scale: 2, width: 1440, height: 900 };
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
         const val = argv[i + 1];
         if (key === '--out' && val) { opts.out = path.resolve(val); i++; }
+        else if (key === '--view' && val) { opts.view = val.toLowerCase(); i++; }
         else if (key === '--scale' && val) { opts.scale = Number(val); i++; }
         else if (key === '--width' && val) { opts.width = Number(val); i++; }
         else if (key === '--height' && val) { opts.height = Number(val); i++; }
         else throw new Error(`Unknown or incomplete option: ${key}`);
+    }
+    if (!['council', 'portfolio'].includes(opts.view)) {
+        throw new Error('--view must be council or portfolio');
     }
     for (const k of ['scale', 'width', 'height']) {
         if (!Number.isFinite(opts[k]) || opts[k] <= 0) throw new Error(`--${k} must be a positive number`);
@@ -81,17 +86,22 @@ function buildDemoApi() {
         volume: 3_000_000, rvol: 1.1, price_validity: 'VALID',
         trend: chg > 0.3 ? 'UP' : (chg < -0.3 ? 'DOWN' : 'FLAT'), ...extra,
     });
-    const holdings = [['NVDA', 20, 95.0, 120.5], ['AMD', 6, 128.0, 152.3], ['PLTR', 15, 118.0, 140.0]];
+    const holdings = [['NVDA', 20, 95.0, 120.5, 1.2], ['AMD', 6, 128.0, 152.3, -0.8], ['PLTR', 15, 118.0, 140.0, -2.1]];
     const watch = ['MSFT', 'TSLA'];
-    const position = ([ticker, shares, wacEur, price]) => {
+    const position = ([ticker, shares, wacEur, price, sessionChg]) => {
         const mv = shares * price;
         const cost = shares * wacEur * RATE;
         return {
-            ticker, shares, wac: wacEur, price,
+            ticker, shares, wac: wacEur, price, session_change_pct: sessionChg,
             market_value_usd: +mv.toFixed(2), market_value_eur: +(mv / RATE).toFixed(2),
             cost_basis_usd: +cost.toFixed(2), unrealized_pnl_usd: +(mv - cost).toFixed(2),
             unrealized_pnl_pct: +(((mv - cost) / cost) * 100).toFixed(2),
-            tranches: { '25pct': { sell_shares: Math.max(1, Math.floor(shares / 4)) } }, triggered_mandates: [],
+            sweep_limit_usd: +(price * 0.995).toFixed(2),
+            tranches: {
+                '25pct': { sell_shares: Math.max(1, Math.floor(shares / 4)) },
+                '50pct': { sell_shares: Math.max(1, Math.floor(shares / 2)) },
+            },
+            triggered_mandates: [],
         };
     };
     const basket = holdings.map(([ticker, shares, wac]) => ({ ticker, shares, wac }));
@@ -120,6 +130,7 @@ function buildDemoApi() {
                 tk('PLTR', 140.0, -2.1, { fib_forecast: { mode: 'RETRACEMENT', pA: 138, pB: 144, pC: 138, impulse: 6, t1_100: 144, t2_1618: 147.71, t3_2618: 153.71,
                     next_resistance: 141, next_resistance_label: '0.500 Retracement', distance_to_next_pct: 0.71, daily_peak_target: 144, daily_peak_atr: 145, daily_peak_status: 'PULLBACK', atr_confluence: false } }),
                 tk('MSFT', 431.2, 0.6),
+                tk('TSLA', 342.8, 1.45),
                 tk('SPY', 718.68, -0.5, { net_gex_total: -0.013 }),
                 tk('^VIX', 21.73, -8.74),
             ],
@@ -130,11 +141,50 @@ function buildDemoApi() {
             macro_calendar: { shield_active: true, stop_tighten_factor: 0.5, sizing_dampener: 0.5, next_event: fomc, upcoming_events: [fomc] },
             global_vetoes: [{ rule_id: 'ENH_72', reason: 'VIX >= 20 new-risk long veto' }],
             positions: holdings.map(position),
-            watchlist_signals: [],
+            watchlist_signals: [
+                { ticker: 'MSFT', setup: 'PULLBACK_CONTINUATION', strategy_permissible: true, rvol: 1.4 },
+                { ticker: 'TSLA', setup: 'RANGE_WAIT', strategy_permissible: true, rvol: 0.9 },
+            ],
+            portfolio_risk: {
+                available: true,
+                holdings: [
+                    { ticker: 'NVDA', weight_pct: 44, risk_share_pct: 48 },
+                    { ticker: 'PLTR', weight_pct: 39, risk_share_pct: 37 },
+                    { ticker: 'AMD', weight_pct: 17, risk_share_pct: 15 },
+                ],
+                most_correlated: [{ tickers: ['NVDA', 'AMD'], correlation: 0.74 }],
+                not_measured: [],
+            },
             colab_sec_nlp: {
                 loaded: true, fresh: true, stale: false, generated_at_utc: now, model_used: 'ProsusAI/finbert',
                 tickers: { PLTR: { dilution_risk_score: 72, catalyst_sentiment: -0.25, offering_overhang_flag: true, going_concern_flag: false, filings_analyzed: 3, stale: false } },
             },
+        },
+        '/api/analytics/backtest': {
+            total_logged: 42, evaluated_count: 18, hit_rate_pct: 66.7, avg_ret_5d_pct: 1.85,
+        },
+        '/api/trades': {
+            status: 'success',
+            trades: [
+                {
+                    trade_id: 'a1b2c3d4e5f60123456789abcdef0123',
+                    side: 'SELL', ticker: 'NVDA', shares: '5', price_usd: '122.40',
+                    market_price_usd: '121.80', market_price_source: 'LIVE', market_price_freshness: 'CURRENT', market_session: 'REGULAR',
+                    fee: '4.50', fee_currency: 'EUR', eurusd_rate: String(RATE),
+                    wac_eur_before: '95.00', wac_eur_after: '95.00', shares_before: '25', shares_after: '20',
+                    realized_pnl_eur: '78.02', cash_eur_before: '1947.01', cash_eur_after: '2500.00',
+                    executed_at_utc: '2026-12-08T18:15:00Z', note: 'Trimmed into strength',
+                },
+                {
+                    trade_id: 'b2c3d4e5f60123456789abcdef012345',
+                    side: 'BUY', ticker: 'AMD', shares: '6', price_usd: '140.50',
+                    market_price_usd: '140.20', market_price_source: 'LIVE', market_price_freshness: 'CURRENT', market_session: 'REGULAR',
+                    fee: '4.20', fee_currency: 'EUR', eurusd_rate: String(RATE),
+                    wac_eur_before: '0', wac_eur_after: '128.00', shares_before: '0', shares_after: '6',
+                    realized_pnl_eur: null, cash_eur_before: '2719.20', cash_eur_after: '1947.01',
+                    executed_at_utc: '2026-12-04T16:10:00Z', note: 'Starter pullback entry',
+                },
+            ],
         },
         '/api/alerts': { rules: [], unacknowledged_events: [] },
         '/api/proposals': { status: 'success', proposals: [] },
@@ -222,10 +272,15 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: opts.scale, mobile: false });
         await cdp.send('Page.navigate', { url: `http://127.0.0.1:${SERVER_PORT}/` });
         await sleep(6000); // let the dashboard poll the demo API and render
-        const evaluated = await cdp.send('Runtime.evaluate', {
-            returnByValue: true,
-            awaitPromise: true,
-            expression: `(async () => {
+        const evalExpr = opts.view === 'portfolio'
+            ? `(async () => {
+                if (typeof window.setWorkspaceView !== 'function') return 'setWorkspaceView not found';
+                window.setWorkspaceView('portfolio');
+                await new Promise((r) => setTimeout(r, 900));
+                window.scrollTo(0, 0);
+                return 'ok';
+            })()`
+            : `(async () => {
                 const ui = window.chatUI;
                 if (!ui) return 'chatUI not found';
                 ui.show();
@@ -236,10 +291,14 @@ async function main() {
                 if (replies.length) replies[replies.length - 1].scrollIntoView({ block: 'start' });
                 window.scrollTo(0, 0);
                 return 'ok';
-            })()`,
+            })()`;
+        const evaluated = await cdp.send('Runtime.evaluate', {
+            returnByValue: true,
+            awaitPromise: true,
+            expression: evalExpr,
         });
         const status = evaluated.result && evaluated.result.result && evaluated.result.result.value;
-        if (status !== 'ok') throw new Error(`Could not open the AI Council: ${status}`);
+        if (status !== 'ok') throw new Error(`Could not prepare view (${opts.view}): ${status}`);
         await sleep(1500);
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
         fs.mkdirSync(path.dirname(opts.out), { recursive: true });

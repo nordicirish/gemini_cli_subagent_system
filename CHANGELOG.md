@@ -8,6 +8,15 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### UI Redesign: Portfolio 4-band layout (`static/index.html`, `static/styles.css`, `static/app.js`, `static/portfolio.js`)
+- Reorganized `#view-portfolio` into a 4-band `.portfolio-layout` with a top 5-metric KPI summary strip (`Total equity`, `Holdings`, `Today`, `Unrealized P&L`, `Cash`), full-width Positions & Trade Journal tables, and a balanced `1.85fr / 1fr` middle row eliminating wide-screen dead space.
+- Structured **Portfolio health & trim plan** into top Regime/Vetoes, 2-column Trim Tranches + Risk/Watchlist Setups, and Decision Backtest footer; removed the manual `↻ Refresh` button in favor of automatic backtest/analytics refresh when opening the Portfolio tab.
+- Upgraded **Watchlist** rows to display clickable chart links with live USD quotes and Day %, and aligned the Trade Journal `+ Record a trade` pill button and P&L/Edit column (`td.trade-pnl-cell`).
+
+### Feature: Delete recorded trades (`DELETE /api/trades/{trade_id}`, `static/portfolio.js`)
+- Added atomic `delete_trade` support across `TradeJournalRepository`, `SqlitePersistenceAdapter`, `FinancialChangelogRepository` (`delete_trade` audit verification), and `DELETE /api/trades/{trade_id}` (`?reverse_portfolio=true|false`) with exact `Decimal` share, WAC, and EUR/USD cash reversal.
+- Added a **Delete** button inside the inline Trade Journal Edit form backed by an in-page `window.gemConfirm` confirmation dialog.
+
 ### UI Redesign: AI Council panel (`static/index.html`, `static/modern_ui.css`, `static/modern_ui.js`)
 - Collapsed the two-row AI Council header into a single compact row (**Update**, **+ New**, Sessions, Settings, Expand/Dock, Close) and replaced boxy buttons with crisp circular composer send/stop actions.
 - Moved `#model-selector` inline into the composer bar alongside compact **⚡ Quick** / **1m** toggles, and tucked the 6 quick-prompt shortcuts into an anchored **`+`** menu to maximize reading space.

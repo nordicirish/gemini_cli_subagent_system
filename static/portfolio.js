@@ -857,7 +857,7 @@ function _tradeRowHtml(t) {
             <td class="num">${money(price, '$')}</td>
             <td class="num" title="${mktTitle}">${mktTxt}</td>
             <td class="num">${feeTxt}</td>
-            <td class="num"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}</td>
+            <td class="num trade-pnl-cell"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}</td>
         </tr>${hasId && t.trade_id === _tradeEditingId ? _tradeEditRowHtml(t) : ''}`;
 }
 
@@ -899,6 +899,7 @@ function _tradeEditRowHtml(t) {
                 <span class="trade-edit-preview card-hint"></span>
                 <button type="submit" class="glow-btn mini">Save trade</button>
                 <button type="button" class="glow-btn outline mini trade-edit-cancel">Cancel</button>
+                <button type="button" class="glow-btn outline danger mini trade-edit-delete">Delete</button>
                 <span class="trade-edit-msg" role="status" aria-live="polite"></span>
             </form>
         </td></tr>`;
@@ -1018,6 +1019,55 @@ async function _submitTradeEdit(form) {
     }
 }
 
+async function _deleteTrade(form) {
+    if (!form) return;
+    const tradeId = form.dataset.trade;
+    const t = _allTrades.find((x) => x.trade_id === tradeId);
+    const msg = form.querySelector('.trade-edit-msg');
+    const say = (text, cls) => { if (msg) { msg.className = `trade-edit-msg ${cls || ''}`.trim(); msg.textContent = text; } };
+    if (!t) return;
+    const applyEl = form.querySelector('.trade-edit-apply');
+    const reverse = Boolean(applyEl && applyEl.checked);
+    const sideLabel = t.side === 'SELL' ? 'Sell' : 'Buy';
+    const promptText = reverse
+        ? `Delete ${sideLabel} ${t.shares} ${t.ticker} @ $${t.price_usd} and reverse its effect on holdings & cash?`
+        : `Delete ${sideLabel} ${t.shares} ${t.ticker} @ $${t.price_usd} from the trade journal? Your current holdings & cash will not change.`;
+    if (typeof window.gemConfirm === 'function') {
+        const ok = await window.gemConfirm(promptText, { confirmLabel: 'Delete trade', danger: true });
+        if (!ok) return;
+    }
+
+    form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    say('Deleting…', 'text-muted');
+    try {
+        const res = await fetch(
+            `${API_BASE_PORTFOLIO}/trades/${encodeURIComponent(tradeId)}?reverse_portfolio=${reverse ? 'true' : 'false'}`,
+            { method: 'DELETE' }
+        );
+        let data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        if (!res.ok || !data || data.status !== 'success') {
+            say((data && (data.detail || data.message)) || `Could not delete trade (HTTP ${res.status})`, 'text-red');
+            form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+            return;
+        }
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        _tradeEditingId = null;
+        const summary = `Deleted: ${sideLabel} ${t.shares} ${t.ticker} @ $${t.price_usd}.`
+            + `${data.cash_updated ? ' Cash reversed.' : ''}${data.holding_updated ? ' Holding reversed.' : ''}`;
+        _setTradeFeedback(warnings.length ? `${summary} ⚠️ ${warnings.join(' ')}` : summary, warnings.length ? 'text-yellow' : 'text-green');
+        await loadTrades();
+        if (data.holding_updated || data.cash_updated) {
+            await fetchPortfolio(true);
+            if (typeof pollData === 'function') await pollData();
+            if (typeof refreshQuantAnalyticsLive === 'function') await refreshQuantAnalyticsLive({ force: true });
+        }
+    } catch (err) {
+        say((err && err.message) || 'Could not delete trade', 'text-red');
+        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+    }
+}
+
 async function loadTrades() {
     if (!dTradesBody) return;
     try {
@@ -1100,6 +1150,11 @@ if (dTradesBody) {
         if (e.target.closest && e.target.closest('.trade-edit-cancel')) {
             _tradeEditingId = null;
             renderTradeRows();
+            return;
+        }
+        const delBtn = e.target.closest && e.target.closest('.trade-edit-delete');
+        if (delBtn) {
+            _deleteTrade(delBtn.closest('.trade-edit-form'));
             return;
         }
         const btn = e.target.closest && e.target.closest('.trade-month-btn');

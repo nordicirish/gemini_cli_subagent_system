@@ -241,6 +241,16 @@ class PersistenceService:
             trade_id=trade_id, patch=patch, apply_to_portfolio=apply_to_portfolio, caller_role=caller_role,
         )
 
+    def delete_trade(
+        self,
+        trade_id: str,
+        reverse_portfolio: bool = True,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._adapter.delete_trade(
+            trade_id=trade_id, reverse_portfolio=reverse_portfolio, caller_role=caller_role,
+        )
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         return self._adapter.list_trades(ticker=ticker, limit=limit)
 

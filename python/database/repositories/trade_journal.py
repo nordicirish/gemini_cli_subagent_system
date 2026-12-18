@@ -290,6 +290,61 @@ class TradeJournalRepository(BaseRepository):
             FinancialChangelogRepository(self._conn).append_entry(mutation_capability=cap)
         return {"before": before_state, "after": after_state, "correlation_id": cid}
 
+    def delete_trade(
+        self,
+        account_id: str,
+        trade_id: str,
+        correlation_id: Optional[str] = None,
+        caller_role: Optional[str] = None,
+        timestamp_utc: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Deletes a recorded trade row and appends a verified delete_trade audit entry."""
+        self._check_active()
+        norm_account = validate_identifier(account_id, "account_id")
+        norm_id = str(trade_id or "").strip().lower()
+        if len(norm_id) != 32 or any(c not in "0123456789abcdef" for c in norm_id):
+            raise ValidationError("Invalid trade_id")
+        valid_ts = validate_timestamp_utc(timestamp_utc)
+        cid = correlation_id or uuid.uuid4().hex
+        effective_actor = _resolve_effective_actor(caller_role)
+        target_resource = f"trade_journal/{norm_account}/{norm_id}"
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource=target_resource,
+            payload={"trade_id": norm_id, "action": "delete"},
+            caller_role=effective_actor,
+        )
+
+        from python.database.repositories.audit import FinancialChangelogRepository
+
+        with repository_transaction(self._conn, uow=self._uow):
+            found = self._conn.execute(
+                f"SELECT {', '.join(TRADE_JOURNAL_COLUMNS)} FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+                (norm_account, norm_id),
+            ).fetchone()
+            if found is None:
+                raise ValidationError("No recorded trade with that id")
+            before_state: Dict[str, Any] = dict(zip(TRADE_JOURNAL_COLUMNS, found))
+            self._conn.execute(
+                "DELETE FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+                (norm_account, norm_id),
+            )
+            increment_db_revision(self._conn, valid_ts)
+            cap = _FinancialMutationCapability(
+                credential=_acquire_mutation_credential(),
+                connection=self._conn,
+                correlation_id=cid,
+                actor_role=effective_actor,
+                operation_name="delete_trade",
+                target_resource=target_resource,
+                before_state=before_state,
+                after_state=None,
+                approval_digest=None,
+                timestamp_utc=valid_ts,
+            )
+            FinancialChangelogRepository(self._conn).append_entry(mutation_capability=cap)
+        return {"before": before_state, "correlation_id": cid}
+
     def list_trades(
         self,
         account_id: str = "PRIMARY",

@@ -243,6 +243,12 @@ function setWorkspaceView(view, opts = {}) {
         const tab = document.getElementById(`nav-${target}`);
         if (tab) tab.focus();
     }
+    if (target === 'portfolio' && typeof fetchAnalyticsAndBacktest === 'function') {
+        const now = Date.now();
+        if (!_backtestFetchInFlight && (!(_lastBacktestFetchMs > 0) || (now - _lastBacktestFetchMs) >= 15000)) {
+            fetchAnalyticsAndBacktest();
+        }
+    }
 }
 
 function _setNavBadge(view, count, title) {
@@ -1759,6 +1765,9 @@ async function pollData() {
                 if (!document.activeElement || !document.activeElement.closest('.manager-table')) {
                     updatePortfolioTotals();
                 }
+                if (Array.isArray(_lastWatchlistItems)) {
+                    renderWatchlist(_lastWatchlistItems);
+                }
                 let hudHtml = '';
                 
                 currentMacroTickers.forEach(tickerStr => {
@@ -1948,6 +1957,7 @@ init();
 
 // Watchlist Logic
 let _currentWatchlistSet = new Set();
+let _lastWatchlistItems = null;
 
 async function fetchWatchlist() {
     if (document.activeElement === dAddWatchlistTicker) return;
@@ -1960,17 +1970,32 @@ async function fetchWatchlist() {
 
 function renderWatchlist(list) {
     if (Array.isArray(list)) {
+        _lastWatchlistItems = list.slice();
         _currentWatchlistSet = new Set(list.map((t) => String(t || '').trim().toUpperCase()).filter(Boolean));
         if (typeof renderScoutRankingsModal === 'function') renderScoutRankingsModal();
     }
     if (!dWatchlistContainer || !Array.isArray(list)) return;
+    const tickerMap = (typeof latestTickersMap !== 'undefined' && latestTickersMap) ? latestTickersMap : {};
     let html = '';
     list.forEach((ticker, index) => {
+        const symUpper = String(ticker || '').trim().toUpperCase();
         const safeTicker = _escAlertHtml(ticker);
+        const q = symUpper ? tickerMap[symUpper] : null;
+        const px = q && Number(q.price);
+        const chg = q && q.session_change_pct !== null && q.session_change_pct !== undefined ? Number(q.session_change_pct) : null;
+        const pxHtml = Number.isFinite(px) && px > 0
+            ? `<span class="watch-tag-price">$${px.toFixed(2)}</span>`
+            : '<span class="watch-tag-price text-muted">—</span>';
+        const chgHtml = Number.isFinite(chg)
+            ? `<span class="watch-tag-chg ${chg >= 0 ? 'text-green' : 'text-red'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>`
+            : '';
         html += `
             <div class="watch-tag">
-                <span>${safeTicker}</span>
-                <button class="delete-btn" onclick="deleteFromWatchlist(${index})" style="font-size: 0.9rem;">&times;</button>
+                <button type="button" class="positions-ticker-btn" onclick="openChartModal('${safeTicker}')" title="Open ${safeTicker} chart">${safeTicker}</button>
+                <span class="watch-tag-right">
+                    <span class="watch-tag-quote">${pxHtml}${chgHtml}</span>
+                    <button type="button" class="delete-btn" onclick="deleteFromWatchlist(${index})" aria-label="Remove ${safeTicker}" title="Remove from watchlist">&times;</button>
+                </span>
             </div>
         `;
     });
@@ -3317,11 +3342,51 @@ document.addEventListener('click', (ev) => {
     if (btn) cyclePositionsSort(btn.dataset.posSort);
 });
 
+function _renderPortfolioKpiStrip(k) {
+    const setTile = (id, mainText, subText, cls = '') => {
+        const mainEl = document.getElementById(`${id}-main`);
+        const subEl = document.getElementById(`${id}-sub`);
+        if (mainEl) {
+            mainEl.textContent = mainText || '—';
+            mainEl.className = cls ? `portfolio-kpi-main ${cls}` : 'portfolio-kpi-main';
+        }
+        if (subEl) subEl.textContent = subText || '—';
+    };
+    const cashEur = k.cashEur;
+    const rate = k.rate;
+    const cashUsd = cashEur !== null && rate !== null && rate > 0 ? cashEur * rate : null;
+    if (k.priced > 0) {
+        const eqUsd = k.mv + (cashUsd !== null ? cashUsd : 0);
+        const eqEur = k.mvEur !== null ? k.mvEur + (cashEur !== null && cashUsd !== null ? cashEur : 0) : null;
+        setTile('pf-kpi-equity', _posMoney(eqUsd, '$'), eqEur === null ? 'Holdings only' : _posMoney(eqEur, '€'));
+        const holdSub = k.unpriced > 0
+            ? `${k.mvEur === null ? '—' : _posMoney(k.mvEur, '€')} · ${k.unpriced} unpriced`
+            : (k.mvEur === null ? '—' : _posMoney(k.mvEur, '€'));
+        setTile('pf-kpi-holdings', _posMoney(k.mv, '$'), holdSub);
+    } else {
+        setTile('pf-kpi-equity', cashUsd !== null ? _posMoney(cashUsd, '$') : '—', cashEur !== null ? _posMoney(cashEur, '€') : '—');
+        setTile('pf-kpi-holdings', '—', k.unpriced > 0 ? `${k.unpriced} awaiting quote` : '—');
+    }
+    const todayMain = k.todayPct === null ? '—' : `${k.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(k.todayPct).toFixed(2)}%`;
+    const todaySub = k.today === null ? '—' : _posSigned(k.today, '$');
+    setTile('pf-kpi-today', todayMain, todaySub, k.today === null ? 'text-muted' : _posCls(k.today));
+
+    const pnlMain = k.pnl === null ? '—' : _posPnlText(k.pnl, '$', k.pnlPct);
+    const pnlSub = k.pnl !== null && k.pnlEur !== null ? _posSigned(k.pnlEur, '€') : '—';
+    setTile('pf-kpi-pnl', pnlMain, pnlSub, k.pnl === null ? 'text-muted' : _posCls(k.pnl));
+
+    if (cashUsd !== null) {
+        setTile('pf-kpi-cash', _posMoney(cashUsd, '$'), _posMoney(cashEur, '€'));
+    } else if (cashEur !== null) {
+        setTile('pf-kpi-cash', _posMoney(cashEur, '€'), 'FX unavailable');
+    } else {
+        setTile('pf-kpi-cash', '—', '—');
+    }
+}
+
 // Footer: holdings total, then cash and the overall total when cash is known.
 function _renderPositionsFoot(list) {
     const foot = document.getElementById('portfolio-positions-foot');
-    if (!foot) return;
-    if (!list.length) { foot.innerHTML = ''; return; }
     const t = { mv: 0, mvEur: 0, eurOk: true, today: 0, todayBase: 0, todayN: 0, pnl: 0, cost: 0, pnlEur: 0, pnlEurOk: true, pnlN: 0, priced: 0 };
     list.forEach((p) => {
         const f = _positionFigures(p);
@@ -3336,24 +3401,32 @@ function _renderPositionsFoot(list) {
         }
     });
     const unpriced = list.length - t.priced;
-    const label = `Holdings${unpriced ? ` <span class="card-hint" title="Holdings without a price are not counted">(${unpriced} unpriced)</span>` : ''}`;
-    if (!t.priced) { foot.innerHTML = ''; return; }
     const todayPct = t.todayN && t.todayBase > 0 ? (t.today / t.todayBase) * 100 : null;
     const today = t.todayN ? t.today : null;
     const pnl = t.pnlN ? t.pnl : null;
     const pnlPct = t.pnlN && t.cost > 0 ? (t.pnl / t.cost) * 100 : null;
-    const mvEur = t.eurOk ? t.mvEur : null;
+    const mvEur = t.eurOk && t.priced > 0 ? t.mvEur : null;
+    const pnlEur = pnl !== null && t.pnlEurOk ? t.pnlEur : null;
+    const cashInput = document.getElementById('cash-input-eur');
+    const cashEur = cashInput && cashInput.value !== '' ? _posNum(cashInput.value) : null;
+    const rate = typeof currentEurUsdRate !== 'undefined' ? _posNum(currentEurUsdRate) : null;
+
+    _renderPortfolioKpiStrip({
+        mv: t.mv, mvEur, priced: t.priced, unpriced,
+        today, todayPct, pnl, pnlPct, pnlEur, cashEur, rate,
+    });
+
+    if (!foot) return;
+    if (!list.length || !t.priced) { foot.innerHTML = ''; return; }
+    const label = `Holdings${unpriced ? ` <span class="card-hint" title="Holdings without a price are not counted">(${unpriced} unpriced)</span>` : ''}`;
     const rows = [`
         <tr class="positions-total-row">
             <td>${label}</td><td></td><td></td><td></td>
             <td class="num">${_posTwoLine(_posMoney(t.mv, '$'), mvEur === null ? '' : _posMoney(mvEur, '€'))}</td>
             <td class="num ${_posCls(today)}">${_posTwoLine(todayPct === null ? '—' : `${todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(todayPct).toFixed(2)}%`, today === null ? '' : _posSigned(today, '$'))}</td>
-            <td class="num ${_posCls(pnl)}">${_posTwoLine(_posPnlText(pnl, '$', pnlPct), pnl !== null && t.pnlEurOk ? _posSigned(t.pnlEur, '€') : '')}</td>
+            <td class="num ${_posCls(pnl)}">${_posTwoLine(_posPnlText(pnl, '$', pnlPct), pnlEur !== null ? _posSigned(pnlEur, '€') : '')}</td>
             <td class="num">100%</td><td></td>
         </tr>`];
-    const cashInput = document.getElementById('cash-input-eur');
-    const cashEur = cashInput && cashInput.value !== '' ? _posNum(cashInput.value) : null;
-    const rate = typeof currentEurUsdRate !== 'undefined' ? _posNum(currentEurUsdRate) : null;
     if (cashEur !== null && rate !== null && rate > 0) {
         const cashUsd = cashEur * rate;
         rows.push(`
@@ -3474,12 +3547,12 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                 : '';
             const planBtn = `<button type="button" class="quant-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open Execution &amp; Risk Ticket">📋 Plan</button>`;
             if (!t25 && !t50) {
-                return `<div class="quant-tranche-row"><span><strong>${sym}</strong>${mandBadge}: awaiting live price</span>${planBtn}</div>`;
+                return `<div class="quant-tranche-row"><div class="quant-tranche-left"><strong class="quant-tranche-sym">${sym}</strong>${mandBadge}<span class="quant-tranche-metrics text-muted">awaiting live price</span></div>${planBtn}</div>`;
             }
             const s25 = t25 ? `${t25.sell_shares}sh` : '—';
             const s50 = t50 ? `${t50.sell_shares}sh` : '—';
             const lim = p.sweep_limit_usd != null ? `$${Number(p.sweep_limit_usd).toFixed(2)}` : '—';
-            return `<div class="quant-tranche-row"><span><strong>${sym}</strong>${mandBadge} · 25%: ${s25} · 50%: ${s50} · Sweep ${lim}</span>${planBtn}</div>`;
+            return `<div class="quant-tranche-row"><div class="quant-tranche-left"><strong class="quant-tranche-sym">${sym}</strong>${mandBadge}<span class="quant-tranche-metrics">25%: ${s25} · 50%: ${s50} · Sweep ${lim}</span></div>${planBtn}</div>`;
         }).join('')
         : '<div class="empty-msg">No held positions</div>';
 
@@ -3519,29 +3592,37 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
     }
 
     panel.innerHTML = `
-        <div class="quant-section">
-            <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
-            <div class="quant-perm-grid">${permTags}</div>
-            ${macroRowHtml}
-            ${buyLimitHtml}
+        <div class="quant-top-row">
+            <div class="quant-section">
+                <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
+                <div class="quant-perm-grid">${permTags}</div>
+                ${macroRowHtml}
+                ${buyLimitHtml}
+            </div>
+            <div class="quant-section">
+                <div class="quant-section-title">Global Vetoes</div>
+                ${vetoesHtml}
+            </div>
         </div>
-        <div class="quant-section">
-            <div class="quant-section-title">Global Vetoes</div>
-            ${vetoesHtml}
+        <div class="quant-main-grid">
+            <div class="quant-main-col">
+                <div class="quant-section">
+                    <div class="quant-section-title">Position Trim &amp; Execution</div>
+                    ${tranchesHtml}
+                </div>
+            </div>
+            <div class="quant-main-col">
+                <div class="quant-section" id="quant-portfolio-risk">
+                    <div class="quant-section-title">Where Your Risk Is</div>
+                    ${riskHtml}
+                </div>
+                <div class="quant-section">
+                    <div class="quant-section-title">Watchlist Setups</div>
+                    ${setupsHtml}
+                </div>
+            </div>
         </div>
-        <div class="quant-section">
-            <div class="quant-section-title">Position Trim &amp; Execution</div>
-            ${tranchesHtml}
-        </div>
-        <div class="quant-section" id="quant-portfolio-risk">
-            <div class="quant-section-title">Where Your Risk Is</div>
-            ${riskHtml}
-        </div>
-        <div class="quant-section">
-            <div class="quant-section-title">Watchlist Setups</div>
-            ${setupsHtml}
-        </div>
-        <div class="quant-section">
+        <div class="quant-section quant-bottom-section">
             <div class="quant-section-title">Decision Backtest</div>
             ${btHtml}
         </div>
@@ -3956,9 +4037,12 @@ async function refreshQuantAnalyticsLive(options = {}) {
     await _analyticsLivePromise;
 }
 
+let _lastBacktestFetchMs = 0;
+let _backtestFetchInFlight = false;
+
 async function fetchAnalyticsAndBacktest() {
-    const btn = document.getElementById('refresh-analytics-btn');
-    if (btn) btn.disabled = true;
+    if (_backtestFetchInFlight) return;
+    _backtestFetchInFlight = true;
     try {
         const [aRes, bRes] = await Promise.allSettled([
             fetch(`${API_BASE}/analytics`),
@@ -3971,18 +4055,16 @@ async function fetchAnalyticsAndBacktest() {
         if (bRes.status === 'fulfilled' && bRes.value && bRes.value.ok) {
             _lastBacktestSummary = await bRes.value.json();
         }
+        _lastBacktestFetchMs = Date.now();
         if (_lastQuantAnalytics || _lastBacktestSummary) {
             renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
         }
     } catch (_) {
         /* ignore offline quant refresh errors */
     } finally {
-        if (btn) btn.disabled = false;
+        _backtestFetchInFlight = false;
     }
 }
-
-const _refreshAnalyticsBtn = document.getElementById('refresh-analytics-btn');
-if (_refreshAnalyticsBtn) _refreshAnalyticsBtn.addEventListener('click', fetchAnalyticsAndBacktest);
 
 window.ackAlertEvent = ackAlertEvent;
 window.deleteAlertRule = deleteAlertRule;
@@ -5458,7 +5540,8 @@ async function _loadInspectorRhythm(sym) {
         rhythm = null;
     }
     _rhythmCache[key] = { at: Date.now(), data: rhythm };
-    document.querySelectorAll(`.inspector-rhythm[data-rhythm-ticker="${CSS.escape(key)}"]`).forEach((node) => {
+    const escKey = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(key) : key.replace(/["\\]/g, '\\$&');
+    document.querySelectorAll(`.inspector-rhythm[data-rhythm-ticker="${escKey}"]`).forEach((node) => {
         node.innerHTML = _rhythmInspectorHtml(key, rhythm);
     });
 }

@@ -1088,6 +1088,125 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
             "correlation_id": cid,
         }
 
+    def delete_trade(
+        self,
+        trade_id: str,
+        reverse_portfolio: bool = True,
+        caller_role: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Deletes a recorded BUY or SELL and, when `reverse_portfolio=True`, reverses its exact
+        holdings and EUR/USD cash effect atomically (only allowed on the stock's latest trade).
+        """
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource="trade_journal",
+            payload={"trade_id": trade_id, "reverse_portfolio": reverse_portfolio},
+            caller_role=caller_role,
+        )
+        tid = str(trade_id or "").strip().lower()
+        if len(tid) != 32 or any(c not in "0123456789abcdef" for c in tid):
+            raise PersistenceValidationError("Unknown trade")
+        if not isinstance(reverse_portfolio, bool):
+            raise PersistenceValidationError("reverse_portfolio must be true or false")
+
+        cid = uuid.uuid4().hex
+        warnings: List[str] = []
+        holding_updated = False
+        cash_updated = False
+        cash_delta = Decimal("0.00")
+        try:
+            with UnitOfWork(self._db_manager, auto_commit=True) as uow:
+                row = uow.trade_journal.get_trade("PRIMARY", tid)
+                if row is None:
+                    raise PersistenceValidationError("Unknown trade")
+                ticker = row["ticker"]
+                cash_delta = (row["cash_eur_before"] - row["cash_eur_after"]).quantize(Decimal("0.01"))
+
+                if reverse_portfolio:
+                    latest = uow.trade_journal.list_trades("PRIMARY", ticker=ticker, limit=1)
+                    if not latest or latest[0]["trade_id"] != tid:
+                        raise PersistenceValidationError(
+                            f"There is a later {ticker} trade, so holdings cannot be reversed automatically. "
+                            "Untick 'Also update holdings & cash' to delete the journal entry only, then adjust holdings manually."
+                        )
+                    pos = uow.positions.get_position("PRIMARY", ticker)
+                    cur_shares = Decimal(pos.shares) if pos else Decimal("0")
+                    if cur_shares != row["shares_after"]:
+                        raise PersistenceValidationError(
+                            f"Your {ticker} holding is {cur_shares} shares, not the {row['shares_after']} this trade left. "
+                            "Untick 'Also update holdings & cash' to delete the journal entry only, then adjust holdings manually."
+                        )
+                    if row["shares_before"] > Decimal("0"):
+                        if row["wac_eur_before"] is None or row["wac_eur_before"] <= Decimal("0"):
+                            raise PersistenceValidationError(
+                                f"Cannot restore {ticker} average cost before this trade automatically. "
+                                "Untick 'Also update holdings & cash' to delete the journal entry only."
+                            )
+                        uow.positions.upsert_position(
+                            account_id="PRIMARY",
+                            ticker=ticker,
+                            shares=row["shares_before"],
+                            wac_eur=row["wac_eur_before"],
+                            correlation_id=cid,
+                            caller_role=caller_role,
+                        )
+                    elif pos is not None:
+                        uow.positions.delete_position(
+                            "PRIMARY", ticker, correlation_id=cid, caller_role=caller_role
+                        )
+                    holding_updated = True
+
+                    if cash_delta != Decimal("0.00"):
+                        cash_rec = uow.cash.get_cash("PRIMARY", "EUR")
+                        cur_eur = Decimal(cash_rec.amount) if cash_rec else Decimal("0.00")
+                        new_eur = (cur_eur + cash_delta).quantize(Decimal("0.01"))
+                        if new_eur < Decimal("0.00"):
+                            shortfall = -new_eur
+                            new_eur = Decimal("0.00")
+                            warnings.append(
+                                f"Reversed cash fell below EUR 0.00 by EUR {shortfall}, so cash was set to EUR 0.00. "
+                                "Please check your actual cash balance under Edit holdings & cash."
+                            )
+                        uow.cash.set_cash_balance(
+                            account_id="PRIMARY", currency="EUR", amount=new_eur,
+                            correlation_id=cid, caller_role=caller_role,
+                        )
+                        usd_after = self._resolve_usd_cash(new_eur, None)
+                        if usd_after is not None:
+                            uow.cash.set_cash_balance(
+                                account_id="PRIMARY", currency="USD", amount=usd_after,
+                                correlation_id=cid, caller_role=caller_role,
+                            )
+                        cash_updated = True
+
+                uow.trade_journal.delete_trade(
+                    "PRIMARY",
+                    tid,
+                    correlation_id=cid,
+                    caller_role=caller_role,
+                )
+        except TradeRejectedError as tre:
+            raise PersistenceValidationError(str(tre)) from tre
+        except TransactionIntegrityError as tie:
+            raise PersistenceIntegrityError(f"Transaction integrity failure: {tie}") from tie
+        except (PermissionError, PersistenceValidationError, PersistenceIntegrityError):
+            raise
+        except ValidationError as ve:
+            raise PersistenceValidationError(str(ve)) from ve
+        except Exception as e:
+            raise PersistenceError(f"Failed to delete trade from SQLite: {e}") from e
+
+        return {
+            "status": "success",
+            "deleted_trade_id": tid,
+            "deleted_trade": self._trade_public(row),
+            "holding_updated": holding_updated,
+            "cash_updated": cash_updated,
+            "cash_delta_eur": cash_delta if cash_updated else Decimal("0.00"),
+            "warnings": warnings,
+            "correlation_id": cid,
+        }
+
     def list_trades(self, ticker: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         try:
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:

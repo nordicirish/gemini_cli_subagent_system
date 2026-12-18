@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.15">
+    <link rel="stylesheet" href="styles.css?v=19.17">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -330,9 +330,38 @@
 
         <section id="view-portfolio" class="workspace-view" data-view="portfolio" role="tabpanel"
             aria-labelledby="nav-portfolio" aria-label="Portfolio" hidden>
-            <div class="workspace-grid">
-                <!-- Unified Positions & Holdings overview -->
-                <div class="sidebar-card glass-panel manager-card workspace-wide" id="positions-card">
+            <div class="portfolio-layout">
+                <!-- Band 1: Portfolio KPI Summary Strip -->
+                <section id="portfolio-kpi-strip" class="portfolio-kpi-strip glass-panel portfolio-wide" aria-label="Portfolio summary">
+                    <div class="portfolio-kpi-item">
+                        <span class="portfolio-kpi-label">Total equity</span>
+                        <strong id="pf-kpi-equity-main" class="portfolio-kpi-main">—</strong>
+                        <span id="pf-kpi-equity-sub" class="portfolio-kpi-sub">—</span>
+                    </div>
+                    <div class="portfolio-kpi-item">
+                        <span class="portfolio-kpi-label">Holdings</span>
+                        <strong id="pf-kpi-holdings-main" class="portfolio-kpi-main">—</strong>
+                        <span id="pf-kpi-holdings-sub" class="portfolio-kpi-sub">—</span>
+                    </div>
+                    <div class="portfolio-kpi-item">
+                        <span class="portfolio-kpi-label">Today</span>
+                        <strong id="pf-kpi-today-main" class="portfolio-kpi-main">—</strong>
+                        <span id="pf-kpi-today-sub" class="portfolio-kpi-sub">—</span>
+                    </div>
+                    <div class="portfolio-kpi-item">
+                        <span class="portfolio-kpi-label">Unrealized P&amp;L</span>
+                        <strong id="pf-kpi-pnl-main" class="portfolio-kpi-main">—</strong>
+                        <span id="pf-kpi-pnl-sub" class="portfolio-kpi-sub">—</span>
+                    </div>
+                    <div class="portfolio-kpi-item">
+                        <span class="portfolio-kpi-label">Cash</span>
+                        <strong id="pf-kpi-cash-main" class="portfolio-kpi-main">—</strong>
+                        <span id="pf-kpi-cash-sub" class="portfolio-kpi-sub">—</span>
+                    </div>
+                </section>
+
+                <!-- Band 2: Unified Positions & Holdings overview -->
+                <div class="sidebar-card glass-panel manager-card portfolio-wide" id="positions-card">
                     <div class="header-row">
                         <div class="positions-header-left">
                             <h3>
@@ -398,20 +427,68 @@
                         </div>
                     </div>
                 </div>
-                <!-- Trade journal: record executed buys/sells (updates holdings & cash) -->
-                <div class="sidebar-card glass-panel manager-card workspace-wide" id="trades-card">
+
+                <!-- Band 3 Left: Portfolio Health (live quant checks) -->
+                <div class="sidebar-card glass-panel manager-card" id="portfolio-health-card">
                     <div class="header-row">
                         <h3>
                             <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
-                                <path d="M5.5 5.5H10.5M5.5 8H10.5M5.5 10.5H8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                                <path d="M2.5 13V9.5M6.2 13V6M9.8 13V8M13.5 13V3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                             </svg>
-                            Trade journal
+                            Portfolio health &amp; trim plan
                         </h3>
-                        <span class="card-hint">Record trades you made · updates holdings &amp; cash · stores the market price at the time</span>
+                    </div>
+                    <div id="analytics-quant-content">
+                        <div class="workspace-pane" data-tab-pane="quant-live" role="tabpanel">
+                            <div id="analytics-quant-panel" class="quant-panel">
+                                <span class="empty-msg">Loading portfolio health &amp; signals...</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Band 3 Right: Watchlist Manager -->
+                <div class="sidebar-card glass-panel manager-card" id="watchlist-card">
+                    <div class="header-row">
+                        <h3>
+                            <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M1.5 8C3 4.8 5.4 3.5 8 3.5C10.6 3.5 13 4.8 14.5 8C13 11.2 10.6 12.5 8 12.5C5.4 12.5 3 11.2 1.5 8Z" stroke="currentColor" stroke-width="1.4"/>
+                                <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.4"/>
+                            </svg>
+                            Watchlist
+                        </h3>
+                    </div>
+                    <div id="watchlist-content">
+                        <div class="watchlist-toolbar">
+                            <input type="text" id="add-watchlist-ticker" placeholder="SYM" class="mini-input" aria-label="Add watchlist ticker">
+                            <button id="add-to-watchlist-btn" class="add-btn" type="button" title="Add ticker to watchlist">+</button>
+                            <button id="scan-watchlist-btn" type="button" class="glow-btn outline mini"
+                                title="Triggers a forced refresh cycle on your current Watchlist tickers">Scan watchlist</button>
+                        </div>
+                        <div id="watchlist-manager-container" class="watch-list-flex">
+                            <!-- Rows injected by JS -->
+                        </div>
+                        <div id="watchlist-status" class="status-message inline-feedback" aria-live="polite" style="margin-top: 6px;"></div>
+                        <div id="scan-watchlist-status" class="status-message inline-feedback" style="margin-top: 5px;"></div>
+                    </div>
+                </div>
+
+                <!-- Band 4: Trade journal: record executed buys/sells (updates holdings & cash) -->
+                <div class="sidebar-card glass-panel manager-card portfolio-wide" id="trades-card">
+                    <div class="header-row">
+                        <div class="positions-header-left">
+                            <h3>
+                                <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+                                    <path d="M5.5 5.5H10.5M5.5 8H10.5M5.5 10.5H8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                                </svg>
+                                Trade journal
+                            </h3>
+                            <span class="card-hint">Record trades you made · updates holdings &amp; cash · stores market quote at entry</span>
+                        </div>
                     </div>
                     <details class="trade-entry" id="trade-entry">
-                    <summary>Record a trade</summary>
+                    <summary>+ Record a trade</summary>
                     <form id="trade-form" class="trade-form" autocomplete="off" novalidate>
                         <label>Side
                             <select id="trade-side" required>
@@ -477,54 +554,6 @@
                                 <tr><td colspan="8" class="empty-msg">Loading trades…</td></tr>
                             </tbody>
                         </table>
-                    </div>
-                </div>
-                <!-- Watchlist Manager -->
-                <div class="sidebar-card glass-panel manager-card">
-                    <div class="header-row">
-                        <h3>
-                            <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <path d="M1.5 8C3 4.8 5.4 3.5 8 3.5C10.6 3.5 13 4.8 14.5 8C13 11.2 10.6 12.5 8 12.5C5.4 12.5 3 11.2 1.5 8Z" stroke="currentColor" stroke-width="1.4"/>
-                                <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.4"/>
-                            </svg>
-                            Watchlist
-                        </h3>
-                    </div>
-                    <div id="watchlist-content">
-                        <div class="input-group" style="margin-bottom: 12px; justify-content: center;">
-                            <input type="text" id="add-watchlist-ticker" placeholder="SYM" class="mini-input">
-                            <button id="add-to-watchlist-btn" class="add-btn">+</button>
-                        </div>
-                        <div id="watchlist-manager-container" class="watch-list-flex" style="margin-top: 0;">
-                            <!-- Tags injected by JS -->
-                        </div>
-                        <div id="watchlist-status" class="status-message inline-feedback" aria-live="polite" style="margin-top: 6px;"></div>
-                        <div class="watchlist-rescan-row">
-                            <button id="scan-watchlist-btn" type="button" class="glow-btn outline mini"
-                                title="Triggers a forced refresh cycle on your current Watchlist tickers">Scan watchlist</button>
-                            <div id="scan-watchlist-status" class="status-message inline-feedback" style="margin-top: 5px;"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Portfolio Health (live quant checks) -->
-                <div class="sidebar-card glass-panel manager-card" id="portfolio-health-card">
-                    <div class="header-row">
-                        <h3>
-                            <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <path d="M2.5 13V9.5M6.2 13V6M9.8 13V8M13.5 13V3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                            </svg>
-                            Portfolio health &amp; trim plan
-                        </h3>
-                    </div>
-                    <div id="analytics-quant-content">
-                        <div class="workspace-pane" data-tab-pane="quant-live" role="tabpanel">
-                            <div id="analytics-quant-panel" class="quant-panel">
-                                <span class="empty-msg">Loading portfolio health &amp; signals...</span>
-                            </div>
-                            <button id="refresh-analytics-btn" type="button" class="alert-action-btn full"
-                                title="Refresh Portfolio Health &amp; Backtest">↻ Refresh Health &amp; Backtest</button>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -1111,8 +1140,8 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.79"></script>
-    <script src="app.js?v=19.44"></script>
+    <script src="portfolio.js?v=18.81"></script>
+    <script src="app.js?v=19.46"></script>
     <script src="modern_ui.js?v=18.85"></script>
 </body>
 

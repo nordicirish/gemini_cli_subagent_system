@@ -2864,6 +2864,75 @@ async function main() {
             'styles.css must not keep stale .macro-card { flex: 1 1 100%; } override');
     });
 
+    // Portfolio view overhaul: 4-band layout, KPI summary strip, Health & Watchlist above Trade Journal.
+    window.renderPositionsTable([
+        { ticker: 'NVDA', shares: 10, wac: 95.0, price: 120.5, market_value_usd: 1205.0, market_value_eur: 1100.0, cost_basis_usd: 1040.0, unrealized_pnl_usd: 165.0, unrealized_pnl_pct: 15.87, session_change_pct: 2.5 },
+    ]);
+    const pfLayout = window.document.querySelector('#view-portfolio > .portfolio-layout');
+    const pfChildrenIds = pfLayout ? [...pfLayout.children].map((el) => el.id) : [];
+    const pfKpiEq = window.document.getElementById('pf-kpi-equity-main');
+    const pfKpiHold = window.document.getElementById('pf-kpi-holdings-main');
+    const pfKpiToday = window.document.getElementById('pf-kpi-today-main');
+    const pfKpiPnl = window.document.getElementById('pf-kpi-pnl-main');
+    const pfKpiCash = window.document.getElementById('pf-kpi-cash-main');
+    const wlContentEl = window.document.getElementById('watchlist-content');
+    check('Portfolio Overhaul: 4-band layout, KPI summary strip, and balanced Health + Watchlist row', () => {
+        assert(pfLayout && !window.document.querySelector('#view-portfolio > .workspace-grid'),
+            'Portfolio view should use .portfolio-layout instead of auto-fill .workspace-grid');
+        assert.deepStrictEqual(
+            pfChildrenIds,
+            ['portfolio-kpi-strip', 'positions-card', 'portfolio-health-card', 'watchlist-card', 'trades-card'],
+            `unexpected portfolio band order: ${pfChildrenIds.join(', ')}`
+        );
+        assert(pfKpiEq && pfKpiEq.textContent.includes('$'), `expected equity USD in KPI strip, got ${pfKpiEq && pfKpiEq.textContent}`);
+        assert(pfKpiHold && pfKpiHold.textContent === '$1,205.00', `expected holdings $1,205.00, got ${pfKpiHold && pfKpiHold.textContent}`);
+        assert(pfKpiToday && pfKpiToday.textContent.includes('+2.50%'), `expected Today +2.50%, got ${pfKpiToday && pfKpiToday.textContent}`);
+        assert(pfKpiPnl && pfKpiPnl.textContent.includes('+$165.00'), `expected P&L +$165.00, got ${pfKpiPnl && pfKpiPnl.textContent}`);
+        assert(pfKpiCash && pfKpiCash.textContent.trim().length > 0, 'cash KPI populated');
+        assert(wlContentEl && wlContentEl.contains(window.document.getElementById('scan-watchlist-btn')),
+            '#scan-watchlist-btn remains inside #watchlist-content');
+        assert(!window.document.getElementById('refresh-analytics-btn'),
+            'manual #refresh-analytics-btn should be removed (backtest auto-refreshes on Portfolio view)');
+    });
+
+    // Trade journal inline Delete button (uses gemConfirm, never native confirm)
+    window.renderTrades([
+        { trade_id: edBuyId, side: 'BUY', ticker: 'AVEX', shares: '10', price_usd: '15.00', eurusd_rate: '1.08',
+          executed_at_utc: '2026-12-02T15:01:00Z', shares_after: '10', wac_eur_after: '13.89',
+          cash_eur_before: '1000.00', cash_eur_after: '861.11' },
+    ]);
+    window.document.querySelector(`.trade-edit-btn[data-trade="${edBuyId}"]`).click();
+    const delForm = window.document.querySelector('#trades-body .trade-edit-form');
+    const delBtn = delForm && delForm.querySelector('.trade-edit-delete');
+    const delFetchOrig = window.fetch;
+    const delCalls = [];
+    window.fetch = async (url, opts = {}) => {
+        if (opts.method === 'DELETE') {
+            delCalls.push(String(url));
+            return { ok: true, status: 200, json: async () => ({
+                status: 'success', holding_updated: true, cash_updated: true, warnings: [],
+            }) };
+        }
+        return delFetchOrig(url, opts);
+    };
+    const delConfirmOrig = window.gemConfirm;
+    let delConfirmSeen = '';
+    window.gemConfirm = async (msg) => { delConfirmSeen = msg; return false; };
+    if (delBtn) delBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    const delSkippedOnCancel = delCalls.length === 0;
+    window.gemConfirm = async (msg) => { delConfirmSeen = msg; return true; };
+    if (delBtn) delBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    window.gemConfirm = delConfirmOrig;
+    window.fetch = delFetchOrig;
+    check('Trade history: inline Delete confirms via gemConfirm and sends DELETE /api/trades/{id}', () => {
+        assert(delBtn, 'inline Edit form should include a Delete button');
+        assert(/reverse its effect on holdings & cash/.test(delConfirmSeen), delConfirmSeen);
+        assert.strictEqual(delSkippedOnCancel, true, 'cancelling confirm must not delete');
+        assert.deepStrictEqual(delCalls, [`/api/trades/${edBuyId}?reverse_portfolio=true`]);
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;

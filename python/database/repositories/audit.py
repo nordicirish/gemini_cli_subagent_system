@@ -371,6 +371,7 @@ class FinancialChangelogRepository(BaseRepository):
             "remove_watchlist_item",
             "correct_trade_cost",
             "edit_trade",
+            "delete_trade",
         })
         if norm_op not in SUPPORTED_OPERATIONS:
             raise ValidationError(
@@ -569,6 +570,21 @@ class FinancialChangelogRepository(BaseRepository):
                 raise IntegrityConflictError(f"State verification failed: trade does not exist for '{norm_target}'.")
             if tuple(row) != tuple(after[c] for c in cols):
                 raise IntegrityConflictError("State verification failed: database trade state does not match after_state.")
+        elif norm_op == "delete_trade":
+            if len(parts) != 3 or parts[0] != "trade_journal" or not parts[1] or not parts[2]:
+                raise ValidationError(f"Malformed target_resource for trade operation '{norm_op}': '{norm_target}'")
+            account_id, trade_id = parts[1], parts[2]
+            if mutation_capability.after_state is not None:
+                raise IntegrityConflictError("State verification failed: delete_trade after_state must be None.")
+            before = mutation_capability.before_state
+            if not isinstance(before, dict) or before.get("trade_id") != trade_id:
+                raise IntegrityConflictError("State verification failed: delete_trade before_state does not match target_resource.")
+            cur.execute(
+                "SELECT 1 FROM trade_journal WHERE account_id = ? AND trade_id = ?",
+                (account_id, trade_id),
+            )
+            if cur.fetchone() is not None:
+                raise IntegrityConflictError(f"State verification failed: trade still exists for '{norm_target}'.")
         else:
             raise ValidationError(f"Unsupported financial mutation operation: '{norm_op}'")
 

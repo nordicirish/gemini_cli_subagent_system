@@ -578,6 +578,88 @@ class TestTradeRoutes(unittest.TestCase):
         self.assertFalse(journal_only.json()["holding_updated"])
         self.assertFalse(journal_only.json()["cash_updated"])
 
+    def test_delete_trade_route_reverses_holding_cash_and_audits(self):
+        # 1. Record a SELL on AAA (starts at 10sh @ 100 EUR, cash 1000 EUR)
+        rs = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "SELL", "shares": "4", "price_usd": "110.00",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-01T19:30:00Z",
+        })
+        self.assertEqual(rs.status_code, 200, rs.text)
+        sell_id = rs.json()["trade"]["trade_id"]
+
+        # Record a newer BUY on AAA (6 -> 9sh)
+        rb = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "BUY", "shares": "3", "price_usd": "110.00",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-01T20:00:00Z",
+        })
+        self.assertEqual(rb.status_code, 200, rb.text)
+        buy_id = rb.json()["trade"]["trade_id"]
+
+        # Deleting unknown ID fails 422
+        self.assertEqual(self.client.delete(f"/api/trades/{'e' * 32}").status_code, 422)
+
+        # Deleting the older SELL with reverse_portfolio=True is blocked fail-closed
+        blocked = self.client.delete(f"/api/trades/{sell_id}?reverse_portfolio=true")
+        self.assertEqual(blocked.status_code, 422)
+
+        # Deleting the latest BUY with reverse_portfolio=True reverses holding (9 -> 6) and cash (+300 EUR)
+        db = self.client.delete(f"/api/trades/{buy_id}?reverse_portfolio=true")
+        self.assertEqual(db.status_code, 200, db.text)
+        bdata = db.json()
+        self.assertTrue(bdata["holding_updated"])
+        self.assertTrue(bdata["cash_updated"])
+        self.assertEqual(D(str(bdata["cash_delta_eur"])), D("300.00"))
+        pos_after_buy_del = self.client.get("/api/basket").json()
+        aaa = next(p for p in pos_after_buy_del["portfolio"] if p["ticker"] == "AAA")
+        self.assertEqual(D(str(aaa["shares"])), D("6"))
+        self.assertEqual(D(str(pos_after_buy_del["unallocated_cash_eur"])), D("1400.00"))
+
+        # Now SELL is latest; deleting with reverse_portfolio=True restores 10sh @ 100 EUR and cash 1000 EUR
+        ds = self.client.delete(f"/api/trades/{sell_id}?reverse_portfolio=true")
+        self.assertEqual(ds.status_code, 200, ds.text)
+        basket = self.client.get("/api/basket").json()
+        aaa2 = next(p for p in basket["portfolio"] if p["ticker"] == "AAA")
+        self.assertEqual(D(str(aaa2["shares"])), D("10"))
+        self.assertEqual(D(str(aaa2["wac"])), D("100.00"))
+        self.assertEqual(D(str(basket["unallocated_cash_eur"])), D("1000.00"))
+        self.assertEqual(self.client.get("/api/trades").json()["trades"], [])
+
+        # Deleting an opening BUY removes the position and refunds cash
+        ro = self.client.post("/api/trades", json={
+            "ticker": "NEW", "side": "BUY", "shares": "5", "price_usd": "110.00",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-02T15:00:00Z",
+        })
+        self.assertEqual(ro.status_code, 200, ro.text)
+        open_id = ro.json()["trade"]["trade_id"]
+        do = self.client.delete(f"/api/trades/{open_id}?reverse_portfolio=true")
+        self.assertEqual(do.status_code, 200, do.text)
+        basket3 = self.client.get("/api/basket").json()
+        self.assertFalse(any(p["ticker"] == "NEW" for p in basket3["portfolio"]))
+        self.assertEqual(D(str(basket3["unallocated_cash_eur"])), D("1000.00"))
+
+        # Journal-only delete leaves holdings & cash untouched
+        rj = self.client.post("/api/trades", json={
+            "ticker": "AAA", "side": "BUY", "shares": "1", "price_usd": "110.00",
+            "eurusd_rate": "1.10", "executed_at_utc": "2026-12-02T16:00:00Z",
+        })
+        self.assertEqual(rj.status_code, 200, rj.text)
+        jid = rj.json()["trade"]["trade_id"]
+        dj = self.client.delete(f"/api/trades/{jid}?reverse_portfolio=false")
+        self.assertEqual(dj.status_code, 200, dj.text)
+        self.assertFalse(dj.json()["holding_updated"])
+        self.assertFalse(dj.json()["cash_updated"])
+        basket4 = self.client.get("/api/basket").json()
+        aaa4 = next(p for p in basket4["portfolio"] if p["ticker"] == "AAA")
+        self.assertEqual(D(str(aaa4["shares"])), D("11"))
+        self.assertEqual(D(str(basket4["unallocated_cash_eur"])), D("900.00"))
+
+        # Confirm delete_trade audit entries exist in financial_changelog
+        with self.mgr.connection() as conn:
+            ops = [r[0] for r in conn.execute(
+                "SELECT operation_name FROM financial_changelog WHERE operation_name = 'delete_trade'"
+            ).fetchall()]
+        self.assertEqual(len(ops), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
