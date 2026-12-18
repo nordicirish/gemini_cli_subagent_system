@@ -4458,6 +4458,31 @@ header.glass-panel {
 .positions-table .num {
     text-align: right;
 }
+.positions-table .pos-main { display: block; }
+.positions-table .pos-sub {
+    display: block;
+    margin-top: 1px;
+    font-size: var(--text-xs);
+    opacity: 0.7;
+}
+.pos-sort-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+.pos-sort-btn:hover, .pos-sort-btn:focus-visible, .pos-sort-btn.is-sorted { color: var(--text-primary, #e6edf3); }
+.pos-sort-btn.is-sorted[data-dir="desc"]::after { content: " ▼"; font-size: 0.75em; }
+.pos-sort-btn.is-sorted[data-dir="asc"]::after { content: " ▲"; font-size: 0.75em; }
+.positions-table tfoot td {
+    font-weight: 600;
+    border-bottom: none;
+}
+.positions-table tfoot tr.positions-total-row:first-child td { border-top: 1px solid var(--panel-border); }
+.positions-table tfoot tr.positions-cash-row td { font-weight: 400; color: var(--text-secondary); }
+.positions-table tfoot tr.positions-grand-total td { border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .positions-ticker-btn {
     background: none;
     border: none;
@@ -4557,7 +4582,7 @@ header.glass-panel {
 }
 .trade-side-buy { color: var(--green); background: rgba(63, 185, 80, 0.12); }
 .trade-side-sell { color: var(--red); background: rgba(248, 81, 73, 0.12); }
-.trade-fix-btn {
+.trade-fix-btn, .trade-edit-btn {
     margin-left: 8px;
     background: none;
     border: 1px solid var(--border-color, #30363d);
@@ -4567,7 +4592,7 @@ header.glass-panel {
     color: var(--text-secondary);
     font-size: var(--text-xs);
 }
-.trade-fix-btn:hover, .trade-fix-btn:focus-visible { color: var(--text-primary, #e6edf3); }
+.trade-fix-btn:hover, .trade-fix-btn:focus-visible, .trade-edit-btn:hover, .trade-edit-btn:focus-visible { color: var(--text-primary, #e6edf3); }
 .trade-fix-row td {
     padding: 8px 10px;
     background: rgba(139, 148, 158, 0.08);

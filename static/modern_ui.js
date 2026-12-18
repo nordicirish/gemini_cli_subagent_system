@@ -217,6 +217,13 @@ const ModernChat = {
         if (!window._gemChatEscapeBound) {
             document.addEventListener('keydown', (e) => {
                 if (e.key !== 'Escape') return;
+                const qpPopover = document.getElementById('quick-prompt-popover');
+                const plusBtn = document.getElementById('chat-plus-btn');
+                if (qpPopover && !qpPopover.hidden) {
+                    qpPopover.hidden = true;
+                    if (plusBtn) plusBtn.setAttribute('aria-expanded', 'false');
+                    return;
+                }
                 const pop = document.getElementById('settings-popover');
                 if (pop && pop.style.display && pop.style.display !== 'none') {
                     pop.style.display = 'none';
@@ -227,6 +234,26 @@ const ModernChat = {
                 }
             });
             window._gemChatEscapeBound = true;
+        }
+
+        // Quick-prompt '+' popover inside composer
+        const plusBtn = document.getElementById('chat-plus-btn');
+        const qpPopover = document.getElementById('quick-prompt-popover');
+        if (plusBtn && qpPopover && !plusBtn._gemPlusBound) {
+            plusBtn._gemPlusBound = true;
+            plusBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const nextOpen = Boolean(qpPopover.hidden);
+                qpPopover.hidden = !nextOpen;
+                plusBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+                if (nextOpen) this.updateWatchlistPromptVisibility();
+            });
+            document.addEventListener('click', (e) => {
+                if (!qpPopover.hidden && !plusBtn.contains(e.target) && !qpPopover.contains(e.target)) {
+                    qpPopover.hidden = true;
+                    plusBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
         }
 
         // Docked co-pilot panel by default; "Expand" switches to the full-screen reading view.
@@ -298,7 +325,11 @@ const ModernChat = {
                     this.sendMessage();
                 }
             };
+            if (typeof this.input.addEventListener === 'function') {
+                this.input.addEventListener('input', () => this._autoResizeInput());
+            }
         }
+        this._setStatus('Status: Ready', { busy: false });
 
         // Inject quick-prompt chip bar above the textarea
         this.renderQuickPromptBar();
@@ -395,62 +426,75 @@ const ModernChat = {
         }
     },
 
+    _autoResizeInput() {
+        if (!this.input || !this.input.style) return;
+        this.input.style.height = 'auto';
+        const scrollH = Number(this.input.scrollHeight) || 0;
+        if (scrollH > 0) {
+            this.input.style.height = `${Math.min(scrollH, 140)}px`;
+        }
+    },
+
+    _closeQuickPromptPopover() {
+        const qpPopover = document.getElementById('quick-prompt-popover');
+        const plusBtn = document.getElementById('chat-plus-btn');
+        if (qpPopover) qpPopover.hidden = true;
+        if (plusBtn) plusBtn.setAttribute('aria-expanded', 'false');
+    },
+
+    _setStatus(text, { busy = false, color = '' } = {}) {
+        const statusIndicator = document.getElementById('chat-status-indicator');
+        if (!statusIndicator) return;
+        statusIndicator.textContent = text;
+        if (statusIndicator.classList) {
+            if (busy || !text || (text !== 'Status: Ready')) {
+                statusIndicator.classList.remove('is-idle');
+            } else {
+                statusIndicator.classList.add('is-idle');
+            }
+        }
+        if (statusIndicator.style) {
+            statusIndicator.style.color = color || (busy ? 'var(--accent, #38bdf8)' : 'var(--text-muted, #94a3b8)');
+        }
+    },
+
     renderQuickPromptBar() {
+        const popover = document.getElementById('quick-prompt-popover');
         const inputArea = document.querySelector('.modern-input-area');
-        if (!inputArea) return;
+        const mountTarget = popover || inputArea;
+        if (!mountTarget) return;
 
         const bar = document.createElement('div');
         bar.id = 'quick-prompt-bar';
-        // Chips wrap onto extra rows: a single no-wrap row with a hidden scrollbar left half of them
-        // (Risk Regime, Deep Dive, Review Log) unreachable off the right edge of the 560px panel.
-        bar.style.cssText = `
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            padding: 10px 16px 12px;
-            border-bottom: 1px solid rgba(255,255,255,0.07);
-            margin-bottom: 10px;
-        `;
+        bar.className = 'quick-prompt-bar';
+        bar.style.flexWrap = 'wrap';
 
         this.QUICK_PROMPTS.forEach(qp => {
             const btn = document.createElement('button');
+            btn.type = 'button';
             btn.id = qp.id;
+            btn.className = 'quick-prompt-item';
             if (qp.tooltip) btn.title = qp.tooltip;
-            btn.innerHTML = `${qp.icon} <span style="white-space:nowrap">${qp.label}</span>`;
-            btn.style.cssText = `
-                flex: 1 0 auto;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 6px;
-                padding: 6px 12px;
-                border-radius: 20px;
-                border: 1px solid rgba(255,255,255,0.18);
-                background: rgba(255,255,255,0.07);
-                color: rgba(255,255,255,0.85);
-                font-size: var(--text-xs);
-                font-weight: 500;
-                letter-spacing: 0.4px;
-                cursor: pointer;
-                transition: background 0.15s, border-color 0.15s, transform 0.1s;
-                font-family: inherit;
-            `;
-            btn.onmouseenter = () => {
-                btn.style.background = 'rgba(139,92,246,0.25)';
-                btn.style.borderColor = 'rgba(139,92,246,0.6)';
+            const iconSpan = document.createElement('span');
+            iconSpan.setAttribute('aria-hidden', 'true');
+            iconSpan.textContent = qp.icon;
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'qp-label';
+            labelSpan.textContent = qp.label;
+            btn.appendChild(iconSpan);
+            btn.appendChild(labelSpan);
+            btn.onclick = () => {
+                this._closeQuickPromptPopover();
+                this.fireQuickPrompt(qp);
             };
-            btn.onmouseleave = () => {
-                if (!btn.classList.contains('active-prompt')) {
-                    btn.style.background = 'rgba(255,255,255,0.07)';
-                    btn.style.borderColor = 'rgba(255,255,255,0.18)';
-                }
-            };
-            btn.onclick = () => this.fireQuickPrompt(qp);
             bar.appendChild(btn);
         });
 
-        // Insert the bar INSIDE the input area, before the textarea
-        inputArea.insertBefore(bar, inputArea.firstChild);
+        if (popover) {
+            popover.appendChild(bar);
+        } else {
+            mountTarget.insertBefore(bar, mountTarget.firstChild);
+        }
     },
 
     async fireQuickPrompt(qp) {
@@ -589,8 +633,8 @@ const ModernChat = {
                     const opt = document.createElement('option');
                     opt.value = m.name;
                     opt.textContent = m.label;
-                    opt.style.background = '#1a1a1a';
-                    opt.style.color = 'white';
+                    opt.style.background = '#151c28';
+                    opt.style.color = '#f1f5f9';
                     if (m.name === activeModel) opt.selected = true;
                     return opt;
                 };
@@ -630,9 +674,7 @@ const ModernChat = {
 
     async changeModel() {
         const model = this.modelSelector.value;
-        const statusIndicator = document.getElementById('chat-status-indicator');
-        statusIndicator.textContent = `Status: Re-Calibrating Council (${model})...`;
-        statusIndicator.style.color = 'var(--accent-blue)';
+        this._setStatus(`Re-calibrating Council (${model})…`, { busy: true });
         try {
             const includePaidToggle = this.paidTiersToggle ? this.paidTiersToggle.checked : false;
             const subLinked = this.geminiSubscriptionToggle ? this.geminiSubscriptionToggle.checked : false;
@@ -649,14 +691,13 @@ const ModernChat = {
             if (res.ok) {
                 const data = await res.json();
                 this.showModelWarning(data.warning);
-                statusIndicator.textContent = 'Status: Ready';
-                statusIndicator.style.color = '#8b949e';
-                this.appendMessage('ai', `Council re-calibrated. Now utilizing **${model}** for higher reasoning.`, false);
+                this._setStatus('Status: Ready', { busy: false });
+                this.appendMessage('ai', `Council switched to ${model}`, false, 0.0, null, null, { systemNotice: true });
                 this.updateCachingToggleVisibility();
             }
         } catch (e) {
             console.error('Model switch failed', e);
-            statusIndicator.textContent = 'Status: Calibration Error';
+            this._setStatus('Status: Calibration Error', { busy: true, color: 'var(--red, #fb7185)' });
         }
     },
 
@@ -942,7 +983,7 @@ const ModernChat = {
         this._renderedProposalIds = new Set();
         this.appendMessage(
             'ai',
-            'Council standing by. Click **🔄 UPDATE ANALYSIS** above (or a quick action below) to run a live briefing.',
+            'Council standing by. Click **Update** above or open **+** for quick prompts to run a live briefing.',
             false
         );
     },
@@ -1012,7 +1053,7 @@ const ModernChat = {
         const messageElements = this.messages.querySelectorAll('.modern-message');
         const history = [];
         messageElements.forEach(el => {
-            if (el.classList.contains('thinking-msg')) return;
+            if (el.classList.contains('thinking-msg') || el.classList.contains('system-notice')) return;
             const role = el.classList.contains('ai') ? 'ai' : 'user';
             const text = el.getAttribute('data-raw-text') || el.innerText;
             const cost = parseFloat(el.getAttribute('data-cost') || '0.0');
@@ -1040,7 +1081,11 @@ const ModernChat = {
     _syncDockedBodyClass() {
         if (!document.body || !this.overlay) return;
         const docked = this.overlay.classList.contains('active') && !this.overlay.classList.contains('is-expanded');
-        document.body.classList.toggle('chat-docked', docked);
+        if (docked) {
+            document.body.classList.add('chat-docked');
+        } else {
+            document.body.classList.remove('chat-docked');
+        }
     },
 
     show() {
@@ -1055,20 +1100,35 @@ const ModernChat = {
     setExpanded(expanded) {
         if (!this.overlay) return;
         const on = Boolean(expanded);
-        this.overlay.classList.toggle('is-expanded', on);
+        if (on) {
+            this.overlay.classList.add('is-expanded');
+        } else {
+            this.overlay.classList.remove('is-expanded');
+        }
         this._syncDockedBodyClass();
         // Docked panel leaves the dashboard usable (non-modal); expanded view is modal.
         this.overlay.setAttribute('aria-modal', on ? 'true' : 'false');
         const btn = document.getElementById('chat-expand-btn');
         if (btn) {
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-            btn.textContent = on ? 'Dock' : 'Expand';
-            btn.title = on ? 'Dock beside the dashboard' : 'Expand to a full-screen reading view';
+            const label = on ? 'Dock beside the dashboard' : 'Expand to a full-screen reading view';
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+            const path = btn.querySelector('path');
+            if (path) {
+                path.setAttribute(
+                    'd',
+                    on
+                        ? 'M6 2.5V6H2.5M10 13.5V10H13.5M2.5 2.5L6 6M13.5 13.5L10 10'
+                        : 'M9.5 2.5H13.5V6.5M6.5 13.5H2.5V9.5M13.5 2.5L9.2 6.8M2.5 13.5L6.8 9.2'
+                );
+            }
         }
         try { localStorage.setItem('gem_chat_expanded', on ? 'true' : 'false'); } catch (_) {}
     },
 
     hide() {
+        this._closeQuickPromptPopover();
         this.overlay.classList.remove('active');
         this._syncDockedBodyClass();
         if (!this.activeAbortController) {
@@ -1076,9 +1136,10 @@ const ModernChat = {
         }
     },
 
-    appendMessage(role, text, save = true, cost = 0.0, usage = null, model = null) {
+    appendMessage(role, text, save = true, cost = 0.0, usage = null, model = null, options = {}) {
         const msgDiv = document.createElement('div');
-        msgDiv.className = `modern-message ${role}`;
+        const isSystemNotice = Boolean(options && options.systemNotice);
+        msgDiv.className = isSystemNotice ? `modern-message ${role} system-notice` : `modern-message ${role}`;
         msgDiv.setAttribute('data-raw-text', text);
         if (cost > 0) {
             msgDiv.setAttribute('data-cost', cost.toString());
@@ -1090,7 +1151,11 @@ const ModernChat = {
             msgDiv.setAttribute('data-model', model);
         }
 
-        if (role === 'ai') {
+        if (isSystemNotice) {
+            const p = document.createElement('p');
+            p.textContent = String(text || '');
+            msgDiv.appendChild(p);
+        } else if (role === 'ai') {
             renderSanitizedMarkdown(msgDiv, stripRuleReferences(text));
             this.enhanceAiMessageStructure(msgDiv, model);
 
@@ -1631,11 +1696,7 @@ const ModernChat = {
             }
             if (this.sendBtn) this.sendBtn.style.display = 'flex';
             if (this.stopBtn) this.stopBtn.style.display = 'none';
-            const statusIndicator = document.getElementById('chat-status-indicator');
-            if (statusIndicator) {
-                statusIndicator.textContent = 'Status: Ready';
-                statusIndicator.style.color = '#8b949e';
-            }
+            this._setStatus('Status: Ready', { busy: false });
         }
     },
 
@@ -1643,8 +1704,7 @@ const ModernChat = {
         this.isAborted = true;
         const turnIdToCancel = this.activeTurnId;
         const thinkingIdToCancel = this.currentThinkingId;
-        const statusIndicator = document.getElementById('chat-status-indicator');
-        if (statusIndicator) statusIndicator.textContent = 'Status: Stopping...';
+        this._setStatus('Stopping…', { busy: true });
         if (this.activeAbortController) {
             try {
                 this.activeAbortController.abort();
@@ -1652,7 +1712,7 @@ const ModernChat = {
             this.activeAbortController = null;
         }
         this._cleanupPendingTurnUI(thinkingIdToCancel, turnIdToCancel);
-        this.appendMessage('ai', '🛑 Request cancelled by user.', false);
+        this.appendMessage('ai', 'Request cancelled', false, 0.0, null, null, { systemNotice: true });
         try {
             await fetch('/api/cancel_chat', {
                 method: 'POST',
@@ -1660,9 +1720,8 @@ const ModernChat = {
                 body: JSON.stringify(turnIdToCancel ? { turn_id: turnIdToCancel } : {})
             });
         } catch (e) {}
-        if (statusIndicator && (!this.activeTurnId || this.activeTurnId === turnIdToCancel)) {
-            statusIndicator.textContent = 'Status: Ready';
-            statusIndicator.style.color = '#8b949e';
+        if (!this.activeTurnId || this.activeTurnId === turnIdToCancel) {
+            this._setStatus('Status: Ready', { busy: false });
         }
     },
 
@@ -1694,7 +1753,7 @@ const ModernChat = {
         const on = Boolean(this.quickMode);
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        btn.textContent = on ? '⚡ Quick: ON' : '⚡ Quick: OFF';
+        btn.textContent = on ? '⚡ Quick · ON' : '⚡ Quick';
     },
 
     _syncIntradayCtxBtn() {
@@ -1703,7 +1762,7 @@ const ModernChat = {
         const on = Boolean(this.includeChartsNext);
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        btn.textContent = on ? '📈 1m Context: ON' : '📈 1m Context: OFF';
+        btn.textContent = on ? '1m · ON' : '1m';
     },
 
     async sendMessage(isLogRequest = false, options = {}) {
@@ -1733,6 +1792,8 @@ const ModernChat = {
             this.appendMessage('user', text);
         }
         this.input.value = '';
+        this._autoResizeInput();
+        this._closeQuickPromptPopover();
 
         // Thinking indicator keyed by unique turn ID
         const turnId = (options && options.turnId) || this._generateTurnId();

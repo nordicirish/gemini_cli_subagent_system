@@ -8,6 +8,28 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### UI Redesign: AI Council panel (`static/index.html`, `static/modern_ui.css`, `static/modern_ui.js`)
+- Collapsed the two-row AI Council header into a single compact row (**Update**, **+ New**, Sessions, Settings, Expand/Dock, Close) and replaced boxy buttons with crisp circular composer send/stop actions.
+- Moved `#model-selector` inline into the composer bar alongside compact **⚡ Quick** / **1m** toggles, and tucked the 6 quick-prompt shortcuts into an anchored **`+`** menu to maximize reading space.
+- Flattened the advisory verdict header bar, converted model-switch / cancellation notifications into quiet centered dividers (excluded from saved history), suppressed idle `Status: Ready` text and the inner textarea focus border, and replaced 2-argument `classList.toggle` calls so Node mock tests pass cleanly.
+
+### Change: Gemini Helium default orchestrator (`python/agent_framework.py`, `python/alert_sentinel.py`)
+- Added `gemini-helium-*` tiers to `DEFAULT_ANTIGRAVITY_MODELS` and set `gemini-helium-high` as the default Orchestrator / Thinking / Pro model (`gemini-helium-low` for Flash / fallback).
+
+### Feature: Inline trade editing (`PUT /api/trades/{trade_id}`, `static/portfolio.js`)
+- Added inline **Edit** support for both recorded buys and sells with live preview, optional atomic holdings/cash reconciliation, and full `financial_changelog` audit verification; removed the superseded **Fix cost** button.
+
+### Feature & Fix: Alert logging/backtesting, `ENH_258` double-top state machine & News Scan output
+- Logged fired Alert Sentinel, mandate, and external alert events to `decision_log` for per-rule false-alarm backtesting (`alert_backtest` on `/api/analytics/backtest` and **Review Log**).
+- Added Peak 1 -> >=1.5% pullback -> Peak 2 retest (>=15 min separation) tracking in `AnalyticsEngine` (`ENH_258`) so fresh highs are no longer misclassified as double tops.
+- Updated `prompts/news_scan_prompt.txt` so macro and portfolio/watchlist headlines print directly before `EXECUTION_PAYLOAD`.
+
+### Change: Clearer positions table
+- Price ($) now sits before average cost (€), and the average cost also shows in $ at today's rate.
+- Value and unrealized P&L show € on a second line under $; a new **Today** column shows each holding's move since the last close.
+- A footer totals the holdings, then shows cash and the overall total.
+- Headings sort the table (high to low, low to high, then back to your own order); the choice is remembered.
+
 ### Change: Links to the Stock Finder results
 - The Research card shows how many Stock Finder ideas are ready with a **Show in Opportunities →** link, and the finished **✓ Stock Finder** chip in the cloud progress banner opens them too. The ideas were only listed in Opportunities, with nothing in Research pointing there.
 

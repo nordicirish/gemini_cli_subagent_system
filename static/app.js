@@ -3229,44 +3229,184 @@ function _priceBasisTag(p) {
     return `<span class="positions-basis-tag" title="${title}">${label}</span>`;
 }
 
+// Positions sort: { key, dir } or null for the owner's own (drag) order. Saved per browser.
+let _posSort = null;
+let _positionsInput = [];  // positions as given, before any sort
+try {
+    const savedSort = JSON.parse(localStorage.getItem('gem_positions_sort') || 'null');
+    if (savedSort && typeof savedSort.key === 'string' && ['asc', 'desc'].includes(savedSort.dir)) _posSort = savedSort;
+} catch (_) {}
+
+const _posNum = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+const _posMoney = (v, sym, digits = 2) => (v === null ? '—' : `${sym}${v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`);
+const _posSigned = (v, sym) => (v === null ? '—' : `${v >= 0 ? '+' : '−'}${_posMoney(Math.abs(v), sym)}`);
+const _posPnlText = (v, sym, pct) => (v === null ? '—'
+    : `${v >= 0 ? '▲ +' : '▼ −'}${_posMoney(Math.abs(v), sym)}${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''}`);
+const _posCls = (v) => (v === null ? 'text-muted' : (v >= 0 ? 'text-green' : 'text-red'));
+// A cell with a main figure and a smaller second line (the other currency).
+const _posTwoLine = (main, sub) => (sub ? `<span class="pos-main">${main}</span><span class="pos-sub">${sub}</span>` : main);
+
+// The display figures for one holding. EUR figures: value from the server (or value / rate),
+// average cost in USD and P&L in EUR at the rate the server valued the holding with
+// (value $ / value €), falling back to the live EUR/USD rate.
+function _positionFigures(p) {
+    const shares = _posNum(p.shares);
+    const wac = _posNum(p.wac);
+    const mv = _posNum(p.market_value_usd);
+    const live = typeof currentEurUsdRate !== 'undefined' ? _posNum(currentEurUsdRate) : null;
+    let mvEur = _posNum(p.market_value_eur);
+    const fx = mv !== null && mvEur !== null && mv > 0 && mvEur > 0 ? mv / mvEur : (live !== null && live > 0 ? live : null);
+    if (mvEur === null && mv !== null && fx !== null) mvEur = mv / fx;
+    const pnl = _posNum(p.unrealized_pnl_usd);
+    const pnlEur = pnl !== null && mvEur !== null && shares !== null && wac !== null && wac > 0 ? mvEur - shares * wac : null;
+    const todayPct = _posNum(p.session_change_pct);
+    const todayUsd = todayPct !== null && mv !== null && todayPct > -100 ? mv - mv / (1 + todayPct / 100) : null;
+    return {
+        shares, wac, mv, mvEur, pnl, pnlEur, todayPct, todayUsd,
+        price: _posNum(p.price),
+        wacUsd: wac !== null && fx !== null ? wac * fx : null,
+        pnlPct: _posNum(p.unrealized_pnl_pct),
+        cost: _posNum(p.cost_basis_usd),
+    };
+}
+
+function _sortPositions(list) {
+    if (!_posSort) return _inTickerOrder(list);
+    const key = _posSort.key;
+    const val = (p) => {
+        if (key === 'ticker') return String(p.ticker || '').toUpperCase();
+        const f = _positionFigures(p);
+        return { shares: f.shares, price: f.price, wac: f.wac, value: f.mv, weight: f.mv, today: f.todayPct, pnl: f.pnl }[key];
+    };
+    const sign = _posSort.dir === 'asc' ? 1 : -1;
+    return _inTickerOrder(list).sort((a, b) => {
+        const x = val(a);
+        const y = val(b);
+        if (x === null || x === undefined) return (y === null || y === undefined) ? 0 : 1;  // blanks last
+        if (y === null || y === undefined) return -1;
+        return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sign;
+    });
+}
+
+function _syncPositionsSortUi() {
+    document.querySelectorAll('#positions-table thead th').forEach((th) => {
+        const btn = th.querySelector('[data-pos-sort]');
+        if (!btn) return;
+        const on = _posSort && _posSort.key === btn.dataset.posSort;
+        th.setAttribute('aria-sort', on ? (_posSort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+        btn.classList.toggle('is-sorted', Boolean(on));
+        btn.dataset.dir = on ? _posSort.dir : '';
+        btn.title = on && _posSort.dir === (btn.dataset.posSort === 'ticker' ? 'desc' : 'asc')
+            ? 'Click to return to your own order'
+            : `Sort by ${btn.textContent.trim()}`;
+    });
+}
+
+// Each heading cycles: high to low (A to Z for Ticker), the other way, then back to your order.
+function cyclePositionsSort(key) {
+    const first = key === 'ticker' ? 'asc' : 'desc';
+    if (!_posSort || _posSort.key !== key) _posSort = { key, dir: first };
+    else if (_posSort.dir === first) _posSort = { key, dir: first === 'asc' ? 'desc' : 'asc' };
+    else _posSort = null;
+    try { localStorage.setItem('gem_positions_sort', JSON.stringify(_posSort)); } catch (_) {}
+    renderPositionsTable(_positionsInput);
+}
+window.cyclePositionsSort = cyclePositionsSort;
+document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sort]') : null;
+    if (btn) cyclePositionsSort(btn.dataset.posSort);
+});
+
+// Footer: holdings total, then cash and the overall total when cash is known.
+function _renderPositionsFoot(list) {
+    const foot = document.getElementById('portfolio-positions-foot');
+    if (!foot) return;
+    if (!list.length) { foot.innerHTML = ''; return; }
+    const t = { mv: 0, mvEur: 0, eurOk: true, today: 0, todayBase: 0, todayN: 0, pnl: 0, cost: 0, pnlEur: 0, pnlEurOk: true, pnlN: 0, priced: 0 };
+    list.forEach((p) => {
+        const f = _positionFigures(p);
+        if (f.mv === null) return;
+        t.priced += 1;
+        t.mv += f.mv;
+        if (f.mvEur === null) t.eurOk = false; else t.mvEur += f.mvEur;
+        if (f.todayUsd !== null) { t.today += f.todayUsd; t.todayBase += f.mv - f.todayUsd; t.todayN += 1; }
+        if (f.pnl !== null && f.cost !== null) {
+            t.pnl += f.pnl; t.cost += f.cost; t.pnlN += 1;
+            if (f.pnlEur === null) t.pnlEurOk = false; else t.pnlEur += f.pnlEur;
+        }
+    });
+    const unpriced = list.length - t.priced;
+    const label = `Holdings${unpriced ? ` <span class="card-hint" title="Holdings without a price are not counted">(${unpriced} unpriced)</span>` : ''}`;
+    if (!t.priced) { foot.innerHTML = ''; return; }
+    const todayPct = t.todayN && t.todayBase > 0 ? (t.today / t.todayBase) * 100 : null;
+    const today = t.todayN ? t.today : null;
+    const pnl = t.pnlN ? t.pnl : null;
+    const pnlPct = t.pnlN && t.cost > 0 ? (t.pnl / t.cost) * 100 : null;
+    const mvEur = t.eurOk ? t.mvEur : null;
+    const rows = [`
+        <tr class="positions-total-row">
+            <td>${label}</td><td></td><td></td><td></td>
+            <td class="num">${_posTwoLine(_posMoney(t.mv, '$'), mvEur === null ? '' : _posMoney(mvEur, '€'))}</td>
+            <td class="num ${_posCls(today)}">${_posTwoLine(todayPct === null ? '—' : `${todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(todayPct).toFixed(2)}%`, today === null ? '' : _posSigned(today, '$'))}</td>
+            <td class="num ${_posCls(pnl)}">${_posTwoLine(_posPnlText(pnl, '$', pnlPct), pnl !== null && t.pnlEurOk ? _posSigned(t.pnlEur, '€') : '')}</td>
+            <td class="num">100%</td><td></td>
+        </tr>`];
+    const cashInput = document.getElementById('cash-input-eur');
+    const cashEur = cashInput && cashInput.value !== '' ? _posNum(cashInput.value) : null;
+    const rate = typeof currentEurUsdRate !== 'undefined' ? _posNum(currentEurUsdRate) : null;
+    if (cashEur !== null && rate !== null && rate > 0) {
+        const cashUsd = cashEur * rate;
+        rows.push(`
+        <tr class="positions-cash-row">
+            <td>Cash</td><td></td><td></td><td></td>
+            <td class="num">${_posTwoLine(_posMoney(cashUsd, '$'), _posMoney(cashEur, '€'))}</td>
+            <td></td><td></td><td></td><td></td>
+        </tr>
+        <tr class="positions-total-row positions-grand-total">
+            <td>Total</td><td></td><td></td><td></td>
+            <td class="num">${_posTwoLine(_posMoney(t.mv + cashUsd, '$'), mvEur === null ? '' : _posMoney(mvEur + cashEur, '€'))}</td>
+            <td></td><td></td><td></td><td></td>
+        </tr>`);
+    }
+    foot.innerHTML = rows.join('');
+}
+
 function renderPositionsTable(positions) {
     const body = document.getElementById('portfolio-positions-body');
-    const list = _inTickerOrder(Array.isArray(positions) ? positions : []);
+    _positionsInput = Array.isArray(positions) ? positions : [];
+    const list = _sortPositions(_positionsInput);
     _lastPositions = list;
     _setNavBadge('portfolio', list.length, `${list.length} holding${list.length === 1 ? '' : 's'}`);
     if (!body || _draggedRow) return;
+    _syncPositionsSortUi();
+    _renderPositionsFoot(list);
     if (!list.length) {
-        body.innerHTML = '<tr><td colspan="8" class="empty-msg">No holdings yet — add them under “Edit holdings &amp; cash”.</td></tr>';
+        body.innerHTML = '<tr><td colspan="9" class="empty-msg">No holdings yet — add them under “Edit holdings &amp; cash”.</td></tr>';
         return;
     }
-    const num = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
-    const money = (v, sym, digits = 2) => (v === null ? '—' : `${sym}${v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`);
-    const totalMv = list.reduce((acc, p) => acc + (num(p.market_value_usd) || 0), 0);
+    const totalMv = list.reduce((acc, p) => acc + (_posNum(p.market_value_usd) || 0), 0);
+    // Dragging sets your own order, so rows only drag while no column sort is active.
+    const draggable = _posSort ? 'false' : 'true';
     body.innerHTML = list.map((p) => {
         const sym = _escAlertHtml(p.ticker || '');
-        const shares = num(p.shares);
-        const mv = num(p.market_value_usd);
-        const pnl = num(p.unrealized_pnl_usd);
-        const pnlPct = num(p.unrealized_pnl_pct);
-        const weight = mv !== null && totalMv > 0 ? (mv / totalMv) * 100 : null;
-        const pnlCls = pnl === null ? 'text-muted' : (pnl >= 0 ? 'text-green' : 'text-red');
-        const pnlTxt = pnl === null
-            ? '—'
-            : `${pnl >= 0 ? '▲ +' : '▼ −'}$${Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}`;
+        const f = _positionFigures(p);
+        const weight = f.mv !== null && totalMv > 0 ? (f.mv / totalMv) * 100 : null;
         const unsaved = Boolean(p._unsaved);
         const unsavedTitle = p._new
             ? 'New holding — not saved yet. Enter a WAC (> 0) and Sync to confirm'
             : 'Includes unsaved share/WAC edits — Sync to confirm';
         const rowAttrs = unsaved ? ` class="positions-row-unsaved" title="${unsavedTitle}"` : '';
         const unsavedTag = unsaved ? `<span class="positions-unsaved-tag">${p._new ? 'new' : 'unsaved'}</span>` : '';
+        const todayTxt = f.todayPct === null ? '—' : `${f.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(f.todayPct).toFixed(2)}%`;
         return `
-            <tr draggable="true" data-ticker="${sym}"${rowAttrs}>
+            <tr draggable="${draggable}" data-ticker="${sym}"${rowAttrs}>
                 <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
-                <td class="num">${shares === null ? '—' : shares.toLocaleString('en-US')}</td>
-                <td class="num">${money(num(p.wac), '€')}</td>
-                <td class="num">${money(num(p.price), '$')}${_priceBasisTag(p)}</td>
-                <td class="num">${money(mv, '$')}</td>
-                <td class="num ${pnlCls}">${pnlTxt}</td>
+                <td class="num">${f.shares === null ? '—' : f.shares.toLocaleString('en-US')}</td>
+                <td class="num">${_posMoney(f.price, '$')}${_priceBasisTag(p)}</td>
+                <td class="num">${_posTwoLine(_posMoney(f.wac, '€'), f.wacUsd === null ? '' : _posMoney(f.wacUsd, '$'))}</td>
+                <td class="num">${_posTwoLine(_posMoney(f.mv, '$'), f.mv === null || f.mvEur === null ? '' : _posMoney(f.mvEur, '€'))}</td>
+                <td class="num ${_posCls(f.todayPct)}">${_posTwoLine(todayTxt, f.todayUsd === null ? '' : _posSigned(f.todayUsd, '$'))}</td>
+                <td class="num ${_posCls(f.pnl)}">${_posTwoLine(_posPnlText(f.pnl, '$', f.pnlPct), f.pnlEur === null ? '' : _posSigned(f.pnlEur, '€'))}</td>
                 <td class="num">${weight === null ? '—' : `${weight.toFixed(1)}%`}</td>
                 <td><button type="button" class="cmd-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open trade plan for ${sym}">Trade plan</button></td>
             </tr>`;

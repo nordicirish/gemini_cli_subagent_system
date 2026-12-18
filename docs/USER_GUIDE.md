@@ -77,7 +77,7 @@ Click any row (or Tab to it and press **Enter**) to open the 1-minute chart. The
 
 ## 5. Portfolio & Exit Plans
 
-The **Portfolio** view shows a **Positions** table — shares, average cost (€), live price, value and unrealized P&L ($), and each holding's weight — with a **Trade plan** button per row. If a holding has no live price yet it shows `—` rather than an estimate. Outside market hours (after 16:00 ET, overnight and weekends) holdings are valued at the last close, marked with a small **close** tag (or **last** for an older quote); hover it for the quote time. Trade plans still wait for a live price.
+The **Portfolio** view shows a **Positions** table: shares, live price ($), average cost (€, with the $ equivalent at today's rate below it), value, **Today** (the % move since the last close, with the change in value below it), unrealized P&L, and each holding's weight, with a **Trade plan** button per row. Value and P&L are in $ with € on a second line; the € P&L is measured against your € average cost. A footer adds up your holdings, then shows cash and the total. Click a heading to sort by it; click again to reverse, and a third time to return to your own order (rows can only be dragged while no sort is active). If a holding has no live price yet it shows `—` rather than an estimate. Outside market hours (after 16:00 ET, overnight and weekends) holdings are valued at the last close, marked with a small **close** tag (or **last** for an older quote); hover it for the quote time. Trade plans still wait for a live price.
 
 **Trade journal** (Portfolio view): record buys and sells you have already made at your broker, so you can review them later. Open **Record a trade** to show the form, then enter the side, ticker, shares and your fill price in USD (a decimal comma such as `1,5` is fine). Optionally add:
 - **Fee:** the exact fee from your contract note, in € or $. The app never estimates fees, because broker fees (e.g. Nordea's) depend on your trading volume.
@@ -93,7 +93,7 @@ If a buy costs more than the cash the app has recorded, the trade is still saved
 
 The history lists every trade, newest first, and scrolls inside the card after about ten. Use **Show** to see the trades for one stock only. Tick **Group by month** to list trades under each month, with its trade count and realized P&L; click a month to open or close it. The app remembers this choice.
 
-If a sale was booked against the wrong average cost, press **Fix cost** next to its realized P&L. Enter the average cost (€) the sale should have used; the form shows the realized P&L before and after. If the sale is the stock's latest trade, you can also tick the option to set your holding's average cost to the same value. Then press **Save correction**. Shares, prices and cash stay as they were, because the money from a sale does not depend on the average cost. The old and new figures are kept in the app's audit log.
+If any detail on a recorded buy or sell needs correcting (shares, fill price, fee, EUR/USD rate, average cost for a sale, or note), press **Edit** next to its realized P&L. The inline form shows a live preview of the recalculated totals and realized P&L, and lets you choose whether to also reconcile your live holdings & cash (`Also update holdings & cash`). Saving logs both old and new values in the audit log.
 
 - **Edit holdings & cash:** add symbols, enter shares and average cost in EUR, then **SYNC**. Unsaved rows are protected while you edit. If you change the average cost of a stock you have recorded trades for, and it differs from the cost those trades give, the app asks before saving. It also tells you when the number you typed is the dollar price you paid. **Keep the old cost** puts the previous value back.
 - **Watchlist:** add stocks you are considering; **🎯 Scan Watchlist** forces a fresh signal check.
@@ -152,9 +152,9 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 
 ## 9. Consulting the AI Council
 
-Click **💬 Ask AI Council** (or press `C`). The Council opens as a **side panel**, so you can keep using the table, charts and views while you read. Click **⤢ Expand** for a full-screen reading view (GEM remembers your choice).
+Click **Ask AI Council** (or press `C`). The Council opens as a **docked side panel**, so you can keep using the table, charts and views while you read. The single-row header gives you **Update** (runs a fresh briefing), **+ New** (archives and resets), Sessions history, Settings, **Expand / Dock** for full-screen reading (GEM remembers your choice), and Close.
 
-- Use the quick-prompt chips or ask in plain English.
+- Open **`+`** in the message bar for quick prompts (**News Scan**, **Market Analysis**, **Audit Portfolio**, **Risk Regime**, **Deep Dive Watchlist**, **Review Log**), pick your Gemini model directly inside the composer (defaults to **Gemini Helium (High)**), and toggle **⚡ Quick** or **1m** intraday chart context before sending with the circular send button.
 - The Council can look up the exact wording of any trading rule by its ID when it needs it, but its replies describe rules in plain English rather than quoting internal codes such as ENH_47 or MANDATE_06.
 - **Apply and push** on a proposed rule saves it and publishes it to GitHub. For an existing rule, the card shows the current rule next to the full new text, which you can edit first. Removed and added words are marked. If other rule changes are waiting, nothing is pushed until you read them all and click **Commit and push**.
 - Within one chat, the Council remembers the conversation, so follow-up questions and tool steps only send what's new. That makes them cheaper, and usually quicker. **New Chat** (or switching model) starts it fresh. The Council's AI engine (agy) saves a copy of each conversation on your computer; GEM deletes those copies when they're no longer needed, so your holdings don't pile up there.

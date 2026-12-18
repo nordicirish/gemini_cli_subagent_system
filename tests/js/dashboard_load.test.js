@@ -1724,9 +1724,12 @@ async function main() {
     const s1PnlLiveText = s1PnlEl ? s1PnlEl.textContent.trim() : '';
     const s1PnlLiveTitle = s1PnlEl ? s1PnlEl.title : '';
     const s1EqSharesText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
+    // Positions cells: Ticker, Shares, Price, Avg cost, Value, Today, P&L, Weight. A cell's main
+    // figure is in .pos-main when the other currency sits on a second line.
+    const posText = (c) => ((c.querySelector('.pos-main') || c).textContent || '').trim();
     const s1PosRow = () => window.document.querySelector('#portfolio-positions-body tr');
     const s1RowEdited = s1PosRow();
-    const s1RowEditedCells = s1RowEdited ? Array.from(s1RowEdited.cells).map((c) => c.textContent.trim()) : [];
+    const s1RowEditedCells = s1RowEdited ? Array.from(s1RowEdited.cells).map(posText) : [];
     const s1RowEditedUnsaved = Boolean(s1RowEdited && s1RowEdited.classList.contains('positions-row-unsaved'));
     if (s1NvdaShares) {
         s1NvdaShares.value = savedShares;
@@ -1751,7 +1754,7 @@ async function main() {
     const s1EqWacText = s1EqWithCash ? s1EqWithCash.textContent.trim() : '';
     const s1WacRowCells = () => {
         const r = window.document.querySelector('#portfolio-positions-body tr');
-        return r ? Array.from(r.cells).map((c) => c.textContent.trim()) : [];
+        return r ? Array.from(r.cells).map(posText) : [];
     };
     const s1WacRowFx = s1WacRowCells();
     // No EUR/USD rate at all (no live rate, no server wac_usd): € cost still follows the edit,
@@ -1782,7 +1785,7 @@ async function main() {
         assert(s1RowEditedCells[0].startsWith('NVDA') && s1RowEditedCells[0].includes('unsaved'), `ticker cell: ${s1RowEditedCells[0]}`);
         assert.strictEqual(s1RowEditedCells[1], '20', `shares: ${s1RowEditedCells[1]}`);
         assert.strictEqual(s1RowEditedCells[4], '$2,400.00', `value: ${s1RowEditedCells[4]}`);
-        assert.strictEqual(s1RowEditedCells[5], '▲ +$200.00 (+9.1%)', `P&L: ${s1RowEditedCells[5]}`);
+        assert.strictEqual(s1RowEditedCells[6], '▲ +$200.00 (+9.1%)', `P&L: ${s1RowEditedCells[6]}`);
         assert(s1RowEditedUnsaved, 'edited row not marked unsaved');
         assert.strictEqual(s1RowBackShares, '10', `revert shares: ${s1RowBackShares}`);
         assert(!s1RowBackUnsaved, 'reverted row still marked unsaved');
@@ -1808,7 +1811,7 @@ async function main() {
     });
     window.updatePortfolioTotals();
     const s1NewRows = Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
-        .map((r) => ({ cells: Array.from(r.cells).map((c) => c.textContent.trim()), unsaved: r.classList.contains('positions-row-unsaved') }));
+        .map((r) => ({ cells: Array.from(r.cells).map(posText), unsaved: r.classList.contains('positions-row-unsaved') }));
     // Before any analytics snapshot exists, editor holdings must not be shown as "new".
     window.eval('_lastQuantAnalytics = null;');
     window.updatePortfolioTotals();
@@ -1826,11 +1829,11 @@ async function main() {
         assert(zzzt.cells[0].startsWith('ZZZT') && zzzt.cells[0].includes('new') && zzzt.unsaved, `ZZZT ticker cell: ${JSON.stringify(zzzt)}`);
         assert.strictEqual(zzzt.cells[1], '4');
         assert.strictEqual(zzzt.cells[4], '$200.00', `ZZZT value: ${zzzt.cells[4]}`);
-        assert.strictEqual(zzzt.cells[5], '▲ +$24.00 (+13.6%)', `ZZZT P&L: ${zzzt.cells[5]}`);
+        assert.strictEqual(zzzt.cells[6], '▲ +$24.00 (+13.6%)', `ZZZT P&L: ${zzzt.cells[6]}`);
         // ZZZU: no live quote and no WAC — shown, but never valued.
         assert(zzzu.cells[0].startsWith('ZZZU') && zzzu.unsaved, `ZZZU row: ${JSON.stringify(zzzu)}`);
         assert.strictEqual(zzzu.cells[4], '—', `ZZZU value must be — : ${zzzu.cells[4]}`);
-        assert.strictEqual(zzzu.cells[5], '—', `ZZZU P&L must be — : ${zzzu.cells[5]}`);
+        assert.strictEqual(zzzu.cells[6], '—', `ZZZU P&L must be — : ${zzzu.cells[6]}`);
         assert(!s1NoSnapshotText.includes('new') && !s1NoSnapshotText.includes('ZZZT'), `rows synthesized before analytics loaded: ${s1NoSnapshotText}`);
     });
 
@@ -1865,9 +1868,9 @@ async function main() {
     // A keystroke that changes nothing must not rebuild the buttons (same DOM node survives).
     window.updatePortfolioTotals();
     const s1DelPlanNodeKept = window.document.querySelector('#cmd-strip-actions .cmd-plan-btn') === s1DelPlanNode;
-    // Weight column (index 6) is each row's share of the table's total value, so it follows edits.
+    // Weight column (index 7) is each row's share of the table's total value, so it follows edits.
     const s1Weights = () => Array.from(window.document.querySelectorAll('#portfolio-positions-body tr'))
-        .map((r) => (r.cells[6] ? r.cells[6].textContent.trim() : ''));
+        .map((r) => (r.cells[7] ? r.cells[7].textContent.trim() : ''));
     const s1WeightsBefore = s1Weights();
     const s1AaplShares = () => window.document.querySelectorAll('#portfolio-manager-body tr.portfolio-item-row [data-key="shares"]')[1];
     if (s1AaplShares()) {
@@ -1992,12 +1995,12 @@ async function main() {
         assert(!s1PnlWacBackTitle.includes('unsaved'), `stale unsaved note: ${s1PnlWacBackTitle}`);
     });
     check('Positions table € cost updates live while editing WAC (with or without EUR/USD)', () => {
-        assert.strictEqual(s1WacRowFx[2], '€50.00', `€ cost with FX: ${s1WacRowFx[2]}`);
-        assert.strictEqual(s1WacRowFx[5], '▲ +$650.00 (+118.2%)', `P&L with FX: ${s1WacRowFx[5]}`);
+        assert.strictEqual(s1WacRowFx[3], '€50.00', `€ cost with FX: ${s1WacRowFx[3]}`);
+        assert.strictEqual(s1WacRowFx[6], '▲ +$650.00 (+118.2%)', `P&L with FX: ${s1WacRowFx[6]}`);
         assert(s1WacRowFx[0].includes('unsaved'), `row not tagged unsaved: ${s1WacRowFx[0]}`);
-        assert.strictEqual(s1WacRowNoFx[2], '€50.00', `€ cost without FX: ${s1WacRowNoFx[2]}`);
-        assert.strictEqual(s1WacRowNoFx[5], '—', `P&L without FX must be — : ${s1WacRowNoFx[5]}`);
-        assert.strictEqual(s1WacRowBack[2], '—', `server row has no wac field, so restored € cost shows — : ${s1WacRowBack[2]}`);
+        assert.strictEqual(s1WacRowNoFx[3], '€50.00', `€ cost without FX: ${s1WacRowNoFx[3]}`);
+        assert.strictEqual(s1WacRowNoFx[6], '—', `P&L without FX must be — : ${s1WacRowNoFx[6]}`);
+        assert.strictEqual(s1WacRowBack[3], '—', `server row has no wac field, so restored € cost shows — : ${s1WacRowBack[3]}`);
     });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
         assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
@@ -2137,18 +2140,68 @@ async function main() {
         { ticker: 'ZZZ', shares: 5, wac: 42.0, price: null, market_value_usd: null, unrealized_pnl_usd: null, unrealized_pnl_pct: null },
     ]);
     const s3Rows = [...window.document.querySelectorAll('#portfolio-positions-body tr')];
-    const s3Cells = (i) => [...s3Rows[i].cells].map((c) => c.textContent.trim());
+    const s3Cells = (i) => [...s3Rows[i].cells].map(posText);
     const s3PortfolioBadge = window.document.getElementById('nav-badge-portfolio');
     check('Stage 3: Positions table shows shares, € cost, $ price/value, P&L and weight; unpriced rows show —', () => {
         assert.strictEqual(s3Rows.length, 2);
         const nvda = s3Cells(0);
-        assert.deepStrictEqual(nvda.slice(0, 5), ['NVDA', '10', '€100.00', '$120.50', '$1,205.00']);
-        assert(nvda[5].includes('▲ +$107.20') && nvda[5].includes('(+9.8%)'), `P&L cell: ${nvda[5]}`);
-        assert.strictEqual(nvda[6], '100.0%', 'weight uses priced holdings only');
+        assert.deepStrictEqual(nvda.slice(0, 5), ['NVDA', '10', '$120.50', '€100.00', '$1,205.00']);
+        assert(nvda[6].includes('▲ +$107.20') && nvda[6].includes('(+9.8%)'), `P&L cell: ${nvda[6]}`);
+        assert.strictEqual(nvda[7], '100.0%', 'weight uses priced holdings only');
         const zzz = s3Cells(1);
-        assert.deepStrictEqual(zzz.slice(3, 7), ['—', '—', '—', '—'], `unpriced row: ${zzz}`);
-        assert.strictEqual(zzz[2], '€42.00', 'EUR cost stays labelled as EUR');
+        assert.deepStrictEqual([zzz[2], ...zzz.slice(4, 8)], ['—', '—', '—', '—', '—'], `unpriced row: ${zzz}`);
+        assert.strictEqual(zzz[3], '€42.00', 'EUR cost stays labelled as EUR');
         assert(s3PortfolioBadge && !s3PortfolioBadge.hidden && s3PortfolioBadge.textContent === '2', 'Portfolio nav badge should count holdings');
+    });
+
+    // Euro lines, today's move, the totals footer and column sorting.
+    const ptSavedRate = window.eval('currentEurUsdRate');
+    window.eval('currentEurUsdRate = 1.1');
+    const ptCash = window.document.getElementById('cash-input-eur');
+    const ptCashSaved = ptCash ? ptCash.value : '';
+    if (ptCash) ptCash.value = '500';
+    const ptPositions = [
+        { ticker: 'AAA', shares: 10, wac: 100, price: 132, market_value_usd: 1320, market_value_eur: 1200,
+          unrealized_pnl_usd: 220, unrealized_pnl_pct: 20, cost_basis_usd: 1100, session_change_pct: 10 },
+        { ticker: 'BBB', shares: 5, wac: 200, price: 198, market_value_usd: 990, market_value_eur: 900,
+          unrealized_pnl_usd: -110, unrealized_pnl_pct: -10, cost_basis_usd: 1100, session_change_pct: -1 },
+    ];
+    window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
+    window.renderPositionsTable(ptPositions);
+    const ptRow = (sym) => window.document.querySelector(`#portfolio-positions-body tr[data-ticker="${sym}"]`);
+    const ptSub = (sym, i) => { const s = ptRow(sym).cells[i].querySelector('.pos-sub'); return s ? s.textContent.trim() : ''; };
+    const ptAaa = [3, 4, 5, 6].map((i) => [posText(ptRow('AAA').cells[i]), ptSub('AAA', i)]);
+    const ptFoot = [...window.document.querySelectorAll('#portfolio-positions-foot tr')]
+        .map((tr) => [...tr.cells].map((c) => c.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '));
+    const ptOrder = () => [...window.document.querySelectorAll('#portfolio-positions-body tr[data-ticker]')].map((r) => r.dataset.ticker).join(' ');
+    const ptSortBtn = (k) => window.document.querySelector(`#positions-table [data-pos-sort="${k}"]`);
+    ptSortBtn('today').click();
+    const ptTodayDesc = [ptOrder(), ptSortBtn('today').closest('th').getAttribute('aria-sort'), ptRow('AAA').getAttribute('draggable')];
+    ptSortBtn('today').click();
+    const ptTodayAsc = ptOrder();
+    ptSortBtn('today').click();
+    const ptOwnOrder = [ptOrder(), ptRow('AAA').getAttribute('draggable'), window.localStorage.getItem('gem_positions_sort')];
+    ptSortBtn('ticker').click();
+    const ptTickerFirst = window.eval('_posSort.dir');
+    window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
+    if (ptCash) ptCash.value = ptCashSaved;
+    window.eval(`currentEurUsdRate = ${JSON.stringify(ptSavedRate)}`);
+    check('Positions: € lines, Today, totals with cash, and sortable headings that return to your order', () => {
+        assert.deepStrictEqual(ptAaa, [
+            ['€100.00', '$110.00'],              // average cost, and in $ at the holding's rate (1320 / 1200)
+            ['$1,320.00', '€1,200.00'],          // value
+            ['▲ +10.00%', '+$120.00'],           // today: 1320 - 1320 / 1.10
+            ['▲ +$220.00 (+20.0%)', '+€200.00'], // P&L: €1200 - 10 x €100
+        ]);
+        assert.deepStrictEqual(ptFoot, [
+            'Holdings | $2,310.00€2,100.00 | ▲ +5.00%+$110.00 | ▲ +$110.00 (+5.0%)+€100.00 | 100%',
+            'Cash | $550.00€500.00',
+            'Total | $2,860.00€2,600.00',
+        ]);
+        assert.deepStrictEqual(ptTodayDesc, ['AAA BBB', 'descending', 'false'], 'sorted rows do not drag');
+        assert.strictEqual(ptTodayAsc, 'BBB AAA');
+        assert.deepStrictEqual(ptOwnOrder, ['AAA BBB', 'true', 'null']);
+        assert.strictEqual(ptTickerFirst, 'asc', 'Ticker sorts A to Z first');
     });
 
     // Drag to reorder: main table and positions share one saved order; sections never mix.
@@ -2185,17 +2238,33 @@ async function main() {
         assert.strictEqual(dragHidden, 'C HIDDEN A B', 'filtered-out tickers keep their places');
     });
 
-    // Quick-prompt chips wrap instead of scrolling: a no-wrap row with a hidden scrollbar left
-    // Risk Regime / Deep Dive / Review Log unreachable off the right edge of the 560px panel.
+    // Quick-prompt chips sit in the '+' composer popover and wrap cleanly; model selector lives in the composer.
     const qpBar = window.document.getElementById('quick-prompt-bar');
-    check('AI Council quick-prompt chips wrap so every chip (incl. Review Log) stays reachable', () => {
-        assert(qpBar, 'quick-prompt bar rendered');
+    const qpPopover = window.document.getElementById('quick-prompt-popover');
+    const plusBtn = window.document.getElementById('chat-plus-btn');
+    const modelSel = window.document.getElementById('model-selector');
+    const inputAreaEl = window.document.querySelector('.modern-input-area');
+    const chatHeaderEl = window.document.querySelector('.modern-chat-header');
+    let plusToggleWorked = false;
+    if (plusBtn && qpPopover) {
+        const closedInitially = qpPopover.hidden === true && plusBtn.getAttribute('aria-expanded') === 'false';
+        plusBtn.click();
+        const openedOnClick = qpPopover.hidden === false && plusBtn.getAttribute('aria-expanded') === 'true';
+        plusBtn.click();
+        const closedOnSecondClick = qpPopover.hidden === true && plusBtn.getAttribute('aria-expanded') === 'false';
+        plusToggleWorked = closedInitially && openedOnClick && closedOnSecondClick;
+    }
+    check('AI Council quick-prompt menu toggles from + and model selector lives in composer', () => {
+        assert(qpPopover && qpBar && qpPopover.contains(qpBar), 'quick-prompt bar mounted inside #quick-prompt-popover');
+        assert.strictEqual(plusToggleWorked, true, '+ button toggles quick-prompt popover cleanly');
         assert.strictEqual(qpBar.style.flexWrap, 'wrap', `flex-wrap: ${qpBar.style.flexWrap}`);
         assert.notStrictEqual(qpBar.style.overflowX, 'auto', 'no hidden horizontal scroller');
         const ids = [...qpBar.children].map((c) => c.id);
         for (const id of ['qp-news-scan', 'qp-analysis', 'qp-audit-portfolio', 'qp-risk', 'qp-review-log']) {
             assert(ids.includes(id), `missing chip ${id}: ${ids.join(',')}`);
         }
+        assert(modelSel && inputAreaEl && inputAreaEl.contains(modelSel), '#model-selector must be inside .modern-input-area');
+        assert(!chatHeaderEl || !chatHeaderEl.contains(modelSel), '#model-selector must not be in .modern-chat-header');
     });
 
     // Quant Terminal's "To dashboard": the link fills in the trade form and never submits it.
@@ -2237,7 +2306,7 @@ async function main() {
         assert.strictEqual(tjRows.length, 1, 'one recorded trade row');
         assert.deepStrictEqual(tjCells.slice(1, 7), ['Sell', 'NVDA', '4', '$132.00', '$120.00 (+10.00%)', '€6.00']);
         assert.strictEqual(tjRows[0].cells[7].querySelector('span').textContent, '▲ +€74.00');
-        assert(tjRows[0].cells[7].querySelector('.trade-fix-btn'), 'a sale offers Fix cost');
+        assert(tjRows[0].cells[7].querySelector('.trade-edit-btn'), 'a recorded trade offers Edit');
         assert.strictEqual(tjRows[0].getAttribute('title'), '<b>trim</b>', 'note is shown as text, not HTML');
         assert(!tjRows[0].querySelector('b'), 'note must not inject markup');
         // jsdom objects come from another realm, so compare by value.
@@ -2305,66 +2374,65 @@ async function main() {
         assert.deepStrictEqual(tjFlat, ['UMAC', 'AKAM']);
     });
 
-    // Fix cost: a sale booked against the wrong average cost is corrected from its history row.
-    const fxBuyId = 'b'.repeat(32);
-    const fxSellId = 'c'.repeat(32);
-    const fxTrades = [
-        { trade_id: fxSellId, ticker: 'AVEX', side: 'SELL', shares: '16', price_usd: '16.87', eurusd_rate: '1.0827',
-          executed_at_utc: '2026-12-03T15:50:46Z', shares_after: '94', wac_eur_before: '15.36', wac_eur_after: '15.36', realized_pnl_eur: '3.54' },
-        { trade_id: fxBuyId, ticker: 'AVEX', side: 'BUY', shares: '110', price_usd: '15.36', eurusd_rate: '1.0859',
-          executed_at_utc: '2026-12-02T15:01:00Z', shares_after: '110', wac_eur_after: '14.1449' },
+    // Edit trade: both buys and sells can be edited inline (price, shares, avg cost on sells, preview, validation).
+    const edBuyId = 'b'.repeat(32);
+    const edSellId = 'c'.repeat(32);
+    const edTrades = [
+        { trade_id: edSellId, ticker: 'AVEX', side: 'SELL', shares: '16', price_usd: '16.87', eurusd_rate: '1.0827',
+          executed_at_utc: '2026-12-03T15:50:46Z', shares_after: '94', wac_eur_before: '15.36', wac_eur_after: '15.36',
+          cash_eur_before: '100.00', cash_eur_after: '349.30', realized_pnl_eur: '3.54' },
+        { trade_id: edBuyId, ticker: 'AVEX', side: 'BUY', shares: '110', price_usd: '15.36', eurusd_rate: '1.0859',
+          executed_at_utc: '2026-12-02T15:01:00Z', shares_after: '110', wac_eur_after: '14.1449',
+          cash_eur_before: '1656.00', cash_eur_after: '100.00' },
     ];
-    window.renderTrades(fxTrades);
-    const fxButtons = [...window.document.querySelectorAll('#trades-body .trade-fix-btn')].map((b) => b.dataset.trade);
-    window.document.querySelector(`.trade-fix-btn[data-trade="${fxSellId}"]`).click();
-    const fxForm = () => window.document.querySelector('#trades-body .trade-fix-form');
-    const fxOpened = Boolean(fxForm());
-    const fxPrefill = fxForm().querySelector('.trade-fix-wac').value;
-    const fxWac = fxForm().querySelector('.trade-fix-wac');
-    fxWac.value = '14,1449';
-    fxWac.dispatchEvent(new window.Event('input', { bubbles: true }));
-    const fxPreview = fxForm().querySelector('.trade-fix-preview').textContent;
-    fxForm().querySelector('.trade-fix-update-holding').checked = true;
-    const fxPosts = [];
-    const fxFetch = window.fetch;
+    window.renderTrades(edTrades);
+    const edButtons = [...window.document.querySelectorAll('#trades-body .trade-edit-btn')].map((b) => b.dataset.trade);
+    window.document.querySelector(`.trade-edit-btn[data-trade="${edSellId}"]`).click();
+    const edForm = () => window.document.querySelector('#trades-body .trade-edit-form');
+    const edOpened = Boolean(edForm());
+    const edPrefillPrice = edForm().querySelector('.trade-edit-price').value;
+    const edWac = edForm().querySelector('.trade-edit-wac');
+    edWac.value = '14,1449';
+    edWac.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const edPreview = edForm().querySelector('.trade-edit-preview').textContent;
+    const edPuts = [];
+    const edFetch = window.fetch;
     window.fetch = async (url, opts = {}) => {
-        if (String(url).includes('/correct_cost')) {
-            fxPosts.push({ url: String(url), body: JSON.parse(opts.body) });
+        if (opts.method === 'PUT' && String(url).includes(`/trades/${edSellId}`)) {
+            edPuts.push({ url: String(url), body: JSON.parse(opts.body) });
             return { ok: true, status: 200, json: async () => ({
-                status: 'success', holding_updated: true,
-                trade: { ...fxTrades[0], wac_eur_before: '14.1449', wac_eur_after: '14.1449', realized_pnl_eur: '22.98' },
+                status: 'success', holding_updated: true, cash_updated: false,
+                trade: { ...edTrades[0], wac_eur_before: '14.1449', wac_eur_after: '14.1449', realized_pnl_eur: '22.98' },
             }) };
         }
-        return fxFetch(url, opts);
+        return edFetch(url, opts);
     };
-    fxForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    edForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 50));
-    window.fetch = fxFetch;
-    const fxFeedback = window.document.getElementById('trade-feedback').textContent;
-    const fxClosed = !fxForm();
-    window.renderTrades(fxTrades);
-    window.document.querySelector(`.trade-fix-btn[data-trade="${fxSellId}"]`).click();
-    fxForm().querySelector('.trade-fix-wac').value = '14.12345';
-    fxForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    window.fetch = edFetch;
+    const edFeedback = window.document.getElementById('trade-feedback').textContent;
+    const edClosed = !edForm();
+    window.renderTrades(edTrades);
+    window.document.querySelector(`.trade-edit-btn[data-trade="${edSellId}"]`).click();
+    edForm().querySelector('.trade-edit-price').value = '16.12345';
+    edForm().dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 0));
-    const fxBadMsg = fxForm().querySelector('.trade-fix-msg').textContent;
-    fxForm().querySelector('.trade-fix-cancel').click();
-    const fxCancelled = !fxForm();
-    window.renderTrades([{ ...fxTrades[0], trade_id: 'd'.repeat(32), executed_at_utc: '2026-12-01T10:00:00Z' }, fxTrades[0]]);
-    window.document.querySelector(`.trade-fix-btn[data-trade="${'d'.repeat(32)}"]`).click();
-    const fxOlderHasHoldingOpt = Boolean(fxForm().querySelector('.trade-fix-update-holding'));
-    fxForm().querySelector('.trade-fix-cancel').click();
-    check('Trade history: Fix cost corrects a sale\'s average cost (preview, holding option, validation)', () => {
-        assert.deepStrictEqual(fxButtons, [fxSellId], 'only sales offer Fix cost');
-        assert(fxOpened, 'the correction form opens under the sale');
-        assert.strictEqual(fxPrefill, '15.36');
-        assert.strictEqual(fxPreview, 'Realized P&L: ▲ +€3.54 → ▲ +€22.98');
-        assert.deepStrictEqual(fxPosts, [{ url: `/api/trades/${fxSellId}/correct_cost`, body: { wac_eur: '14.1449', update_holding: true } }]);
-        assert(/Corrected: AVEX sale now uses an average cost of €14\.1449, realized P&L ▲ \+€22\.98\. Your AVEX holding's average cost is now €14\.1449\./.test(fxFeedback), fxFeedback);
-        assert(fxClosed, 'the form closes after saving');
-        assert(/up to 4 decimal places/.test(fxBadMsg), fxBadMsg);
-        assert(fxCancelled, 'Cancel closes the form');
-        assert.strictEqual(fxOlderHasHoldingOpt, false, 'an older sale cannot update the holding');
+    const edBadMsg = edForm().querySelector('.trade-edit-msg').textContent;
+    edForm().querySelector('.trade-edit-cancel').click();
+    const edCancelled = !edForm();
+    check('Trade history: Edit updates buys and sells inline (preview, PUT payload, validation)', () => {
+        assert.deepStrictEqual(edButtons, [edSellId, edBuyId], 'both sells and buys offer Edit');
+        assert(edOpened, 'the edit form opens under the trade');
+        assert.strictEqual(edPrefillPrice, '16.87');
+        assert(/Realized P&L: ▲ \+€3\.54 → ▲ \+€22\.98/.test(edPreview), edPreview);
+        assert.strictEqual(edPuts.length, 1);
+        assert.strictEqual(edPuts[0].url, `/api/trades/${edSellId}`);
+        assert.strictEqual(edPuts[0].body.wac_eur_before, '14.1449');
+        assert.strictEqual(edPuts[0].body.apply_to_portfolio, true);
+        assert(/Updated: Sell 16 AVEX @ \$16\.87/.test(edFeedback), edFeedback);
+        assert(edClosed, 'the form closes after saving');
+        assert(/up to 4 decimals/.test(edBadMsg), edBadMsg);
+        assert(edCancelled, 'Cancel closes the form');
     });
     window.renderTrades(API['/api/trades'].trades);
 
@@ -2453,16 +2521,16 @@ async function main() {
     const ahSnapshot = JSON.stringify(ahPositions);
     window.refreshCommandStripTotals(ahPositions, true);
     const ahRows = [...window.document.querySelectorAll('#portfolio-positions-body tr')];
-    const ahCells = (i) => [...ahRows[i].cells].map((c) => c.textContent.trim());
+    const ahCells = (i) => [...ahRows[i].cells].map(posText);
     check('After hours: holdings are valued at the last close with a "close" tag; input is not mutated', () => {
         assert.strictEqual(ahRows.length, 2);
         const nvda = ahCells(0);
-        assert.strictEqual(nvda[3], '$120.50close', `price cell: ${nvda[3]}`);
+        assert.strictEqual(nvda[2], '$120.50close', `price cell: ${nvda[2]}`);
         assert.strictEqual(nvda[4], '$1,205.00');
-        assert(nvda[5].includes('▲ +$105.00'), `P&L cell: ${nvda[5]}`);
+        assert(nvda[6].includes('▲ +$105.00'), `P&L cell: ${nvda[6]}`);
         const tag = ahRows[0].querySelector('.positions-basis-tag');
         assert(tag && /last regular-session close/.test(tag.getAttribute('title')), 'basis tag explains the price');
-        assert.deepStrictEqual(ahCells(1).slice(3, 5), ['—', '—'], 'no valuation stays unpriced');
+        assert.deepStrictEqual([ahCells(1)[2], ahCells(1)[4]], ['—', '—'], 'no valuation stays unpriced');
         assert.strictEqual(JSON.stringify(ahPositions), ahSnapshot, 'analytics positions must not be mutated');
         assert.strictEqual(window.document.getElementById('nav-badge-portfolio').textContent, '2');
     });
@@ -2699,8 +2767,7 @@ async function main() {
         assert(headerCssMatch && Number(headerCssMatch[1]) >= 200, 'header.glass-panel needs an explicit z-index >= 200');
         assert(chatWinCtrls && chatWinCtrls.contains(s4Expand) && chatWinCtrls.contains(window.document.getElementById('chat-close-btn')),
             'Expand and Close buttons should live in .modern-header-window-controls inside .modern-header-top');
-        assert(chatActionRow && !chatActionRow.contains(s4Expand) && !chatActionRow.contains(window.document.getElementById('chat-close-btn')),
-            'Expand and Close buttons should not wrap inside .modern-header-right');
+        assert(!chatActionRow, 'AI Council header should stay single-row without .modern-header-right');
     });
 
     window.eval(`_lastQuantAnalytics = Object.assign({}, _lastQuantAnalytics, { colab_vol_surface: { loaded: true, stale: true, tickers: {

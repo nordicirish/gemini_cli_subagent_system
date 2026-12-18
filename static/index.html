@@ -7,8 +7,8 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.14">
-    <link rel="stylesheet" href="modern_ui.css?v=18.71">
+    <link rel="stylesheet" href="styles.css?v=19.15">
+    <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -341,7 +341,7 @@
                                 </svg>
                                 Positions &amp; holdings
                             </h3>
-                            <span class="card-hint">Value &amp; P&amp;L in USD · average cost in EUR</span>
+                            <span class="card-hint">$ with € below · click a heading to sort</span>
                         </div>
                         <button type="button" id="edit-holdings-toggle-btn" class="glow-btn outline mini"
                             aria-expanded="false" aria-controls="holdings-editor-panel">Edit holdings</button>
@@ -350,19 +350,21 @@
                         <table class="positions-table" id="positions-table">
                             <thead>
                                 <tr>
-                                    <th>Ticker</th>
-                                    <th class="num">Shares</th>
-                                    <th class="num" title="Your weighted average cost per share, in EUR">Avg cost (€)</th>
-                                    <th class="num">Price ($)</th>
-                                    <th class="num">Value ($)</th>
-                                    <th class="num">Unrealized P&amp;L</th>
-                                    <th class="num" title="Share of the value of your priced holdings">Weight</th>
+                                    <th aria-sort="none"><button type="button" class="pos-sort-btn" data-pos-sort="ticker">Ticker</button></th>
+                                    <th class="num" aria-sort="none"><button type="button" class="pos-sort-btn" data-pos-sort="shares">Shares</button></th>
+                                    <th class="num" aria-sort="none"><button type="button" class="pos-sort-btn" data-pos-sort="price">Price ($)</button></th>
+                                    <th class="num" aria-sort="none" title="Your weighted average cost per share in EUR; below it in USD at today's EUR/USD rate"><button type="button" class="pos-sort-btn" data-pos-sort="wac">Avg cost (€)</button></th>
+                                    <th class="num" aria-sort="none"><button type="button" class="pos-sort-btn" data-pos-sort="value">Value</button></th>
+                                    <th class="num" aria-sort="none" title="Today's move: % change since the last close; below it, the change in value"><button type="button" class="pos-sort-btn" data-pos-sort="today">Today</button></th>
+                                    <th class="num" aria-sort="none" title="Unrealized P&amp;L in USD (%); below it in EUR against your EUR average cost"><button type="button" class="pos-sort-btn" data-pos-sort="pnl">Unrealized P&amp;L</button></th>
+                                    <th class="num" aria-sort="none" title="Share of the value of your priced holdings"><button type="button" class="pos-sort-btn" data-pos-sort="weight">Weight</button></th>
                                     <th><span class="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
                             <tbody id="portfolio-positions-body">
-                                <tr><td colspan="8" class="empty-msg">Loading positions…</td></tr>
+                                <tr><td colspan="9" class="empty-msg">Loading positions…</td></tr>
                             </tbody>
+                            <tfoot id="portfolio-positions-foot"></tfoot>
                         </table>
                     </div>
                     <!-- Collapsible inline holdings & cash editor (no duplicate card) -->
@@ -892,103 +894,107 @@
     <div class="modern-chat-overlay" id="chat-window" role="dialog" aria-modal="false" aria-labelledby="chat-window-title">
         <div class="modern-chat-panel">
             <div class="modern-chat-header">
+                <input type="checkbox" id="paid-tiers-toggle" hidden>
+                <input type="checkbox" id="gemini-subscription-toggle" checked hidden>
+                <span id="context-caching-toggle-container" hidden><input type="checkbox"
+                        id="context-caching-toggle" checked></span>
                 <div class="modern-header-top">
                     <div class="modern-header-left">
                         <div class="modern-logo-box" aria-hidden="true">
-                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
                                 <path d="M8 2V14M3 5.5H13M4.5 5.5L3 9.5H6L4.5 5.5ZM11.5 5.5L10 9.5H13L11.5 5.5Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>
                         </div>
                         <h2 class="modern-header-title" id="chat-window-title">AI Council</h2>
                     </div>
                     <div class="modern-header-window-controls">
-                        <button id="history-chat-btn" type="button" class="chat-header-pill"
-                            title="History">Sessions</button>
-                        <button type="button" id="chat-expand-btn" class="chat-header-pill" aria-pressed="false"
-                            title="Expand to a full-screen reading view">Expand</button>
-                        <button class="modern-ctrl-btn" type="button" id="chat-close-btn" aria-label="Close AI Council">×</button>
-                    </div>
-                </div>
-                <div class="modern-header-right">
-                    <input type="checkbox" id="paid-tiers-toggle" hidden>
-                    <input type="checkbox" id="gemini-subscription-toggle" checked hidden>
-                    <span id="context-caching-toggle-container" hidden><input type="checkbox"
-                            id="context-caching-toggle" checked></span>
-
-                    <!-- Model selector -->
-                    <select id="model-selector" class="chat-model-select" autocomplete="off">
-                        <option value="">Loading models...</option>
-                    </select>
-
-                    <!-- Settings gear popover -->
-                    <div class="chat-settings-wrap">
-                        <button id="settings-gear-btn" class="chat-gear-btn" type="button" title="Settings" aria-label="Council settings">
+                        <button id="update-analysis-btn" type="button" class="chat-header-pill primary"
+                            title="Run fresh Council market &amp; portfolio analysis">Update</button>
+                        <button id="new-chat-btn" type="button" class="chat-header-pill"
+                            title="New conversation">+ New</button>
+                        <button id="history-chat-btn" type="button" class="modern-ctrl-btn"
+                            aria-label="Archived sessions" title="Sessions">
                             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
-                                <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                                <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/>
+                                <path d="M8 4.8V8.2L10.4 9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>
                         </button>
+                        <!-- Settings gear popover -->
+                        <div class="chat-settings-wrap">
+                            <button id="settings-gear-btn" class="chat-gear-btn" type="button" title="Settings" aria-label="Council settings">
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
+                                    <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                                </svg>
+                            </button>
 
-                        <div id="settings-popover" class="settings-popover">
+                            <div id="settings-popover" class="settings-popover">
 
-                            <!-- Plan banner (shown when subscription active) -->
-                            <div id="settings-plan-banner" class="settings-plan-banner">
-                                <span class="settings-plan-icon">✅</span>
-                                <div>
-                                    <div class="settings-plan-title">GEMINI PLAN ACTIVE</div>
-                                    <div class="settings-plan-sub">Pro models &amp; caching auto-managed</div>
-                                </div>
-                            </div>
-
-                            <!-- Account section -->
-                            <div class="settings-section-label">Account</div>
-                            <div class="settings-row">
-                                <div>
-                                    <div class="settings-item-title">Gemini Plan</div>
-                                    <div class="settings-item-sub">Pro models, higher limits, auto-caching</div>
-                                </div>
-                                <div id="settings-sub-toggle" class="settings-switch" role="switch" tabindex="0"
-                                    aria-checked="true" aria-label="Gemini Plan"
-                                    onclick="window.chatUI&&window.chatUI.toggleSettingsSub()">
-                                    <div id="settings-sub-knob" class="settings-switch-knob"></div>
-                                </div>
-                            </div>
-
-                            <div class="settings-divider"></div>
-
-                            <!-- Display section -->
-                            <div class="settings-section-label">Display</div>
-                            <div class="settings-row compact">
-                                <div class="settings-item-title">Text Size</div>
-                                <div class="settings-size-actions">
-                                    <button type="button" class="settings-size-btn" onclick="adjustChatSize(-1)">A−</button>
-                                    <button type="button" class="settings-size-btn" onclick="adjustChatSize(1)">A+</button>
-                                </div>
-                            </div>
-
-                            <!-- Advanced section (hidden for plan users) -->
-                            <div id="settings-advanced-section">
-                                <div class="settings-divider"></div>
-                                <div class="settings-section-label">Advanced</div>
-                                <div class="settings-row last">
+                                <!-- Plan banner (shown when subscription active) -->
+                                <div id="settings-plan-banner" class="settings-plan-banner">
+                                    <span class="settings-plan-icon">✅</span>
                                     <div>
-                                        <div class="settings-item-title">Include Paid Models</div>
-                                        <div class="settings-item-sub">Show Pro/Preview tiers in selector</div>
+                                        <div class="settings-plan-title">GEMINI PLAN ACTIVE</div>
+                                        <div class="settings-plan-sub">Pro models &amp; caching auto-managed</div>
                                     </div>
-                                    <div id="settings-paid-toggle" class="settings-switch off" role="switch" tabindex="0"
-                                        aria-checked="false" aria-label="Include paid models"
-                                        onclick="window.chatUI&&window.chatUI.toggleSettingsPaid()">
-                                        <div id="settings-paid-knob" class="settings-switch-knob"></div>
+                                </div>
+
+                                <!-- Account section -->
+                                <div class="settings-section-label">Account</div>
+                                <div class="settings-row">
+                                    <div>
+                                        <div class="settings-item-title">Gemini Plan</div>
+                                        <div class="settings-item-sub">Pro models, higher limits, auto-caching</div>
+                                    </div>
+                                    <div id="settings-sub-toggle" class="settings-switch" role="switch" tabindex="0"
+                                        aria-checked="true" aria-label="Gemini Plan"
+                                        onclick="window.chatUI&&window.chatUI.toggleSettingsSub()">
+                                        <div id="settings-sub-knob" class="settings-switch-knob"></div>
+                                    </div>
+                                </div>
+
+                                <div class="settings-divider"></div>
+
+                                <!-- Display section -->
+                                <div class="settings-section-label">Display</div>
+                                <div class="settings-row compact">
+                                    <div class="settings-item-title">Text Size</div>
+                                    <div class="settings-size-actions">
+                                        <button type="button" class="settings-size-btn" onclick="adjustChatSize(-1)">A−</button>
+                                        <button type="button" class="settings-size-btn" onclick="adjustChatSize(1)">A+</button>
+                                    </div>
+                                </div>
+
+                                <!-- Advanced section (hidden for plan users) -->
+                                <div id="settings-advanced-section">
+                                    <div class="settings-divider"></div>
+                                    <div class="settings-section-label">Advanced</div>
+                                    <div class="settings-row last">
+                                        <div>
+                                            <div class="settings-item-title">Include Paid Models</div>
+                                            <div class="settings-item-sub">Show Pro/Preview tiers in selector</div>
+                                        </div>
+                                        <div id="settings-paid-toggle" class="settings-switch off" role="switch" tabindex="0"
+                                            aria-checked="false" aria-label="Include paid models"
+                                            onclick="window.chatUI&&window.chatUI.toggleSettingsPaid()">
+                                            <div id="settings-paid-knob" class="settings-switch-knob"></div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                         </div>
+                        <button type="button" id="chat-expand-btn" class="modern-ctrl-btn" aria-pressed="false"
+                            aria-label="Expand to full-screen reading view" title="Expand to full-screen reading view">
+                            <svg class="expand-icon-enter" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M9.5 2.5H13.5V6.5M6.5 13.5H2.5V9.5M13.5 2.5L9.2 6.8M2.5 13.5L6.8 9.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </button>
+                        <button class="modern-ctrl-btn" type="button" id="chat-close-btn" aria-label="Close AI Council" title="Close">
+                            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                            </svg>
+                        </button>
                     </div>
-
-                    <button id="update-analysis-btn" type="button" class="chat-header-pill primary"
-                        title="Run fresh Council market &amp; portfolio analysis">Update</button>
-                    <button id="new-chat-btn" type="button" class="chat-header-pill"
-                        title="New Conversation">+ New</button>
                 </div>
             </div>
 
@@ -997,20 +1003,49 @@
                 </div>
             </div>
 
+            <div id="chat-status-indicator" class="chat-status-indicator is-idle" aria-live="polite">Status: Ready</div>
             <div class="modern-input-area">
-                <textarea id="chat-input" placeholder="Ask Gemini..." rows="1"></textarea>
+                <div id="quick-prompt-popover" class="quick-prompt-popover" role="menu" aria-label="Council quick prompts" hidden></div>
+                <textarea id="chat-input" placeholder="Ask the Council..." rows="1"></textarea>
                 <div class="modern-input-footer">
-                    <div class="modern-input-tools">
-                        <span id="chat-status-indicator" class="chat-status-indicator">Status: Ready</span>
+                    <div class="composer-left-tools">
+                        <button type="button" id="chat-plus-btn" class="composer-icon-btn"
+                            aria-expanded="false" aria-controls="quick-prompt-popover"
+                            aria-label="Council quick prompts" title="Quick prompts (News Scan, Audit, Regime…)">
+                            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                            </svg>
+                        </button>
+                        <div class="composer-model-wrap">
+                            <svg class="composer-model-sparkle" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M8 1.5L9.65 6.35L14.5 8L9.65 9.65L8 14.5L6.35 9.65L1.5 8L6.35 6.35L8 1.5Z" fill="currentColor"/>
+                            </svg>
+                            <select id="model-selector" class="chat-model-select" autocomplete="off" aria-label="AI model">
+                                <option value="">Loading models...</option>
+                            </select>
+                            <svg class="composer-model-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="composer-right-tools">
                         <button type="button" id="toggle-quick-mode-btn" class="chat-ctx-toggle-btn"
                             aria-pressed="false"
-                            title="Quick Check: single-pass Orchestrator + deterministic engines (skips full multi-agent debate)">⚡ Quick: OFF</button>
+                            title="Quick Check: single-pass Orchestrator + deterministic engines (skips full multi-agent debate)">⚡ Quick</button>
                         <button type="button" id="toggle-intraday-ctx-btn" class="chat-ctx-toggle-btn"
                             aria-pressed="false"
-                            title="Attach compact 1m intraday structure telemetry to next Council prompt">📈 1m Context: OFF</button>
+                            title="Attach compact 1m intraday structure telemetry to next Council prompt">1m</button>
+                        <button class="modern-send-btn chat-action-btn" type="button" id="send-chat-btn" aria-label="Send message" title="Send (Enter)">
+                            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path d="M3.5 8H12.5M8.5 3.5L13 8L8.5 12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </button>
+                        <button class="modern-stop-btn chat-action-btn" type="button" id="stop-chat-btn" aria-label="Stop generation" title="Stop generation">
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                <rect x="2" y="2" width="8" height="8" rx="1.5" fill="currentColor"/>
+                            </svg>
+                        </button>
                     </div>
-                    <button class="modern-send-btn chat-action-btn" type="button" id="send-chat-btn">Send</button>
-                    <button class="modern-stop-btn chat-action-btn" type="button" id="stop-chat-btn">Stop</button>
                 </div>
             </div>
         </div>
@@ -1076,9 +1111,9 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.77"></script>
-    <script src="app.js?v=19.43"></script>
-    <script src="modern_ui.js?v=18.84"></script>
+    <script src="portfolio.js?v=18.79"></script>
+    <script src="app.js?v=19.44"></script>
+    <script src="modern_ui.js?v=18.85"></script>
 </body>
 
 </html>
