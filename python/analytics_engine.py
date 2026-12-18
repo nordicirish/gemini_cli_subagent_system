@@ -565,6 +565,13 @@ def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, boo
     }
 
 
+# ENH_258 double-top confirmation parameters (Peak 1 -> pullback valley -> Peak 2 retest)
+DOUBLE_TOP_MIN_SEPARATION_SEC = 15 * 60  # 15 minutes between Peak 1 and Peak 2
+DOUBLE_TOP_MIN_PULLBACK_PCT = 1.5        # >= 1.5% pullback below Peak 1 required
+DOUBLE_TOP_RETEST_FLOOR = 0.995          # Peak 2 within 0.5% below Peak 1
+DOUBLE_TOP_BREAKOUT_BUFFER = 1.005       # > 0.5% above Peak 1 resets to a fresh high
+
+
 class AnalyticsEngine:
     """Stateful intraday tracker & deterministic rule/sizer evaluator."""
 
@@ -610,6 +617,11 @@ class AnalyticsEngine:
                         "rsi_overbought_minutes": 0.0,
                         "rvol_window": [],
                         "rvol_decelerating_3x": False,
+                        "dt_peak_price": None,
+                        "dt_peak_ts": None,
+                        "dt_valley_price": None,
+                        "dt_pullback_confirmed": False,
+                        "double_top_retest": False,
                     },
                 )
 
@@ -647,6 +659,45 @@ class AnalyticsEngine:
                     else:
                         st["rvol_decelerating_3x"] = False
 
+                # ENH_258: Genuine double-top state machine (Peak 1 -> >=1.5% pullback -> Peak 2 after >=15m)
+                price = _safe_float(row.get("price"))
+                fib = row.get("fib_forecast") if isinstance(row.get("fib_forecast"), dict) else {}
+                hod = _safe_float(fib.get("pB")) or 0.0
+                if status_upper == "OPEN" and price is not None and price > 0:
+                    peak = st.get("dt_peak_price")
+                    if peak is None or peak <= 0:
+                        init_peak = max(price, hod) if hod > 0 else price
+                        st["dt_peak_price"] = init_peak
+                        st["dt_peak_ts"] = now_ts
+                        st["dt_valley_price"] = price
+                        st["dt_pullback_confirmed"] = price <= init_peak * (1.0 - DOUBLE_TOP_MIN_PULLBACK_PCT / 100.0)
+                        st["double_top_retest"] = False
+                    else:
+                        pullback_confirmed = bool(st.get("dt_pullback_confirmed", False))
+                        # Breakout above Peak 1 (>+0.5%) or new high before any pullback resets Peak 1
+                        if price > peak * DOUBLE_TOP_BREAKOUT_BUFFER or (not pullback_confirmed and price > peak):
+                            st["dt_peak_price"] = max(price, hod) if hod > 0 else price
+                            st["dt_peak_ts"] = now_ts
+                            st["dt_valley_price"] = price
+                            st["dt_pullback_confirmed"] = False
+                            st["double_top_retest"] = False
+                        else:
+                            valley = st.get("dt_valley_price")
+                            if valley is None or price < valley:
+                                st["dt_valley_price"] = price
+                                valley = price
+                            if valley <= peak * (1.0 - DOUBLE_TOP_MIN_PULLBACK_PCT / 100.0):
+                                st["dt_pullback_confirmed"] = True
+                                pullback_confirmed = True
+                            elapsed = now_ts - float(st.get("dt_peak_ts") or now_ts)
+                            st["double_top_retest"] = (
+                                pullback_confirmed
+                                and elapsed >= DOUBLE_TOP_MIN_SEPARATION_SEC
+                                and (peak * DOUBLE_TOP_RETEST_FLOOR <= price <= peak * DOUBLE_TOP_BREAKOUT_BUFFER)
+                            )
+                else:
+                    st["double_top_retest"] = False
+
     def _get_tracker_snapshot(self, sym: str) -> Dict[str, Any]:
         with self._lock:
             st = self._ticker_state.get(sym, {})
@@ -655,6 +706,9 @@ class AnalyticsEngine:
                 "gamma_flicker_overbought": bool(st.get("gamma_flicker_overbought", False)),
                 "rsi_overbought_minutes": round(float(st.get("rsi_overbought_minutes", 0.0)), 1),
                 "rvol_decelerating_3x": bool(st.get("rvol_decelerating_3x", False)),
+                "double_top_retest": bool(st.get("double_top_retest", False)),
+                "dt_peak_price": st.get("dt_peak_price"),
+                "dt_valley_price": st.get("dt_valley_price"),
             }
 
     @staticmethod
@@ -802,13 +856,20 @@ class AnalyticsEngine:
                     "detail": f"Midday sub-VWAP ({dist_vwap:.2f}%) with contracting volume (rVol {rvol:.2f}x < 0.80).",
                 })
 
-            if hod > 0 and price >= hod * 0.995 and (rvol < 1.0 or tracker.get("rvol_decelerating_3x")):
+            if tracker.get("double_top_retest") and (rvol < 1.0 or tracker.get("rvol_decelerating_3x")):
+                dt_peak = _safe_float(tracker.get("dt_peak_price")) or hod
+                dt_valley = _safe_float(tracker.get("dt_valley_price"))
+                valley_note = (
+                    f"; valley ${dt_valley:.2f}, {((dt_valley - dt_peak) / dt_peak) * 100.0:.1f}%"
+                    if dt_peak and dt_valley is not None and dt_peak > 0
+                    else ""
+                )
                 mandates.append({
                     "rule_id": "ENH_258",
                     "action": "MANDATORY_10_15PCT_DOUBLE_TOP_TRIM",
                     "trim_pct": 15,
                     "severity": "warning",
-                    "detail": f"Within 0.5% of HOD (${hod:.2f}) with weak/decelerating rVol ({rvol:.2f}x).",
+                    "detail": f"Double-top retest within 0.5% of Peak 1 (${dt_peak:.2f}{valley_note}) with weak/decelerating rVol ({rvol:.2f}x).",
                 })
 
         if tracker.get("rsi_overbought_minutes", 0.0) >= 240.0:

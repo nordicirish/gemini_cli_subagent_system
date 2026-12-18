@@ -341,6 +341,36 @@ class TestDeterministicMandatesAndTrackers(unittest.TestCase):
         self.assertEqual(stale_out["positions"][0]["triggered_mandates"], [])
         self.assertEqual(stale_out["positions"][0]["tranches"], {})
 
+    def test_enh_258_requires_genuine_double_top_pullback_and_separation(self):
+        t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)
+
+        def _eval_at(price, hod, rvol, dt):
+            tick = _tick("UMAC", price, rvol=rvol)
+            tick["fib_forecast"] = {"pB": hod}
+            self.engine.record_tick([tick], "OPEN", ny_dt=dt)
+            out = self.engine.evaluate({"status": "OPEN", "tickers": [tick]}, ssot=self.ssot, fx_info=self.fx, ny_dt=dt)
+            return {m["rule_id"] for m in out["positions"][0]["triggered_mandates"]}
+
+        # 1. Steady climb / fresh HOD on low rVol must NOT fire ENH_258
+        self.assertNotIn("ENH_258", _eval_at(10.00, 10.00, 0.82, t0))
+        self.assertNotIn("ENH_258", _eval_at(10.20, 10.20, 0.82, t0 + timedelta(minutes=20)))
+
+        # 2. Shallow dip (<1.5%) and return to HOD after >=15m must NOT fire
+        self.assertNotIn("ENH_258", _eval_at(10.10, 10.20, 0.82, t0 + timedelta(minutes=30)))  # -0.98%
+        self.assertNotIn("ENH_258", _eval_at(10.18, 10.20, 0.82, t0 + timedelta(minutes=40)))
+
+        # 3. Genuine >=1.5% pullback, but retest <15m after Peak 1 must NOT fire
+        self.engine = AnalyticsEngine()
+        self.assertNotIn("ENH_258", _eval_at(10.00, 10.00, 0.82, t0))
+        self.assertNotIn("ENH_258", _eval_at(9.80, 10.00, 0.82, t0 + timedelta(minutes=5)))   # -2.0% valley
+        self.assertNotIn("ENH_258", _eval_at(9.97, 10.00, 0.82, t0 + timedelta(minutes=10)))  # only 10m
+
+        # 4. Retest within 0.5% of Peak 1 after >=15m with rVol < 1.0 FIRES ENH_258
+        self.assertIn("ENH_258", _eval_at(9.97, 10.00, 0.82, t0 + timedelta(minutes=16)))
+
+        # 5. Breakout >+0.5% above Peak 1 resets pattern -> ENH_258 clears
+        self.assertNotIn("ENH_258", _eval_at(10.10, 10.10, 0.82, t0 + timedelta(minutes=18)))
+
 
 class TestAnalyticsApiRoute(unittest.TestCase):
     def test_analytics_http_route_returns_expected_contract(self):
