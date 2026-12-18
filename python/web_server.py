@@ -107,7 +107,14 @@ try:
     from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
     from portfolio_risk import compute_portfolio_risk
-    from decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
+    from decision_backtester import (
+        backtest_alert_log,
+        backtest_decision_log,
+        extract_agreement_basis,
+        extract_agreement_score,
+        extract_chat_recommendations,
+        infer_alert_action,
+    )
     from improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -125,7 +132,14 @@ except ImportError:
     from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
     from python.portfolio_risk import compute_portfolio_risk
-    from python.decision_backtester import backtest_decision_log, extract_chat_recommendations, extract_agreement_score, extract_agreement_basis
+    from python.decision_backtester import (
+        backtest_alert_log,
+        backtest_decision_log,
+        extract_agreement_basis,
+        extract_agreement_score,
+        extract_chat_recommendations,
+        infer_alert_action,
+    )
     from python.improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
@@ -661,6 +675,66 @@ def _log_chat_recommendations(
     if logged:
         framework.log(f"[System] Logged {logged} per-ticker recommendation(s) to decision_log for backtesting.")
     return logged
+
+
+def _log_alert_event(event: Dict[str, Any]) -> bool:
+    """Persists a fired AlertMonitor event into decision_log for false-alarm backtesting.
+
+    Omits `agreement_score_sa` so Council `backtest_decision_log()` metrics stay isolated
+    (Amendment A-4), while `backtest_alert_log()` scores alerts per rule.
+    """
+    if not isinstance(event, dict):
+        return False
+    ticker = str(event.get("ticker") or "").strip().upper()
+    if not ticker or ticker in {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}:
+        return False
+    price = event.get("price")
+    if price is None and str(event.get("metric") or "").lower() == "price":
+        price = event.get("observed_value")
+    if price is None:
+        try:
+            price = _live_spot_prices().get(ticker)
+        except Exception:
+            price = None
+    try:
+        price = float(price) if price is not None and float(price) > 0 else None
+    except (TypeError, ValueError):
+        price = None
+
+    action = infer_alert_action(event)
+    votes: Dict[str, Any] = {
+        "source": "alert_sentinel",
+        "alert_source": str(event.get("source") or "alert"),
+        "rule_id": str(event.get("rule_id") or ""),
+        "label": str(event.get("label") or ""),
+        "severity": str(event.get("severity") or "info"),
+        "metric": str(event.get("metric") or ""),
+        "op": event.get("op"),
+        "price": price,
+        "observed_value": event.get("observed_value"),
+        "target_value": event.get("target_value"),
+        "market_status": str(event.get("market_status") or "UNKNOWN"),
+    }
+    if event.get("news_category"):
+        votes["news_category"] = str(event.get("news_category"))
+    if event.get("direction"):
+        votes["direction"] = str(event.get("direction"))
+
+    try:
+        get_persistence_service().append_decision_log({
+            "session_id": f"alert:{event.get('event_id') or ''}",
+            "ticker": ticker,
+            "action_proposed": action,
+            "decision_outcome": "ALERT_FIRED",
+            "votes": votes,
+            "transcript_text": str(event.get("message") or event.get("label") or "")[:500],
+            "timestamp": str(event.get("triggered_at_utc") or ""),
+            "price": price,
+        })
+        return True
+    except Exception as e:
+        framework.log(f"[System Warning] Alert event logging failed: {redact_secrets(str(e))}")
+        return False
 
 
 def _process_execution_payload(json_text: str, turn_id: str) -> Dict[str, Any]:
@@ -2581,7 +2655,10 @@ def get_decision_backtest(limit: int = 25):
         raw_log = []
     if not isinstance(raw_log, list):
         raw_log = []
-    return backtest_decision_log(raw_log, max_entries=max(1, min(100, int(limit or 25))))
+    capped = max(1, min(100, int(limit or 25)))
+    result = backtest_decision_log(raw_log, max_entries=capped)
+    result["alert_backtest"] = backtest_alert_log(raw_log, max_entries=capped)
+    return result
 
 
 REVIEW_LOG_PROMPT_PATH = "prompts/review_log_prompt.txt"
@@ -2609,6 +2686,7 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
     if not isinstance(raw_log, list):
         raw_log = []
     bt = backtest_decision_log(raw_log, max_entries=limit)
+    alert_bt = backtest_alert_log(raw_log, max_entries=max(limit, 50))
     session_rows = sum(
         1 for e in raw_log
         if isinstance(e, dict)
@@ -2626,9 +2704,13 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
             "session_level_rows_not_scorable": session_rows,
             "per_ticker_decisions": bt.get("total_logged", 0),
             "scored_against_price_history": bt.get("evaluated_count", 0),
+            "logged_alert_events": alert_bt.get("total_logged", 0),
+            "scored_alert_events": alert_bt.get("evaluated_count", 0),
         },
         "backtest_summary": {k: v for k, v in bt.items() if k != "entries"},
         "backtest_entries": (bt.get("entries") or [])[-limit:],
+        "alert_backtest_summary": {k: v for k, v in alert_bt.items() if k != "entries"},
+        "alert_backtest_entries": (alert_bt.get("entries") or [])[-limit:],
         "trade_lessons_registry": {
             "count": len(lessons),
             "recent": [_lesson_text(x) for x in lessons[-15:]],
@@ -3208,6 +3290,7 @@ def main() -> int:
     try:
         import fetch_stocks
         fetch_stocks.compile_master_document()
+        ALERT_MONITOR.set_event_logger(_log_alert_event)
         ALERT_SENTINEL.set_snapshot_provider(fetch_stocks.get_global_state_snapshot)
         ALERT_SENTINEL.set_log_callback(framework.log)
         ALERT_SENTINEL.start()

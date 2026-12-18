@@ -543,3 +543,238 @@ def backtest_decision_log(
         "by_action": by_action_summary,
         "entries": evaluated,
     }
+
+
+_ALERT_DEFENSIVE_LABEL_RE = re.compile(
+    r"\b(trim|sell|stop|exit|reduce|t1|t2|t3|target|peak|ceiling|profit|breakdown|breach|below|bear|risk|sweep|ssr)\b",
+    re.IGNORECASE,
+)
+
+
+def infer_alert_action(event: Dict[str, Any]) -> str:
+    """Maps a fired AlertMonitor event to a directional action for forward-return scoring."""
+    source = str(event.get("source") or "").strip().lower()
+    label = str(event.get("label") or "")
+    msg = str(event.get("message") or "")
+    op = str(event.get("op") or "").strip().lower()
+    direction = str(event.get("direction") or "").strip().lower()
+
+    if direction == "bearish":
+        return "TRIM"
+    if direction == "bullish":
+        return "BUY"
+    if source == "analytics":
+        if re.search(r"\b(buy|add)\b", label, re.IGNORECASE):
+            return "BUY"
+        return "TRIM"
+    if _ALERT_DEFENSIVE_LABEL_RE.search(label) or _ALERT_DEFENSIVE_LABEL_RE.search(msg):
+        return "TRIM"
+    if op in ("<=", "crosses_below"):
+        return "TRIM"
+    if op in (">=", "crosses_above"):
+        return "BUY"
+    return "HOLD"
+
+
+def _is_alert_decision_entry(entry: Dict[str, Any]) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    votes = entry.get("votes") if isinstance(entry.get("votes"), dict) else {}
+    if str(votes.get("source") or "").strip().lower() == "alert_sentinel":
+        return True
+    return str(entry.get("decision_outcome") or entry.get("outcome") or "").strip().upper() == "ALERT_FIRED"
+
+
+def _alert_rule_group_key(entry: Dict[str, Any]) -> str:
+    votes = entry.get("votes") if isinstance(entry.get("votes"), dict) else {}
+    rule_id = str(votes.get("rule_id") or "").strip()
+    alert_source = str(votes.get("alert_source") or "alert").strip().lower()
+    if rule_id.startswith("mandate:"):
+        return rule_id
+    if alert_source == "news_monitor":
+        cat = str(votes.get("news_category") or votes.get("op") or "general").strip().lower()
+        return f"news_monitor:{cat}"
+    metric = str(votes.get("metric") or "price").strip().lower()
+    op = str(votes.get("op") or "").strip().lower()
+    return f"{alert_source}:{metric} {op}".strip()
+
+
+def backtest_alert_log(
+    decision_log: List[Dict[str, Any]],
+    history_provider: Optional[Callable[[str], Any]] = None,
+    max_entries: int = 50,
+) -> Dict[str, Any]:
+    """Evaluates logged Alert Sentinel events against forward OHLCV bars to measure false-alarm rates.
+
+    Isolated from Council `backtest_decision_log()` (alert rows omit `agreement_score_sa`).
+    Deduplicates by (date, ticker, rule_group) so repeated intraday firings do not inflate counts.
+    """
+    raw_list = list(decision_log) if isinstance(decision_log, list) else []
+    alert_entries = [e for e in _flatten_decision_entries(raw_list) if _is_alert_decision_entry(e)]
+    alert_entries.sort(key=lambda e: _parse_entry_date(_entry_timestamp(e)) or datetime.min)
+
+    kept: List[Dict[str, Any]] = []
+    seen: set = set()
+    duplicates_removed = 0
+    for e in alert_entries:
+        ticker = _extract_ticker_from_entry(e)
+        if not ticker:
+            continue
+        dt = _parse_entry_date(_entry_timestamp(e))
+        rule_key = _alert_rule_group_key(e)
+        dedupe_key = (dt.strftime("%Y-%m-%d") if dt else "", ticker, rule_key)
+        if dedupe_key in seen:
+            duplicates_removed += 1
+            continue
+        seen.add(dedupe_key)
+        kept.append(e)
+
+    provider = history_provider or _default_history_provider
+    bars_by_symbol: Dict[str, Optional[Tuple[Any, List[date]]]] = {}
+
+    def final_bars(symbol: str) -> Optional[Tuple[Any, List[date]]]:
+        if symbol not in bars_by_symbol:
+            bars_by_symbol[symbol] = _final_bars(provider(symbol))
+        return bars_by_symbol[symbol]
+
+    evaluated: List[Dict[str, Any]] = []
+    by_rule: Dict[str, Dict[str, Any]] = {}
+    pending = 0
+    limit = max(1, int(max_entries or 50))
+
+    for item in reversed(kept):
+        if len(evaluated) >= limit:
+            break
+        ticker = _extract_ticker_from_entry(item)
+        if not ticker:
+            continue
+        bars = final_bars(ticker)
+        if bars is None:
+            continue
+        df, bar_dates = bars
+
+        target_dt = _parse_entry_date(_entry_timestamp(item))
+        decision_date = target_dt.date() if target_dt is not None else bar_dates[0]
+        start_pos = next((i for i, d in enumerate(bar_dates) if d >= decision_date), None)
+        if start_pos is None or start_pos + HOLDING_SESSIONS >= len(df):
+            pending += 1
+            continue
+
+        votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
+        logged_price = _safe_float(
+            item.get("price") or item.get("entry_price") or votes.get("price")
+        )
+        entry_close = _safe_float(df.iloc[start_pos]["Close"])
+        has_logged_price = bool(logged_price and logged_price > 0)
+        entry_price = logged_price if has_logged_price else entry_close
+        if not entry_price or entry_price <= 0:
+            continue
+
+        spy_ret_5d = _benchmark_return_pct(
+            final_bars(BENCHMARK_TICKER),
+            decision_date if has_logged_price else bar_dates[start_pos],
+            bar_dates[start_pos + HOLDING_SESSIONS],
+        )
+        if spy_ret_5d is None:
+            pending += 1
+            continue
+
+        fwd = df.iloc[start_pos + 1 : start_pos + 1 + HOLDING_SESSIONS]
+        closes = [float(x) for x in fwd["Close"].tolist()]
+        highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
+        lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
+        valid_highs = [h for h in highs if h is not None] or closes
+        valid_lows = [lo for lo in lows if lo is not None] or closes
+
+        ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
+        ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
+        ret_5d = round(((closes[-1] - entry_price) / entry_price) * 100.0, 2)
+        mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
+        mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
+
+        action = _extract_action_from_entry(item)
+        vs_spy_5d = round(ret_5d - spy_ret_5d, 2)
+        hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
+        rule_key = _alert_rule_group_key(item)
+
+        evaluated.append({
+            "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
+            "ticker": ticker,
+            "rule": rule_key,
+            "label": str(votes.get("label") or rule_key),
+            "severity": str(votes.get("severity") or "info"),
+            "action": action,
+            "entry_price": round(entry_price, 4),
+            "ret_1d_pct": ret_1d,
+            "ret_3d_pct": ret_3d,
+            "ret_5d_pct": ret_5d,
+            "spy_ret_5d_pct": round(spy_ret_5d, 2),
+            "vs_spy_5d_pct": vs_spy_5d,
+            "max_favorable_pct": mfe,
+            "max_adverse_pct": mae,
+            "hit": hit,
+            "false_alarm": not hit,
+        })
+
+        b = by_rule.setdefault(
+            rule_key,
+            {
+                "count": 0,
+                "hits": 0,
+                "false_alarms": 0,
+                "sum_1d_pct": 0.0,
+                "sum_5d_pct": 0.0,
+                "sum_vs_spy_pct": 0.0,
+                "sum_mae_pct": 0.0,
+                "sum_mfe_pct": 0.0,
+            },
+        )
+        b["count"] += 1
+        if hit:
+            b["hits"] += 1
+        else:
+            b["false_alarms"] += 1
+        b["sum_1d_pct"] += ret_1d
+        b["sum_5d_pct"] += ret_5d
+        b["sum_vs_spy_pct"] += vs_spy_5d
+        b["sum_mae_pct"] += mae
+        b["sum_mfe_pct"] += mfe
+
+    evaluated.reverse()
+    n = len(evaluated)
+    by_rule_items = [
+        (
+            rk,
+            {
+                "count": b["count"],
+                "hits": b["hits"],
+                "false_alarms": b["false_alarms"],
+                "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
+                "false_alarm_rate_pct": round((b["false_alarms"] / b["count"]) * 100.0, 1),
+                "avg_ret_1d_pct": round(b["sum_1d_pct"] / b["count"], 2),
+                "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+                "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
+                "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
+                "avg_mfe_pct": round(b["sum_mfe_pct"] / b["count"], 2),
+            },
+        )
+        for rk, b in by_rule.items()
+    ]
+    by_rule_items.sort(key=lambda kv: (-kv[1]["false_alarm_rate_pct"], -kv[1]["count"], kv[0]))
+    hit_rate = round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None
+
+    return {
+        "total_logged": len(alert_entries),
+        "duplicates_removed": duplicates_removed,
+        "evaluated_count": n,
+        "pending_count": pending,
+        "hit_rate_pct": hit_rate,
+        "false_alarm_rate_pct": round(100.0 - hit_rate, 1) if hit_rate is not None else None,
+        "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_mfe_pct": round(sum(e["max_favorable_pct"] for e in evaluated) / n, 2) if n else None,
+        "by_rule": dict(by_rule_items),
+        "entries": evaluated,
+    }

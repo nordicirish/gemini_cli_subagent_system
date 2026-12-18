@@ -823,5 +823,135 @@ class TestOpeningNoiseHold(unittest.TestCase):
         self.assertEqual([e["label"] for e in fired], ["Manual 91"])
 
 
+class TestAlertEventLoggingAndBacktest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state_path = os.path.join(self.tmp.name, "alerts.json")
+        self.monitor = AlertMonitor(state_path=self.state_path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_event_logger_receives_rule_mandate_and_external_events_with_spot_price(self):
+        logged = []
+        self.monitor.set_event_logger(lambda ev: logged.append(ev))
+
+        self.monitor.add_rule(
+            {"ticker": "UMAC", "metric": "rsi", "op": ">=", "target": 70.0, "label": "RSI Overbought"},
+            source="manual",
+        )
+        fired = self.monitor.evaluate_snapshot([_valid_tick("UMAC", 10.50, rsi=74.0)], market_status="OPEN", now_ts=1700000000.0)
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["price"], 10.50)
+
+        self.monitor.record_mandate_alerts(
+            [{
+                "ticker": "UMAC",
+                "valid_telemetry": True,
+                "price": 10.20,
+                "triggered_mandates": [{"rule_id": "ENH_16_F", "severity": "critical", "trim_pct": 50, "action": "MANDATORY_TRIM", "detail": "Gap down"}],
+            }],
+            market_status="PRE-MARKET",
+            now_ts=1700000100.0,
+        )
+        self.monitor.record_external_event(
+            source="news_monitor",
+            dedupe_key="umac-1",
+            message="UMAC contract",
+            severity="warning",
+            ticker="UMAC",
+            extra={"news_category": "contract", "direction": "bullish"},
+            now_ts=1700000200.0,
+        )
+        self.assertEqual(len(logged), 3)
+        self.assertEqual(logged[0]["price"], 10.50)
+        self.assertEqual(logged[1]["rule_id"], "mandate:ENH_16_F")
+        self.assertEqual(logged[1]["price"], 10.20)
+        self.assertEqual(logged[2]["source"], "news_monitor")
+
+        # Failing logger must never break firing
+        def _boom(_ev):
+            raise RuntimeError("disk full")
+        self.monitor.set_event_logger(_boom)
+        ev = self.monitor.record_external_event(
+            source="news_monitor", dedupe_key="umac-2", message="Another", ticker="UMAC", now_ts=1700000300.0
+        )
+        self.assertIsNotNone(ev)
+
+    def test_backtest_alert_log_scores_false_alarms_and_isolates_council_backtest(self):
+        import pandas as pd
+        from decision_backtester import backtest_alert_log, backtest_decision_log, infer_alert_action
+
+        self.assertEqual(infer_alert_action({"source": "analytics", "label": "ENH_16_F (MANDATORY_TRIM)"}), "TRIM")
+        self.assertEqual(infer_alert_action({"source": "manual", "op": "crosses_above", "label": "Breakout 15"}), "BUY")
+        self.assertEqual(infer_alert_action({"source": "local_rules", "op": "crosses_above", "label": "T1 Peak Trim"}), "TRIM")
+        self.assertEqual(infer_alert_action({"source": "news_monitor", "direction": "bearish"}), "TRIM")
+
+        dates = pd.date_range("2025-01-02", periods=10, freq="B")
+        # UMAC rallies +10% after alert -> TRIM alert is a false alarm
+        umac_df = pd.DataFrame({
+            "Close": [10.0, 10.2, 10.4, 10.6, 10.8, 11.0, 11.1, 11.2, 11.3, 11.4],
+            "High":  [10.1, 10.3, 10.5, 10.7, 10.9, 11.2, 11.3, 11.4, 11.5, 11.6],
+            "Low":   [9.9,  10.1, 10.3, 10.5, 10.7, 10.9, 11.0, 11.1, 11.2, 11.3],
+        }, index=dates)
+        # XTND drops -10% after alert -> TRIM alert is a true hit
+        xtnd_df = pd.DataFrame({
+            "Close": [10.0, 9.8, 9.6, 9.4, 9.2, 9.0, 8.9, 8.8, 8.7, 8.6],
+            "High":  [10.1, 9.9, 9.7, 9.5, 9.3, 9.1, 9.0, 8.9, 8.8, 8.7],
+            "Low":   [9.8,  9.5, 9.3, 9.1, 8.9, 8.8, 8.7, 8.6, 8.5, 8.4],
+        }, index=dates)
+        spy_df = pd.DataFrame({
+            "Close": [100.0] * 10,
+            "High":  [100.5] * 10,
+            "Low":   [99.5] * 10,
+        }, index=dates)
+        hist = {"UMAC": umac_df, "XTND": xtnd_df, "SPY": spy_df}
+
+        log_rows = [
+            # Duplicate UMAC ENH_16_F on same day -> deduped to 1
+            {
+                "session_id": "alert:evt-1",
+                "ticker": "UMAC",
+                "action_proposed": "TRIM",
+                "decision_outcome": "ALERT_FIRED",
+                "votes": {"source": "alert_sentinel", "alert_source": "analytics", "rule_id": "mandate:ENH_16_F", "label": "ENH_16_F", "severity": "critical", "price": 10.0},
+                "timestamp": "2025-01-02T14:30:00Z",
+            },
+            {
+                "session_id": "alert:evt-2",
+                "ticker": "UMAC",
+                "action_proposed": "TRIM",
+                "decision_outcome": "ALERT_FIRED",
+                "votes": {"source": "alert_sentinel", "alert_source": "analytics", "rule_id": "mandate:ENH_16_F", "label": "ENH_16_F", "severity": "critical", "price": 10.0},
+                "timestamp": "2025-01-02T15:00:00Z",
+            },
+            # XTND MANDATE_52 -> true hit
+            {
+                "session_id": "alert:evt-3",
+                "ticker": "XTND",
+                "action_proposed": "TRIM",
+                "decision_outcome": "ALERT_FIRED",
+                "votes": {"source": "alert_sentinel", "alert_source": "analytics", "rule_id": "mandate:MANDATE_52", "label": "MANDATE_52", "severity": "critical", "price": 10.0},
+                "timestamp": "2025-01-02T14:35:00Z",
+            },
+        ]
+
+        # Council backtester MUST ignore alert rows (no agreement_score_sa)
+        council_bt = backtest_decision_log(log_rows, history_provider=lambda s: hist.get(s))
+        self.assertEqual(council_bt["total_logged"], 0)
+        self.assertEqual(council_bt["evaluated_count"], 0)
+
+        # Alert backtester scores both unique alerts and ranks oversensitive rule first
+        alert_bt = backtest_alert_log(log_rows, history_provider=lambda s: hist.get(s))
+        self.assertEqual(alert_bt["total_logged"], 3)
+        self.assertEqual(alert_bt["duplicates_removed"], 1)
+        self.assertEqual(alert_bt["evaluated_count"], 2)
+        self.assertEqual(alert_bt["hit_rate_pct"], 50.0)
+        self.assertEqual(alert_bt["false_alarm_rate_pct"], 50.0)
+        self.assertEqual(list(alert_bt["by_rule"].keys())[0], "mandate:ENH_16_F")
+        self.assertEqual(alert_bt["by_rule"]["mandate:ENH_16_F"]["false_alarm_rate_pct"], 100.0)
+        self.assertEqual(alert_bt["by_rule"]["mandate:MANDATE_52"]["false_alarm_rate_pct"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

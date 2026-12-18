@@ -16,7 +16,7 @@ import re
 import threading
 import time
 import uuid
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -236,7 +236,22 @@ class AlertMonitor:
         # (ticker, op, label) -> ts a cross was first seen inside the opening noise window. Keyed without
         # the target so a VWAP rule re-armed at a drifted level keeps its pending hold.
         self._pending_open_holds: Dict[Tuple[str, str, str], float] = {}
+        self._event_logger: Optional[Callable[[Dict[str, Any]], None]] = None
         self._load()
+
+    def set_event_logger(self, callback: Optional[Callable[[Dict[str, Any]], None]]) -> None:
+        """Register an optional sink invoked (outside lock) for every newly fired alert event."""
+        self._event_logger = callback
+
+    def _notify_event_logger(self, events: Iterable[Dict[str, Any]]) -> None:
+        cb = self._event_logger
+        if cb is None:
+            return
+        for ev in events:
+            try:
+                cb(dict(ev))
+            except Exception:
+                pass
 
     def _load(self) -> None:
         with self._lock:
@@ -712,6 +727,7 @@ class AlertMonitor:
                     "op": rule["op"],
                     "observed_value": round(observed, 4),
                     "target_value": round(target_val, 4),
+                    "price": round(price, 4),
                     "market_status": market_status or "UNKNOWN",
                     "message": f"{rule['ticker']}: {rule['label']} ({rule['metric']}={observed:.2f} {rule['op']} {target_val:.2f})",
                     "triggered_at_utc": now_iso,
@@ -733,6 +749,8 @@ class AlertMonitor:
             if mutated or fired_events:
                 self._persist()
 
+        if fired_events:
+            self._notify_event_logger(fired_events)
         return fired_events
 
     @staticmethod
@@ -853,6 +871,7 @@ class AlertMonitor:
                         "op": rule_id,
                         "observed_value": round(price, 4) if price is not None else None,
                         "target_value": None,
+                        "price": round(price, 4) if price is not None else None,
                         "market_status": market_status or "UNKNOWN",
                         "message": msg[:220],
                         "triggered_at_utc": now_iso,
@@ -866,6 +885,8 @@ class AlertMonitor:
             if emitted or mutated:
                 self._persist()
 
+        if emitted:
+            self._notify_event_logger(emitted)
         return emitted
 
     def record_external_event(
@@ -937,7 +958,9 @@ class AlertMonitor:
             self._events.insert(0, event)
             self._events = self._events[:MAX_EVENTS]
             self._persist()
-        return dict(event)
+        out = dict(event)
+        self._notify_event_logger([out])
+        return out
 
     def bump_external_event(self, *, source: str, dedupe_key: str, related_count: int) -> bool:
         """Record that `related_count` near-duplicate items were folded into an existing external event.
