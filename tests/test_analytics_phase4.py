@@ -23,6 +23,11 @@ from macro_calendar import get_macro_calendar_status  # noqa: E402
 NY_TZ = ZoneInfo("America/New_York")
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class TestMacroCalendarShield(unittest.TestCase):
     def test_shield_windows_and_custom_calendar_override(self):
         # 18h before 2026-12-09 14:00 FOMC Rate Decision -> shield active, 0.50 stop & 0.50 sizing
@@ -91,7 +96,7 @@ class TestPhase4ExecutionAndRouter(unittest.TestCase):
         self.addCleanup(level.stop)
 
     def test_nordea_level_drives_the_round_trip_cost(self):
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         self.assertEqual(client.get("/api/nordea_level").json(), {"level": 1})
         costs = {}
         for level in (1, 2, 3, 4):
@@ -203,7 +208,7 @@ class TestPhase4ExecutionAndRouter(unittest.TestCase):
             self.assertEqual(router_out["Consensus_Status"], "VERIFIED")
 
     def test_phase4_http_routes(self):
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with (
             patch("fetch_stocks.get_global_state_snapshot", return_value=self._sample_state()),
             patch.object(web_server.ANALYTICS_ENGINE, "build_execution_plan", return_value={"source": "python_deterministic", "positions": []}),

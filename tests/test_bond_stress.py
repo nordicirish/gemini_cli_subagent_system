@@ -22,6 +22,11 @@ NOW = datetime.datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
 LATEST_DATE = datetime.date(2026, 12, 1)
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _csv(series_id, values, end=LATEST_DATE, header_date="observation_date"):
     """Builds FRED-style CSV with one row per business day ending at `end` (oldest first)."""
     dates = []
@@ -230,7 +235,7 @@ class TestBondStressRoute(BondStateMixin, unittest.TestCase):
         import web_server
 
         self._load(_ramp("4.00", "4.30"), _ramp("3.00", "3.60"))
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         res = client.get("/api/analytics/bond_stress")
         self.assertEqual(res.status_code, 200)
         body = res.json()

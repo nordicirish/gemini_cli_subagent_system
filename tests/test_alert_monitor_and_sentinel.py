@@ -18,6 +18,11 @@ from alert_monitor import AlertMonitor, extract_hold_tickers_from_chat, extract_
 from alert_sentinel import AlertSentinel, build_public_technicals_payload  # noqa: E402
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _valid_tick(ticker: str, price: float, *, vwap: float = 10.0, rvol: float = 1.6, rsi: float = 55.0, hod: float = 12.0, fib_next: float = 11.5) -> dict:
     return {
         "ticker": ticker,
@@ -673,7 +678,7 @@ class TestAlertApiRoutes(unittest.TestCase):
                 config_path=os.path.join(tmp.name, "cfg.json"),
                 gemini_invoker=lambda m, p, k: json.dumps({"triggers": []}),
             )
-            client = TestClient(web_server.app)
+            client = TestClient(web_server.app, headers=_gem_session_headers())
             with patch.object(web_server, "ALERT_MONITOR", iso_monitor), patch.object(web_server, "ALERT_SENTINEL", iso_sentinel):
                 create_res = client.post("/api/alerts", json={"ticker": "NVDA", "metric": "price", "op": ">=", "target": 125.0})
                 self.assertEqual(create_res.status_code, 200)

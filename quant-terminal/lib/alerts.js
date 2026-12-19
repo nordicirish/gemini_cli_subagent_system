@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import { getCandles } from "./providers.js";
 import { conditionFn } from "../public/lib/backtest.js";
 import * as store from "./store.js";
+import { assertWebhookUrlSyntax, assertSafeWebhookUrl } from "./webhook-guard.js";
 
 let alerts = store.read("alerts", []);
 let log = store.read("alert-log", []);
@@ -46,7 +47,7 @@ function validate(a) {
   const conds = conditionsOf(a);
   if (conds.length > 5) throw bad("An alert can have up to 5 conditions");
   if (!["all", "any"].includes(a.match || "all")) throw bad('match must be "all" or "any"');
-  if (a.webhook && !/^https?:\/\/\S+$/i.test(a.webhook)) throw bad("Webhook must be an http(s) URL");
+  if (a.webhook) assertWebhookUrlSyntax(a.webhook);
   for (const c of conds) {
     if (c.right === undefined || c.right === null || c.right === "")
       throw bad("An alert needs something to compare against");
@@ -117,18 +118,23 @@ export function describe(a, symbol = a.symbol) {
 }
 
 async function sendWebhook(url, text, payload) {
+  const safeUrl = await assertSafeWebhookUrl(url);
   let body;
-  const host = new URL(url).host;
+  const host = new URL(safeUrl).host;
   if (host.includes("discord")) body = { content: text };
   else if (host.includes("slack.com")) body = { text };
   else if (host.includes("telegram.org")) body = { text };
   else body = { text, content: text, ...payload };
-  const res = await fetch(url, {
+  const res = await fetch(safeUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
   });
+  if (res.status >= 300 && res.status < 400) {
+    throw new Error("Webhook redirects are not allowed");
+  }
   if (!res.ok) throw new Error(`Webhook returned HTTP ${res.status}`);
 }
 

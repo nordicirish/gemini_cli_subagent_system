@@ -22,6 +22,11 @@ from persistence import PersistenceValidationError
 from tool_registry import execution_role_context
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class FakeService:
     """Minimal persistence double: replace-semantics portfolio like the real adapters."""
 
@@ -215,7 +220,7 @@ class TestProposalEndpoints(unittest.TestCase):
         r = patch("web_server._refresh_live_portfolio_state")
         r.start()
         self.addCleanup(r.stop)
-        self.client = TestClient(web_server.app)
+        self.client = TestClient(web_server.app, headers=_gem_session_headers())
 
     def test_apply_and_discard_flow(self):
         store = self.web_server.PROPOSAL_STORE

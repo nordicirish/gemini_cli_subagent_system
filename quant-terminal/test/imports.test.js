@@ -42,6 +42,7 @@ const CUSTOM = fileURLToPath(new URL("../custom/", import.meta.url));
 before(async () => {
   const s = await start(39000 + Math.floor(Math.random() * 1000));
   server = s.server;
+  H["x-qt-token"] = s.token;
   base = `http://127.0.0.1:${s.port}`;
 });
 after(() => {

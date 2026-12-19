@@ -1,6 +1,7 @@
 // Side panel (watchlist, alerts, calendar) and bottom panel (tester, screener, heatmap, paper, editor).
 import {
   api,
+  qtHeaders,
   download,
   esc,
   fmtPrice,
@@ -732,7 +733,7 @@ export function initPanels(app) {
         app.toast(`Reading ${f.name}…`);
         const res = await fetch(`/api/import/${impKind}?name=${encodeURIComponent(f.name)}`, {
           method: "POST",
-          headers: { "x-qt": "1", "Content-Type": "text/csv" },
+          headers: qtHeaders({ "Content-Type": "text/csv" }),
           body: await f.text(),
         });
         const r = await res.json();

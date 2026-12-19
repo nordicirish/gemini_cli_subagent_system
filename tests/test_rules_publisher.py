@@ -16,6 +16,11 @@ import rules_publisher as rp
 from tool_registry import execution_role_context
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class TestRulesPublisher(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -91,7 +96,7 @@ class TestRulesPublisher(unittest.TestCase):
         from fastapi.testclient import TestClient
         import web_server
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with patch.object(web_server.rules_publisher, "publish", return_value="abc1234") as publish:
             res = client.post("/api/rule_changes/publish", json={"fingerprint": "f1"})
             self.assertEqual((res.status_code, res.json()["commit"]), (200, "abc1234"))

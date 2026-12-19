@@ -24,6 +24,11 @@ REMOVED_LEGACY = [
 ]
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _registrations():
     seen = collections.defaultdict(list)
     for route in web_server.app.routes:
@@ -54,7 +59,7 @@ class TestRouteTable(unittest.TestCase):
 
 class TestWatchlistWriteErrors(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(web_server.app)
+        self.client = TestClient(web_server.app, headers=_gem_session_headers())
 
     def test_persistence_failure_returns_503_not_200(self):
         service = MagicMock()
@@ -72,6 +77,69 @@ class TestWatchlistWriteErrors(unittest.TestCase):
             res = self.client.post("/api/watchlist", json=["ZZZZQ"], headers=ORIGIN)
         self.assertEqual(res.status_code, 400)
         self.assertIn("ZZZZQ", res.json()["detail"])
+
+
+class TestLocalSessionSecurity(unittest.TestCase):
+    """Regression checks for C3: per-process session token, fetch-site check, and role gating."""
+
+    def test_mutating_routes_reject_missing_and_wrong_session_token(self):
+        import fetch_stocks
+
+        unauth = TestClient(web_server.app)
+        wrong = TestClient(web_server.app, headers={fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: "wrong-token"})
+        for path, body in (
+            ("/api/clear_decision_log", {}),
+            ("/api/watchlist", ["NVDA"]),
+            ("/api/basket", {"portfolio": [], "unallocated_cash_eur": "0"}),
+            ("/api/proposals/prop-1/apply", {}),
+        ):
+            self.assertEqual(unauth.post(path, json=body).status_code, 403, f"unauth {path}")
+            self.assertEqual(wrong.post(path, json=body).status_code, 403, f"wrong token {path}")
+
+    def test_cross_site_fetch_rejected_even_with_valid_token(self):
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        res = client.post("/api/clear_decision_log", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(res.status_code, 403)
+
+    def test_html_pages_inject_session_token_with_no_store(self):
+        import fetch_stocks
+
+        client = TestClient(web_server.app)
+        token = fetch_stocks.get_local_session_token()
+        for path in ("/", "/index.html", "/open_charts.html"):
+            res = client.get(path)
+            self.assertEqual(res.status_code, 200, path)
+            self.assertEqual(res.headers.get("cache-control"), "no-store", path)
+            self.assertIn(f'<meta name="gem-session-token" content="{token}">', res.text, path)
+
+    def test_agent_caller_cannot_escalate_to_owner_on_apply_proposal(self):
+        from tool_registry import execution_role_context
+
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        with execution_role_context("Python Engineer"):
+            res = client.post("/api/proposals/prop-nope/apply")
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("Agent callers", res.json()["detail"])
+
+    def test_get_routes_run_under_read_only_http_role(self):
+        from tool_registry import READ_ONLY_HTTP_ROLE, get_active_caller_role
+
+        captured = []
+
+        @web_server.app.get("/api/_test_role_probe_noop")
+        def _probe():
+            captured.append(get_active_caller_role())
+            return {"ok": True}
+
+        try:
+            client = TestClient(web_server.app)
+            res = client.get("/api/_test_role_probe_noop")
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(captured, [READ_ONLY_HTTP_ROLE])
+        finally:
+            web_server.app.router.routes = [
+                r for r in web_server.app.router.routes if getattr(r, "path", None) != "/api/_test_role_probe_noop"
+            ]
 
 
 if __name__ == "__main__":

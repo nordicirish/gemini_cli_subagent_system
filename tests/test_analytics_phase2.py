@@ -19,6 +19,11 @@ from decision_backtester import backtest_decision_log, extract_chat_recommendati
 from sec_edgar import fetch_recent_sec_filings  # noqa: E402
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class TestDeterministicSubEngines(unittest.TestCase):
     def test_deterministic_engines_skip_llm_and_work_in_ask_council(self):
         self.assertTrue(getattr(web_server.regime_engine, "_is_deterministic_python", False))
@@ -364,7 +369,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertNotIn("update_trade_lessons", tool_names)
         self.assertNotIn(web_server.review_log_engine, web_server.terminal_tools)
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
                 patch.object(web_server, "review_log_engine", side_effect=fake_engine):
             res = client.post("/api/review", json={"message": "Review Log", "turn_id": "turn-review-1"})
@@ -386,7 +391,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             def save_trade_lessons(self, items):
                 saved["items"] = items
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()):
             res = client.post("/api/trade_lessons/add", json={"ticker": "UMAC", "lesson": "Tighten stop pre-PCE"})
         self.assertEqual(res.status_code, 200)
@@ -436,7 +441,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             tmp.cleanup()
 
     def test_phase2_analytics_http_routes(self):
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with (
             patch.object(web_server, "backtest_decision_log", return_value={"evaluated_count": 3, "hit_rate_pct": 66.7, "entries": []}),
             patch.object(web_server, "fetch_recent_sec_filings", return_value={"status": "ok", "ticker": "UMAC", "dilution_warning_72h": False, "filings": []}),

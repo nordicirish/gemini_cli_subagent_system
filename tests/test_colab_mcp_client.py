@@ -30,6 +30,11 @@ import colab_mcp_client
 import web_server
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _utc_str(hours_ago: float = 0.0) -> str:
     dt = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -415,7 +420,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
                 mgr.submit_job("quant_scout", mode="offline")
 
     def test_fastapi_colab_endpoints(self):
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with tempfile.TemporaryDirectory() as td:
             mock_svc = MagicMock()
             mock_svc.get_portfolio_basket.return_value = {"portfolio": [], "unallocated_cash_eur": 0.0}
@@ -665,7 +670,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
                 transport_prober=lambda _cfg: {"mode": "stdio", "ready": False, "setup_hint": "Install uv"},
             )
             with patch.object(web_server, "get_colab_job_manager", return_value=mgr):
-                client = TestClient(web_server.app)
+                client = TestClient(web_server.app, headers=_gem_session_headers())
                 bad = client.post("/api/colab/jobs/run_all", json={"unexpected": True})
                 self.assertEqual(bad.status_code, 422)
 
@@ -1065,7 +1070,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
                 service_provider=lambda: mock_svc,
                 transport_prober=lambda _cfg: {"mode": "cli", "ready": True},
             )
-            client = TestClient(web_server.app)
+            client = TestClient(web_server.app, headers=_gem_session_headers())
             with patch.object(web_server, "get_persistence_service", return_value=mock_svc), \
                  patch.object(web_server, "get_colab_job_manager", return_value=mgr_ready):
                 resp = client.post("/api/ai_scout", json={"mode": "sectors", "limit": 3, "max_rsi": 70})
@@ -1135,7 +1140,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
                 service_provider=lambda: mock_svc,
                 transport_prober=lambda _cfg: {"mode": "cli", "ready": True},
             )
-            client = TestClient(web_server.app)
+            client = TestClient(web_server.app, headers=_gem_session_headers())
             with patch.object(web_server, "get_colab_job_manager", return_value=mgr):
                 first = client.post("/api/colab/jobs/run_all", json={"only_stale": False})
                 self.assertEqual(first.status_code, 202)
@@ -1175,7 +1180,7 @@ class TestColabJobManagerAndAPI(unittest.TestCase):
 
         # 1. `/api/intraday/{symbol}` works cleanly (`asyncio` imported) and returns sorted deduplicated bars
         mock_payload = {"bars": [{"time": 1700000000, "open": 100.0, "high": 101.0, "low": 99.5, "close": 100.5, "volume": 0}], "warmup_closes": [99.0], "symbol": "NVDA"}
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with patch.object(fs, "_fetch_intraday_payload", return_value=mock_payload):
             res = client.get("/api/intraday/NVDA")
             self.assertEqual(res.status_code, 200)

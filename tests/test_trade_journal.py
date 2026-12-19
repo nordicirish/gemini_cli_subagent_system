@@ -28,6 +28,11 @@ D = Decimal
 OWNER = "Terminal Orchestrator"
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _effect(**kw):
     base = dict(side="BUY", shares=D("10"), price_usd=D("110"), eurusd_rate=D("1.10"),
                 held_shares=D("0"), held_wac_eur=None, cash_eur=D("5000.00"))
@@ -466,7 +471,7 @@ class TestTradeRoutes(unittest.TestCase):
                 unallocated_cash_eur=D("1000.00"),
                 unallocated_cash_usd=None,
             )
-        self.client = TestClient(web_server.app)
+        self.client = TestClient(web_server.app, headers=_gem_session_headers())
 
     def tearDown(self):
         for p in reversed(self._patches):

@@ -6,6 +6,48 @@
 // Uses from app.js, only inside functions that run after page load: latestTickersMap (live
 // prices, updated by pollData), showFeedback (button feedback) and pollData (refresh after save).
 
+// Attach the per-process local session token from <meta name="gem-session-token"> to same-origin
+// mutating requests (POST/PUT/PATCH/DELETE). Never sends the token cross-origin.
+(function installGemSessionAuth() {
+    if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+    if (window.fetch._gemSessionAuthInstalled) return;
+    const origFetch = window.fetch.bind(window);
+    const wrappedFetch = function (input, init) {
+        try {
+            const meta = document.querySelector('meta[name="gem-session-token"]');
+            const token = meta ? String(meta.getAttribute('content') || '').trim() : '';
+            if (token) {
+                const isReqObj = typeof Request !== 'undefined' && input instanceof Request;
+                const rawUrl = isReqObj ? input.url : String(input || '');
+                const method = String((init && init.method) || (isReqObj ? input.method : 'GET')).toUpperCase();
+                if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+                    const resolved = new URL(rawUrl, window.location.href);
+                    if (resolved.origin === window.location.origin) {
+                        const nextInit = Object.assign({}, init);
+                        if (typeof Headers !== 'undefined') {
+                            const h = new Headers((init && init.headers) || (isReqObj ? input.headers : undefined));
+                            if (!h.has('X-GEM-Session')) h.set('X-GEM-Session', token);
+                            nextInit.headers = h;
+                        } else {
+                            const h = Object.assign({}, (init && init.headers) || {});
+                            if (!Object.keys(h).some((k) => k.toLowerCase() === 'x-gem-session')) {
+                                h['X-GEM-Session'] = token;
+                            }
+                            nextInit.headers = h;
+                        }
+                        return origFetch(input, nextInit);
+                    }
+                }
+            }
+        } catch (_err) {
+            // Leave request unmodified if URL/header parsing fails
+        }
+        return origFetch(input, init);
+    };
+    wrappedFetch._gemSessionAuthInstalled = true;
+    window.fetch = wrappedFetch;
+})();
+
 const API_BASE_PORTFOLIO = '/api';
 const dPortfolioBody = document.getElementById('portfolio-manager-body');
 const dAddPortfolioTicker = document.getElementById('add-portfolio-ticker');

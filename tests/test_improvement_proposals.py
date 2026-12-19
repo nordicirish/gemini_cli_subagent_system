@@ -19,6 +19,11 @@ import improvement_proposals as ip  # noqa: E402
 from tool_registry import execution_role_context  # noqa: E402
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class FakeLessonService:
     def __init__(self, lessons=None):
         self.lessons = list(lessons or [])
@@ -211,7 +216,7 @@ class TestImprovementEndpoints(unittest.TestCase):
         )
         self.patch = patch.object(web_server, "IMPROVEMENT_STORE", self.store)
         self.patch.start()
-        self.client = TestClient(web_server.app)
+        self.client = TestClient(web_server.app, headers=_gem_session_headers())
 
     def tearDown(self):
         self.patch.stop()

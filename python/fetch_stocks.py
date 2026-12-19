@@ -47,6 +47,8 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(1, _REPO_ROOT)
 import json
+import hmac
+import secrets
 import pyperclip
 import re
 import math
@@ -67,7 +69,13 @@ logger = logging.getLogger(__name__)
 from types import MappingProxyType
 from atomic_io import atomic_write_json, atomic_read_json, atomic_update_json
 from audit_logger import redact_secrets
-from tool_registry import authorize_financial_mutation
+from tool_registry import (
+    READ_ONLY_HTTP_ROLE,
+    TRUSTED_SYSTEM_ROLES,
+    authorize_financial_mutation,
+    execution_role_context,
+    get_active_caller_role,
+)
 try:
     from alert_monitor import ALERT_MONITOR
     from alert_sentinel import ALERT_SENTINEL
@@ -1003,25 +1011,47 @@ def _get_cached_sanitized_snapshot() -> Any:
             _SANITIZED_SOURCE_REF = snap
             _SANITIZED_GLOBAL_STATE_CACHE = sanitized
     return dict(sanitized) if isinstance(sanitized, dict) else sanitized
+LOCAL_SESSION_TOKEN_HEADER = "X-GEM-Session"
+_LOCAL_SESSION_TOKEN: str = secrets.token_urlsafe(32)
+_BOUND_LOCAL_PORT: Optional[int] = None
+
+
+def get_local_session_token() -> str:
+    """Returns the per-process session token required on mutating local HTTP requests."""
+    return _LOCAL_SESSION_TOKEN
+
+
+def register_bound_local_port(port: int) -> None:
+    """Records the actual bound server port so fallback ports (e.g. 8001) are trusted origins."""
+    global _BOUND_LOCAL_PORT
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        _BOUND_LOCAL_PORT = port
+
+
 def get_trusted_local_origins() -> List[str]:
     """Returns explicit trusted local dashboard origins without wildcards."""
     origins: List[str] = [
         "http://127.0.0.1:8000",
         "http://localhost:8000",
     ]
+    ports: List[int] = []
+    if _BOUND_LOCAL_PORT is not None:
+        ports.append(_BOUND_LOCAL_PORT)
     sidecar_port_env = os.environ.get("ANTIGRAVITY_SIDECAR_WEB_PORT", "").strip()
     if sidecar_port_env:
         try:
             port_num = int(sidecar_port_env)
             if 1 <= port_num <= 65535:
-                for candidate in (
-                    f"http://127.0.0.1:{port_num}",
-                    f"http://localhost:{port_num}",
-                ):
-                    if candidate not in origins:
-                        origins.append(candidate)
+                ports.append(port_num)
         except ValueError:
             pass
+    for port_num in ports:
+        for candidate in (
+            f"http://127.0.0.1:{port_num}",
+            f"http://localhost:{port_num}",
+        ):
+            if candidate not in origins:
+                origins.append(candidate)
     return origins
 
 
@@ -1038,14 +1068,14 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=TRUSTED_LOCAL_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", LOCAL_SESSION_TOKEN_HEADER],
 )
 
 
 @app.middleware("http")
 async def enforce_trusted_local_origin(request: Request, call_next):
-    """Fail-closed browser origin check rejecting untrusted cross-origin requests."""
+    """Fail-closed browser origin, fetch-site, session-token, and caller-role gate."""
     origin = request.headers.get("origin")
     if origin is not None:
         allowed = set(get_trusted_local_origins())
@@ -1054,6 +1084,27 @@ async def enforce_trusted_local_origin(request: Request, call_next):
                 {"status": "error", "detail": "Untrusted origin rejected"},
                 status_code=403,
             )
+    sec_fetch_site = request.headers.get("sec-fetch-site")
+    if sec_fetch_site is not None and sec_fetch_site.strip().lower() not in {"same-origin", "none"}:
+        return JSONResponse(
+            {"status": "error", "detail": "Cross-site request rejected"},
+            status_code=403,
+        )
+    method = request.method.upper()
+    if method in {"POST", "PUT", "PATCH", "DELETE"}:
+        supplied = request.headers.get(LOCAL_SESSION_TOKEN_HEADER, "")
+        if not supplied or not hmac.compare_digest(supplied, _LOCAL_SESSION_TOKEN):
+            return JSONResponse(
+                {"status": "error", "detail": "Missing or invalid local session token"},
+                status_code=403,
+            )
+        if get_active_caller_role() in TRUSTED_SYSTEM_ROLES:
+            with execution_role_context("Owner"):
+                return await call_next(request)
+        return await call_next(request)
+    if get_active_caller_role() in TRUSTED_SYSTEM_ROLES:
+        with execution_role_context(READ_ONLY_HTTP_ROLE):
+            return await call_next(request)
     return await call_next(request)
 
 def save_config():

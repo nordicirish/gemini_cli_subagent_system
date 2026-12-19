@@ -3203,6 +3203,36 @@ async function main() {
         assert(!fakeLi.querySelector('.reco-action-btn.arm-trigger'), 'ROTATION_TUNE must not render spurious Arm button');
     });
 
+    check('Session auth wrapper: attaches X-GEM-Session on same-origin POST only', () => {
+        const seen = [];
+        const dom2 = new JSDOM('<!DOCTYPE html><html><head><meta name="gem-session-token" content="tok-test-123"></head><body></body></html>', {
+            runScripts: 'dangerously',
+            url: 'http://127.0.0.1:8000/',
+        });
+        dom2.window.fetch = (url, init) => {
+            seen.push({ url: String(url), init: init || {} });
+            return Promise.resolve({ ok: true, json: async () => ({}) });
+        };
+        const pSrc = read(path.join(staticDir, 'portfolio.js'));
+        const s = dom2.window.document.createElement('script');
+        s.textContent = pSrc;
+        dom2.window.document.body.appendChild(s);
+        dom2.window.fetch('/api/basket', { method: 'POST', body: '{}' });
+        dom2.window.fetch('/api/basket', { method: 'GET' });
+        dom2.window.fetch('https://example.com/api/basket', { method: 'POST', body: '{}' });
+        dom2.window.close();
+        const getHdr = (entry, name) => {
+            const h = entry.init.headers;
+            if (!h) return null;
+            if (typeof h.get === 'function') return h.get(name);
+            const k = Object.keys(h).find((x) => x.toLowerCase() === name.toLowerCase());
+            return k ? h[k] : null;
+        };
+        assert.strictEqual(getHdr(seen[0], 'X-GEM-Session'), 'tok-test-123', 'same-origin POST must carry token');
+        assert.strictEqual(getHdr(seen[1], 'X-GEM-Session'), null, 'GET must not carry token');
+        assert.strictEqual(getHdr(seen[2], 'X-GEM-Session'), null, 'cross-origin POST must not carry token');
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;

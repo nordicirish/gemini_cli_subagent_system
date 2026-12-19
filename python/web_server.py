@@ -6,14 +6,16 @@ import sys
 import uvicorn
 import asyncio
 import json
+import html
 import math
+import re
 import collections.abc
 import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 import threading
 import glob
 
@@ -1694,6 +1696,11 @@ def list_proposals():
 @app.post("/api/proposals/{proposal_id}/apply")
 def apply_proposal(proposal_id: str):
     """Owner approval: writes a proposal's position and cash changes after a staleness check."""
+    if is_agent_caller():
+        return JSONResponse(
+            {"status": "error", "detail": "Agent callers cannot apply portfolio proposals; Owner approval is required."},
+            status_code=403,
+        )
     try:
         from tool_registry import execution_role_context
     except ImportError:
@@ -3554,13 +3561,48 @@ async def set_static_html_no_cache(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     if path == "/" or path.endswith(".html"):
-        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        response.headers.setdefault("Cache-Control", "no-store")
     elif "v" in request.query_params and path.endswith((".js", ".css")):
         response.headers["Cache-Control"] = "public, max-age=86400"
     return response
 
 
 # --- MOUNT STATIC AND RUN ---
+def _render_static_html_with_session_token(filename: str) -> HTMLResponse:
+    """Serve a dashboard HTML page with the per-process local session token meta tag injected."""
+    import fetch_stocks
+
+    static_dir = os.path.abspath(os.path.join(_REPO_ROOT, "static"))
+    target = os.path.abspath(os.path.join(static_dir, filename))
+    if not target.startswith(static_dir + os.sep) or not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="Not found")
+    with open(target, "r", encoding="utf-8") as fh:
+        raw_html = fh.read()
+    token_attr = html.escape(fetch_stocks.get_local_session_token(), quote=True)
+    meta_tag = f'<meta name="gem-session-token" content="{token_attr}">'
+    injected, count = re.subn(
+        r"<head\b[^>]*>",
+        lambda m: f"{m.group(0)}\n    {meta_tag}",
+        raw_html,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if count == 0:
+        injected = f"{meta_tag}\n{raw_html}"
+    return HTMLResponse(content=injected, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+def serve_dashboard_index() -> HTMLResponse:
+    return _render_static_html_with_session_token("index.html")
+
+
+@app.get("/open_charts.html", include_in_schema=False)
+def serve_open_charts_html() -> HTMLResponse:
+    return _render_static_html_with_session_token("open_charts.html")
+
+
 def main() -> int:
     agent_framework.enable_handshake_file_logging()
     if not os.path.exists("static"):
@@ -3585,6 +3627,8 @@ def main() -> int:
                 except OSError:
                     port += 1
 
+    import fetch_stocks
+    fetch_stocks.register_bound_local_port(port)
     print(f"Starting Web Server on http://localhost:{port}")
     
     # Start the background data daemon once

@@ -31,6 +31,11 @@ import web_server
 import fetch_stocks
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 @contextmanager
 def patch_global_state(state):
     """Legitimate external test fixture for temporarily swapping the published snapshot."""
@@ -2377,7 +2382,7 @@ class TestStage37ConsolidatedTrustPrecisionAndPersistence(unittest.TestCase):
             self.assertIn("http://127.0.0.1:8000", dynamic_origins)
             self.assertIn("http://localhost:8000", dynamic_origins)
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
 
         # Trusted local origin accepted cleanly
         for trusted in ("http://127.0.0.1:8000", "http://localhost:8000"):
@@ -2448,7 +2453,7 @@ class TestStage37ConsolidatedTrustPrecisionAndPersistence(unittest.TestCase):
         with open(os.path.join(self.temp_context, "ssot.json"), "w", encoding="utf-8") as f:
             json.dump({"mutable_state": {}}, f)
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with (
             patch("web_server.check_invalid_tickers", return_value=[]),
             patch("fetch_stocks._load_ssot_tickers", return_value=["NVDA"]),
@@ -2518,7 +2523,7 @@ class TestStage37ConsolidatedTrustPrecisionAndPersistence(unittest.TestCase):
         )
         logged_messages = []
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with (
             patch("web_server.get_persistence_service", return_value=mock_service),
             patch("fetch_stocks.get_persistence_service", return_value=mock_service),
@@ -2874,7 +2879,7 @@ const panel = sandbox.window.PortfolioPanel;
         mock_service = MagicMock()
         mock_service.save_scout_categories.side_effect = PersistenceError("Simulated scout categories write error")
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with (
             patch("web_server.get_persistence_service", return_value=mock_service),
             patch("web_server.reload_scout_tickers_task") as mock_reload,

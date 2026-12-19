@@ -27,6 +27,11 @@ NOW_NY = datetime.datetime(2026, 12, 2, 16, 30, tzinfo=NY_TZ)  # Post-close Wed 
 LATEST_DATE = datetime.date(2026, 12, 2)
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _trading_dates(count=25, end=LATEST_DATE):
     dates = []
     d = end
@@ -419,7 +424,7 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         import web_server
 
         self._load_universe()
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         res = client.get("/api/analytics/sector_rotation")
         self.assertEqual(res.status_code, 200)
         body = res.json()

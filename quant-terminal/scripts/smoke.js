@@ -2,6 +2,7 @@
 // Starts the real server, checks the page and live data endpoints, then stops it.
 // Used by CI on Windows, macOS and Linux, and by the install prompt as its final check.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,7 +39,12 @@ await check('crypto candles (BTCUSDT 1h)', '/api/candles?symbol=BTCUSDT&tf=1h&li
 await check('stock candles (AAPL 1D)', '/api/candles?symbol=AAPL&tf=1D&limit=200', (b) => b.candles?.length >= 100 && (results.stockVia = b.provider));
 await check('watchlist quotes', '/api/quotes?symbols=BTCUSDT,ETHUSDT', (b) => Object.values(b).every((q) => q.price > 0));
 
-await fetch(`${base}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1' } }).catch(() => {});
+const actualPort = new URL(base).port;
+let token = '';
+try {
+  token = fs.readFileSync(path.join(root, 'data', 'smoke', `.session-token-${actualPort}`), 'utf8').trim();
+} catch { /* server may have exited */ }
+await fetch(`${base}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1', 'x-qt-token': token } }).catch(() => {});
 setTimeout(() => child.kill(), 1000).unref();
 
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name} (${r.ms} ms)${r.info ? `  ${r.info}` : ''}`);

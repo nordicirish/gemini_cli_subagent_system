@@ -30,6 +30,11 @@ import peak_predictor
 import web_server
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def setUpModule():
     """The Owner's approved target changes must not affect these tests."""
     settings = patch("target_tuner.SETTINGS_PATH", "missing.json")
@@ -176,7 +181,7 @@ class TestColabCalibrationAndStageD(unittest.TestCase):
             self.assertIn("colab_prior", live_pred)
 
     def test_calibration_http_endpoints(self):
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with tempfile.TemporaryDirectory() as td:
             cal_path = os.path.join(td, "colab_calibration.json")
             orig_import = colab_calibration.import_colab_calibration

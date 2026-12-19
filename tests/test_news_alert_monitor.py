@@ -69,6 +69,11 @@ FINNHUB_GENERAL = json.dumps([
 ])
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 class FakeFetcher:
     def __init__(self, routes):
         self.routes = routes
@@ -390,7 +395,7 @@ class TestConfigAndEndpoints(NewsMonitorTestBase):
         from fastapi.testclient import TestClient
         import web_server
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         res = client.get("/api/news_alerts")
         self.assertEqual(res.status_code, 200)
         self.assertIn("config", res.json()["news_monitor"])

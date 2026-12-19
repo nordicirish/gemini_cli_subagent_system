@@ -14,7 +14,11 @@
         (async () => {
             const status = document.getElementById('status');
             try {
-                const res = await fetch('/api/chart_terminal/open', { method: 'POST' });
+                const token = (document.querySelector('meta[name="gem-session-token"]')?.content || '').trim();
+                const res = await fetch('/api/chart_terminal/open', {
+                    method: 'POST',
+                    headers: token ? { 'X-GEM-Session': token } : {},
+                });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.detail || 'Quant Terminal did not start');
                 const target = new URL(data.url);

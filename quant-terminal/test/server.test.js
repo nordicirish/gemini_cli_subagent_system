@@ -8,10 +8,16 @@ import vm from 'node:vm';
 process.env.QT_OFFLINE = '1';
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'qt-test-'));
 const { start } = await import('../server.js');
-let server, base;
+let server, base, token;
 const H = { 'x-qt': '1', 'Content-Type': 'application/json' };
 
-before(async () => { const s = await start(0 || 39000 + Math.floor(Math.random() * 1000)); server = s.server; base = `http://127.0.0.1:${s.port}`; });
+before(async () => {
+  const s = await start(0 || 39000 + Math.floor(Math.random() * 1000));
+  server = s.server;
+  token = s.token;
+  H['x-qt-token'] = token;
+  base = `http://127.0.0.1:${s.port}`;
+});
 after(() => server.close());
 
 test('health and the app page load', async () => {
@@ -72,31 +78,95 @@ test('alerts can be created, listed and deleted', async () => {
 });
 
 test('a malformed custom indicator is refused on save and never replaces a working one', async () => {
-  const save = (code) => fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test format check', code }) });
-  const broken = "export default { name: 'Broken', calc: (bars) => ({ value: bars.slice(5).map((b) => b.close) }) };";
-  const r1 = await save(broken);
-  assert.equal(r1.status, 400);
-  assert.match((await r1.json()).error, /calc\(\) returned 295 values, but there are 300 bars/);
-  let list = await (await fetch(`${base}/api/custom`)).json();
-  assert.ok(!list.some((c) => c.file === 'test-format-check.js'), 'a refused new file is not kept');
-  const good = "export default { name: 'Fine', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };";
-  assert.equal((await save(good)).status, 200);
-  assert.equal((await save(broken)).status, 400);
-  const kept = await (await fetch(`${base}/custom/test-format-check.js`)).text();
-  assert.equal(kept, good, 'the working version stays');
-  list = await (await fetch(`${base}/api/custom`)).json();
-  assert.equal(list.find((c) => c.file === 'test-format-check.js').error, null);
-  await fetch(`${base}/api/custom/test-format-check.js`, { method: 'DELETE', headers: H });
+  const prev = process.env.QT_ALLOW_CUSTOM_CODE;
+  process.env.QT_ALLOW_CUSTOM_CODE = '1';
+  try {
+    const save = (code) => fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test format check', code }) });
+    const broken = "export default { name: 'Broken', calc: (bars) => ({ value: bars.slice(5).map((b) => b.close) }) };";
+    const r1 = await save(broken);
+    assert.equal(r1.status, 400);
+    assert.match((await r1.json()).error, /calc\(\) returned 295 values, but there are 300 bars/);
+    let list = await (await fetch(`${base}/api/custom`)).json();
+    assert.ok(!list.some((c) => c.file === 'test-format-check.js'), 'a refused new file is not kept');
+    const good = "export default { name: 'Fine', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };";
+    assert.equal((await save(good)).status, 200);
+    assert.equal((await save(broken)).status, 400);
+    const kept = await (await fetch(`${base}/custom/test-format-check.js`)).text();
+    assert.equal(kept, good, 'the working version stays');
+    list = await (await fetch(`${base}/api/custom`)).json();
+    assert.equal(list.find((c) => c.file === 'test-format-check.js').error, null);
+    await fetch(`${base}/api/custom/test-format-check.js`, { method: 'DELETE', headers: H });
+  } finally {
+    if (prev === undefined) delete process.env.QT_ALLOW_CUSTOM_CODE;
+    else process.env.QT_ALLOW_CUSTOM_CODE = prev;
+  }
 });
 
 test('POST /api/custom names Pine Script and accepts module.exports', async () => {
-  const save = (code) => fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test paste kinds', code }) });
-  const pine = await save('//@version=5\nindicator("My RSI")\nplot(ta.rsi(close, 14))');
-  assert.equal(pine.status, 400);
-  assert.match((await pine.json()).error, /This is Pine Script/);
-  const cjs = await save("module.exports = { name: 'CJS', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };");
-  assert.equal(cjs.status, 200);
-  await fetch(`${base}/api/custom/test-paste-kinds.js`, { method: 'DELETE', headers: H });
+  const prev = process.env.QT_ALLOW_CUSTOM_CODE;
+  process.env.QT_ALLOW_CUSTOM_CODE = '1';
+  try {
+    const save = (code) => fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test paste kinds', code }) });
+    const pine = await save('//@version=5\nindicator("My RSI")\nplot(ta.rsi(close, 14))');
+    assert.equal(pine.status, 400);
+    assert.match((await pine.json()).error, /This is Pine Script/);
+    const cjs = await save("module.exports = { name: 'CJS', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };");
+    assert.equal(cjs.status, 200);
+    await fetch(`${base}/api/custom/test-paste-kinds.js`, { method: 'DELETE', headers: H });
+  } finally {
+    if (prev === undefined) delete process.env.QT_ALLOW_CUSTOM_CODE;
+    else process.env.QT_ALLOW_CUSTOM_CODE = prev;
+  }
+});
+
+test('POST/DELETE /api/custom are disabled unless QT_ALLOW_CUSTOM_CODE=1', async () => {
+  const prev = process.env.QT_ALLOW_CUSTOM_CODE;
+  delete process.env.QT_ALLOW_CUSTOM_CODE;
+  try {
+    const p = await fetch(`${base}/api/custom`, {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ name: 'Blocked', code: 'export default { name: "x", calc: () => ({}) }' }),
+    });
+    assert.equal(p.status, 403);
+    const d = await fetch(`${base}/api/custom/blocked.js`, { method: 'DELETE', headers: H });
+    assert.equal(d.status, 403);
+  } finally {
+    if (prev !== undefined) process.env.QT_ALLOW_CUSTOM_CODE = prev;
+  }
+});
+
+test('writes without the session token are refused even with x-qt: 1', async () => {
+  const noTok = await fetch(`${base}/api/state`, { method: 'PUT', headers: { 'x-qt': '1', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(noTok.status, 403);
+  const badTok = await fetch(`${base}/api/state`, { method: 'PUT', headers: { 'x-qt': '1', 'x-qt-token': 'bad', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(badTok.status, 403);
+});
+
+test('index page injects qt-token meta tag with no-store', async () => {
+  const r = await fetch(`${base}/`);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  const html = await r.text();
+  assert.ok(html.includes(`<meta name="qt-token" content="${token}" />`));
+});
+
+test('webhook SSRF guard blocks loopback, private, link-local, and non-standard ports', async () => {
+  const blocked = [
+    'http://127.0.0.1:8000/api/clear_decision_log',
+    'http://localhost:8000/api/clear_decision_log',
+    'http://[::1]/x',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.1/hook',
+    'http://192.168.1.1/hook',
+    'https://example.com:8443/hook',
+    'https://user:pass@example.com/hook',
+  ];
+  for (const url of blocked) {
+    const wt = await fetch(`${base}/api/webhook-test`, { method: 'POST', headers: H, body: JSON.stringify({ url }) });
+    assert.equal(wt.status, 400, `webhook-test should block ${url}`);
+    const al = await fetch(`${base}/api/alerts`, { method: 'POST', headers: H, body: JSON.stringify({ symbol: 'BTCUSDT', right: 1, op: '>', webhook: url }) });
+    assert.equal(al.status, 400, `alerts should block ${url}`);
+  }
 });
 
 test('POST /api/backtest runs the tester on the server, with quant checks on request', async () => {
@@ -127,12 +197,19 @@ test('writes without the app header are refused', async () => {
 });
 
 test('a custom indicator file can be saved and loaded', async () => {
-  const code = "export default { name: 'Double close', calc: (bars, p, ta) => ({ value: ta.source(bars).map((v) => v * 2) }) };";
-  const r = await (await fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test double close', code }) })).json();
-  assert.equal(r.ok, true);
-  const list = await (await fetch(`${base}/api/custom`)).json();
-  assert.ok(list.some((c) => c.file === 'test-double-close.js'));
-  await fetch(`${base}/api/custom/test-double-close.js`, { method: 'DELETE', headers: H });
+  const prev = process.env.QT_ALLOW_CUSTOM_CODE;
+  process.env.QT_ALLOW_CUSTOM_CODE = '1';
+  try {
+    const code = "export default { name: 'Double close', calc: (bars, p, ta) => ({ value: ta.source(bars).map((v) => v * 2) }) };";
+    const r = await (await fetch(`${base}/api/custom`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Test double close', code }) })).json();
+    assert.equal(r.ok, true);
+    const list = await (await fetch(`${base}/api/custom`)).json();
+    assert.ok(list.some((c) => c.file === 'test-double-close.js'));
+    await fetch(`${base}/api/custom/test-double-close.js`, { method: 'DELETE', headers: H });
+  } finally {
+    if (prev === undefined) delete process.env.QT_ALLOW_CUSTOM_CODE;
+    else process.env.QT_ALLOW_CUSTOM_CODE = prev;
+  }
 });
 
 test('screener and scan work', async () => {
@@ -193,7 +270,7 @@ test('static files cannot escape their folder', async () => {
 test('POST /api/shutdown stops a running copy (used by the installer to update)', async () => {
   const { spawn } = await import('node:child_process');
   const port = 41000 + Math.floor(Math.random() * 1000);
-  const child = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT: String(port), QT_OFFLINE: '1' }, stdio: 'pipe' });
+  const child = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT: String(port), QT_OFFLINE: '1', QT_DATA_DIR: process.env.QT_DATA_DIR }, stdio: 'pipe' });
   const exited = new Promise((r) => child.on('exit', r));
   // Deadlines, not a fixed number of polls: on a busy machine the copy can take several seconds to start.
   const within = (ms, p, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} took over ${ms / 1000}s`)), ms).unref())]);
@@ -204,7 +281,10 @@ test('POST /api/shutdown stops a running copy (used by the installer to update)'
       exited.then((code) => no(new Error(`the copy exited (${code}) before it started:\n${out}`)));
     }), 'starting the copy');
     assert.equal((await fetch(`http://127.0.0.1:${actual}/api/shutdown`, { method: 'POST' })).status, 403, 'needs the app header');
-    assert.equal((await fetch(`http://127.0.0.1:${actual}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1' } })).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${actual}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1' } })).status, 403, 'needs the session token');
+    const tokFile = path.join(process.env.QT_DATA_DIR, `.session-token-${actual}`);
+    const childToken = fs.readFileSync(tokFile, 'utf8').trim();
+    assert.equal((await fetch(`http://127.0.0.1:${actual}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1', 'x-qt-token': childToken } })).status, 200);
     assert.equal(await within(10000, exited, 'shutting down'), 0);
   } finally {
     // Always stop it: a copy left running keeps this test file's process alive, and the whole run hangs.

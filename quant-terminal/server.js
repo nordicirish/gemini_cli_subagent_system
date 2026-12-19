@@ -5,6 +5,7 @@
 //   PORT=4000 node server.js  pick a port
 
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -22,6 +23,16 @@ import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
+import { assertSafeWebhookUrl } from "./lib/webhook-guard.js";
+
+const SESSION_TOKEN = crypto.randomBytes(32).toString("hex");
+function tokensMatch(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
@@ -101,6 +112,7 @@ function allowed(req) {
   if (!okHosts.has(host)) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {
     if (req.headers["x-qt"] !== "1") return false;
+    if (!tokensMatch(String(req.headers["x-qt-token"] || ""), SESSION_TOKEN)) return false;
     const origin = req.headers.origin;
     if (origin) {
       try {
@@ -122,6 +134,23 @@ function lanAddresses() {
 }
 
 const CSP = "script-src 'self'; object-src 'none'; base-uri 'self'";
+
+function serveIndex(res) {
+  const file = path.join(PUBLIC, "index.html");
+  fs.readFile(file, "utf8", (err, html) => {
+    if (err) return send(res, 404, "Not found");
+    const injected = html.replace(
+      /<head\b[^>]*>/i,
+      (m) => `${m}\n    <meta name="qt-token" content="${SESSION_TOKEN}" />`,
+    );
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": CSP,
+      "Cache-Control": "no-store",
+    });
+    res.end(injected);
+  });
+}
 
 function serveStatic(res, baseDir, rel) {
   const file = path.normalize(path.join(baseDir, rel));
@@ -222,7 +251,7 @@ async function handle(req, res) {
 
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
-      return serveStatic(res, PUBLIC, "index.html");
+      return serveIndex(res);
     if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
     return serveStatic(res, PUBLIC, p.slice(1));
   }
@@ -430,22 +459,30 @@ async function handle(req, res) {
     }
     if (p === "/api/webhook-test" && req.method === "POST") {
       const { url: hook } = await readBody(req);
-      if (!/^https?:\/\/[^\s]+$/i.test(String(hook || "")))
-        throw httpError(400, "Webhook must be an http(s) URL");
-      const r = await fetch(hook, {
+      const safeUrl = await assertSafeWebhookUrl(hook);
+      const r = await fetch(safeUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: "Quant Terminal test alert",
           content: "Quant Terminal test alert",
         }),
+        redirect: "manual",
         signal: AbortSignal.timeout(10000),
       });
+      if (r.status >= 300 && r.status < 400)
+        throw httpError(400, "Webhook redirects are not allowed");
       return send(res, 200, { ok: r.ok, status: r.status });
     }
     if (p === "/api/custom") {
       if (req.method === "GET") return send(res, 200, listCustom());
       if (req.method === "POST") {
+        if (process.env.QT_ALLOW_CUSTOM_CODE !== "1") {
+          return send(res, 403, {
+            error:
+              "Custom indicator HTTP writes are disabled by default for security. Set QT_ALLOW_CUSTOM_CODE=1 to enable them, or edit files in custom/ directly.",
+          });
+        }
         let { name, code } = await readBody(req);
         code = String(code || "");
         // Agents often write CommonJS; it means the same thing, so take it.
@@ -477,8 +514,20 @@ async function handle(req, res) {
       }
     }
     if (p.startsWith("/api/custom/") && req.method === "DELETE") {
-      const file = path.basename(p.slice(12));
-      fs.rmSync(path.join(CUSTOM, file), { force: true });
+      if (process.env.QT_ALLOW_CUSTOM_CODE !== "1") {
+        return send(res, 403, {
+          error:
+            "Custom indicator HTTP writes are disabled by default for security. Set QT_ALLOW_CUSTOM_CODE=1 to enable them, or edit files in custom/ directly.",
+        });
+      }
+      const file = p.slice(12);
+      if (!/^[a-z0-9._-]+\.js$/i.test(file))
+        throw httpError(400, "Invalid custom indicator filename");
+      const baseDir = path.resolve(CUSTOM);
+      const target = path.resolve(baseDir, file);
+      if (!target.startsWith(baseDir + path.sep))
+        throw httpError(400, "Invalid custom indicator filename");
+      fs.rmSync(target, { force: true });
       return send(res, 200, { ok: true });
     }
     if (p === "/api/shutdown" && req.method === "POST") {
@@ -512,6 +561,16 @@ function openBrowser(url) {
   }
 }
 
+const activeTokenFiles = new Set();
+function removeTokenFile(file) {
+  activeTokenFiles.delete(file);
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    /* ignore cleanup errors */
+  }
+}
+
 export function start(port = START_PORT, tries = 20) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -524,7 +583,18 @@ export function start(port = START_PORT, tries = 20) {
         resolve(start(port + 1, tries - 1));
       else reject(e);
     });
-    server.listen(port, HOST, () => resolve({ server, port }));
+    server.listen(port, HOST, () => {
+      const tokenFile = path.join(store.DATA_DIR, `.session-token-${port}`);
+      try {
+        fs.mkdirSync(store.DATA_DIR, { recursive: true });
+        fs.writeFileSync(tokenFile, SESSION_TOKEN, { mode: 0o600 });
+        activeTokenFiles.add(tokenFile);
+        server.once("close", () => removeTokenFile(tokenFile));
+      } catch {
+        /* ignore token file write errors in read-only test envs */
+      }
+      resolve({ server, port, token: SESSION_TOKEN });
+    });
   });
 }
 
@@ -552,6 +622,7 @@ if (isMain) {
   if (process.argv.includes("--open") || process.env.QT_OPEN === "1")
     openBrowser(url);
   const bye = () => {
+    for (const f of [...activeTokenFiles]) removeTokenFile(f);
     console.log("\n  Stopped.");
     process.exit(0);
   };

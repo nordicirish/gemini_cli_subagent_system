@@ -48,7 +48,9 @@ INVESTMENT_ROLES: Set[str] = {
 
 TRUSTED_SYSTEM_ROLES: Set[str] = {"System", "Human", "Owner"}
 
-ALL_VALID_ROLES: Set[str] = ENGINEERING_ROLES | INVESTMENT_ROLES | TRUSTED_SYSTEM_ROLES
+READ_ONLY_HTTP_ROLE: str = "HTTP Read-Only"
+
+ALL_VALID_ROLES: Set[str] = ENGINEERING_ROLES | INVESTMENT_ROLES | TRUSTED_SYSTEM_ROLES | {READ_ONLY_HTTP_ROLE}
 
 # Read-only permissions shared across analytical and engineering roles
 READ_ONLY_PERMISSIONS: Set[str] = {
@@ -72,6 +74,7 @@ ROLE_CLASSIFICATIONS: Dict[str, Set[str]] = {
     "System": {"READ", "WRITE"},
     "Human": {"READ", "WRITE"},
     "Owner": {"READ", "WRITE"},
+    READ_ONLY_HTTP_ROLE: {"READ"},
 }
 
 # Explicit Role -> Granted Permissions
@@ -123,6 +126,7 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
         "write_rules",
         "delegate_agent",
     },
+    READ_ONLY_HTTP_ROLE: set(READ_ONLY_PERMISSIONS),
 }
 
 # Allowed roles per financial/protected mutation operation

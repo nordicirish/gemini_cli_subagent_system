@@ -22,6 +22,11 @@ from tool_registry import GLOBAL_TOOL_REGISTRY  # noqa: E402
 NY_TZ = ZoneInfo("America/New_York")
 
 
+def _gem_session_headers():
+    import fetch_stocks
+    return {fetch_stocks.LOCAL_SESSION_TOKEN_HEADER: fetch_stocks.get_local_session_token()}
+
+
 def _build_5m_rth_and_vix(num_days: int = 18):
     rows = []
     idx = []
@@ -188,7 +193,7 @@ class TestQuantInvestigations(unittest.TestCase):
             tool_out = json.loads(tools.run_quant_investigation("overnight_to_morning_peak", "UMAC"))
         self.assertEqual(tool_out["status"], "ok")
 
-        client = TestClient(web_server.app)
+        client = TestClient(web_server.app, headers=_gem_session_headers())
         with patch("quant_investigations.run_investigation", return_value={"status": "ok", "ticker": "UMAC", "study_type": "overnight_to_morning_peak", "verdict": "MARGINAL_AFTER_FRICTION"}):
             ok_res = client.post("/api/analytics/investigate", json={"study_type": "overnight_to_morning_peak", "ticker": "UMAC"})
         self.assertEqual(ok_res.status_code, 200)

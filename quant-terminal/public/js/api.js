@@ -1,11 +1,23 @@
-// Thin wrapper over the local server. Writes carry the x-qt header the server requires.
+// Thin wrapper over the local server. Writes carry the x-qt header and per-launch session token.
+function qtToken() {
+  if (typeof document === "undefined") return "";
+  return document.querySelector('meta[name="qt-token"]')?.getAttribute("content") || "";
+}
+
+export function qtHeaders(extra = {}) {
+  return { "x-qt": "1", "x-qt-token": qtToken(), ...extra };
+}
+
 async function req(method, url, body) {
+  const isWrite = method !== "GET" && method !== "HEAD";
+  const headers = isWrite
+    ? qtHeaders(body !== undefined ? { "Content-Type": "application/json" } : {})
+    : body !== undefined
+      ? { "Content-Type": "application/json" }
+      : {};
   const res = await fetch(url, {
     method,
-    headers:
-      body !== undefined
-        ? { "Content-Type": "application/json", "x-qt": "1" }
-        : { "x-qt": "1" },
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
