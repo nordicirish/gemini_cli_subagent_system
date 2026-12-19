@@ -34,17 +34,18 @@ from zoneinfo import ZoneInfo
 try:
     from atomic_io import atomic_read_json, atomic_update_json
     from colab_calibration import load_colab_artifact
-    from colab_workers.quant_scout_worker import infer_sector_for_ticker, normalize_sector_name
+    from colab_workers.quant_scout_worker import _FALLBACK_SECTOR_MAP, infer_sector_for_ticker, normalize_sector_name
     from yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
 except ImportError:
     from python.atomic_io import atomic_read_json, atomic_update_json
     from python.colab_calibration import load_colab_artifact
-    from python.colab_workers.quant_scout_worker import infer_sector_for_ticker, normalize_sector_name
+    from python.colab_workers.quant_scout_worker import _FALLBACK_SECTOR_MAP, infer_sector_for_ticker, normalize_sector_name
     from python.yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
 
 NY_TZ = ZoneInfo("America/New_York")
 BENCHMARK_SYMBOL = "SPY"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=3mo&interval=1d"
+YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search?q={symbol}&quotesCount=3&newsCount=0"
 
 LOOKBACK_SHORT = 5
 LOOKBACK_MED = 20
@@ -56,7 +57,11 @@ CLOSED_REFRESH_INTERVAL_SECONDS = 2 * 60 * 60
 RETRY_INTERVAL_SECONDS = 3 * 60
 MIN_MANUAL_REFRESH_SECONDS = 30.0
 SETTINGS_PATH = os.path.join("cache", "sector_rotation_settings.json")
+TICKER_SECTOR_CACHE_PATH = os.path.join("cache", "ticker_sectors_cache.json")
 _EXT_SECTOR_MAP_TTL_SEC = 60.0
+_TICKER_SECTOR_CACHE_TTL_SEC = 30 * 24 * 3600
+_TICKER_SECTOR_MISS_TTL_SEC = 24 * 3600
+_MAX_TICKER_LOOKUPS_PER_REFRESH = 8
 
 ROTATION_SIGNAL_BUCKETS: Tuple[str, ...] = ("held_outflow", "early_inflow", "defensive_shift")
 WATCH_MIN_ROTATION_INDEX = 50
@@ -187,6 +192,7 @@ _last_attempt_mono: float = 0.0
 _refresher: Optional[threading.Thread] = None
 _settings_cache: Optional[Tuple[str, Optional[int], Dict[str, Any]]] = None
 _ext_sector_map_cache: Optional[Tuple[float, Optional[int], Dict[str, str]]] = None
+_ticker_sector_disk_cache: Optional[Tuple[str, Optional[int], Dict[str, str]]] = None
 
 
 def _utc_now() -> datetime.datetime:
@@ -557,8 +563,169 @@ def compute_strength(
     return strength, flow_score, conviction
 
 
+def _parse_iso_utc(raw: Any) -> Optional[datetime.datetime]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _read_raw_ticker_sector_cache() -> Dict[str, Any]:
+    try:
+        data = atomic_read_json(TICKER_SECTOR_CACHE_PATH, default={})
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _load_ticker_sector_cache() -> Dict[str, str]:
+    """Read fresh mapped ticker -> canonical sector entries from TICKER_SECTOR_CACHE_PATH."""
+    global _ticker_sector_disk_cache
+    abs_path = os.path.abspath(TICKER_SECTOR_CACHE_PATH)
+    try:
+        mtime_ns: Optional[int] = os.stat(abs_path).st_mtime_ns
+    except OSError:
+        mtime_ns = None
+    with _lock:
+        if (
+            _ticker_sector_disk_cache is not None
+            and _ticker_sector_disk_cache[0] == abs_path
+            and _ticker_sector_disk_cache[1] == mtime_ns
+        ):
+            return dict(_ticker_sector_disk_cache[2])
+
+    out: Dict[str, str] = {}
+    if mtime_ns is not None:
+        raw = _read_raw_ticker_sector_cache()
+        now_utc = _utc_now()
+        for raw_sym, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            sym = str(raw_sym or "").strip().upper()
+            sec = str(entry.get("sector") or "").strip()
+            if not sym or not sec or sec == "Other":
+                continue
+            updated = _parse_iso_utc(entry.get("updated_at_utc"))
+            if updated is None:
+                continue
+            if (now_utc - updated).total_seconds() <= _TICKER_SECTOR_CACHE_TTL_SEC:
+                out[sym] = normalize_sector_name(sec, symbol=sym)
+    with _lock:
+        _ticker_sector_disk_cache = (abs_path, mtime_ns, dict(out))
+    return out
+
+
+def lookup_and_cache_ticker_sectors(
+    symbols: Sequence[str],
+    timeout: float = 5.0,
+    log: Optional[Callable[[str], None]] = None,
+) -> Dict[str, str]:
+    """Lookup unmapped equity sectors via Yahoo search and cache atomically with TTL."""
+    global _ext_sector_map_cache, _ticker_sector_disk_cache
+    ext_map = _load_external_sector_map()
+    raw_cache = _read_raw_ticker_sector_cache()
+    now_utc = _utc_now()
+
+    seen = set()
+    to_lookup: List[str] = []
+    for raw in symbols or ():
+        sym = str(raw or "").strip().upper()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        if sym in _SPEC_BY_ETF or sym in _FALLBACK_SECTOR_MAP or sym in ext_map:
+            continue
+        entry = raw_cache.get(sym)
+        if isinstance(entry, dict):
+            updated = _parse_iso_utc(entry.get("updated_at_utc"))
+            if updated is not None:
+                age_sec = (now_utc - updated).total_seconds()
+                cached_sec = str(entry.get("sector") or "").strip()
+                ttl = _TICKER_SECTOR_CACHE_TTL_SEC if (cached_sec and cached_sec != "Other") else _TICKER_SECTOR_MISS_TTL_SEC
+                if age_sec <= ttl:
+                    continue
+        to_lookup.append(sym)
+        if len(to_lookup) >= _MAX_TICKER_LOOKUPS_PER_REFRESH:
+            break
+
+    if not to_lookup:
+        return {}
+
+    updates: Dict[str, Dict[str, str]] = {}
+    resolved_out: Dict[str, str] = {}
+    for sym in to_lookup:
+        if YAHOO_THROTTLE.cooling_down():
+            break
+        try:
+            resp = _http_get(YAHOO_SEARCH_URL.format(symbol=sym), timeout=timeout)
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                YAHOO_THROTTLE.record_rate_limited(f"sector_lookup:{sym}")
+                break
+            if log:
+                log(f"[Sector Rotation] Sector lookup failed for {sym}: {exc}")
+            continue
+        status_code = getattr(resp, "status_code", None)
+        if status_code == 429:
+            YAHOO_THROTTLE.record_rate_limited(f"sector_lookup:{sym}")
+            break
+        if status_code != 200:
+            continue
+        try:
+            payload = json.loads(getattr(resp, "text", "") or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        quotes = payload.get("quotes")
+        if not isinstance(quotes, list):
+            continue
+        match = next(
+            (q for q in quotes if isinstance(q, dict) and str(q.get("symbol") or "").strip().upper() == sym),
+            None,
+        )
+        raw_sec = ""
+        raw_ind = ""
+        if isinstance(match, dict):
+            raw_sec = str(match.get("sectorDisp") or match.get("sector") or "").strip()
+            raw_ind = str(match.get("industryDisp") or match.get("industry") or "").strip()
+        resolved = normalize_sector_name(raw_sec, sub_industry=raw_ind, symbol=sym) if (raw_sec or raw_ind) else "Other"
+        if not resolved:
+            resolved = "Other"
+        updates[sym] = {
+            "sector": resolved,
+            "raw_sector": raw_sec,
+            "raw_industry": raw_ind,
+            "updated_at_utc": _iso_z(now_utc),
+        }
+        resolved_out[sym] = resolved
+
+    if updates:
+        try:
+            def _merge(existing: Any) -> Dict[str, Any]:
+                base = dict(existing) if isinstance(existing, dict) else {}
+                base.update(updates)
+                return base
+
+            atomic_update_json(TICKER_SECTOR_CACHE_PATH, _merge, default_factory=dict)
+            with _lock:
+                _ext_sector_map_cache = None
+                _ticker_sector_disk_cache = None
+        except Exception as exc:
+            if log:
+                log(f"[Sector Rotation Warning] Could not persist ticker sector cache: {exc}")
+
+    return resolved_out
+
+
 def _load_external_sector_map() -> Dict[str, str]:
-    """Build cached read-only ticker -> canonical sector map from quant_scout artifact and config.json."""
+    """Build cached read-only ticker -> canonical sector map from quant_scout artifact, config.json, and disk cache."""
     global _ext_sector_map_cache
     now_mono = time.monotonic()
     cfg_path = os.path.join("context", "config.json")
@@ -602,6 +769,12 @@ def _load_external_sector_map() -> Dict[str, str]:
                         sym = str(raw_sym or "").strip().upper()
                         if sym and sym not in out:
                             out[sym] = norm_sec
+    except Exception:
+        pass
+    try:
+        for sym, sec in _load_ticker_sector_cache().items():
+            if sym and sym not in out:
+                out[sym] = sec
     except Exception:
         pass
     with _lock:
@@ -740,6 +913,7 @@ def get_status(
             "watchlist_inflow_leaders": [],
             "unclassified_holdings": [],
             "unavailable_held_sectors": [],
+            "ticker_sectors": {},
         }
 
     spy_m = _compute_metrics(spy_snap, cur_ny)
@@ -874,6 +1048,34 @@ def get_status(
             "watchlist_inflow_leaders": [],
             "unclassified_holdings": unclassified_holdings,
             "unavailable_held_sectors": sorted(unavailable_held_sectors),
+            "ticker_sectors": {
+                sym: (
+                    {
+                        "sector": _SPEC_BY_SECTOR[sec].sector,
+                        "short_label": _SPEC_BY_SECTOR[sec].short_label,
+                        "etf": _SPEC_BY_SECTOR[sec].etf,
+                        "phase": None,
+                        "strength_score": None,
+                        "flow_score": None,
+                        "rs_5d_pct": None,
+                        "rvol_5d": None,
+                        "available": False,
+                    }
+                    if sec in _SPEC_BY_SECTOR
+                    else {
+                        "sector": "Other",
+                        "short_label": "Other",
+                        "etf": None,
+                        "phase": None,
+                        "strength_score": None,
+                        "flow_score": None,
+                        "rs_5d_pct": None,
+                        "rvol_5d": None,
+                        "available": False,
+                    }
+                )
+                for sym, sec in ticker_sector_by_sym.items()
+            },
         }
 
     # Market-wide dispersion strictly across the 11 GICS sector ETFs (no double-counting thematics).
@@ -1005,6 +1207,48 @@ def get_status(
     else:
         overall_state = STATE_CALM
 
+    sector_row_by_name = {r["sector"]: r for r in clean_sectors}
+    ticker_sectors: Dict[str, Dict[str, Any]] = {}
+    for sym, sec in ticker_sector_by_sym.items():
+        if sec in sector_row_by_name:
+            r = sector_row_by_name[sec]
+            ticker_sectors[sym] = {
+                "sector": r["sector"],
+                "short_label": r["short_label"],
+                "etf": r["etf"],
+                "phase": r["phase"],
+                "strength_score": r["strength_score"],
+                "flow_score": r["flow_score"],
+                "rs_5d_pct": r["rs_5d_pct"],
+                "rvol_5d": r["rvol_5d"],
+                "available": True,
+            }
+        elif sec in _SPEC_BY_SECTOR:
+            spec = _SPEC_BY_SECTOR[sec]
+            ticker_sectors[sym] = {
+                "sector": spec.sector,
+                "short_label": spec.short_label,
+                "etf": spec.etf,
+                "phase": None,
+                "strength_score": None,
+                "flow_score": None,
+                "rs_5d_pct": None,
+                "rvol_5d": None,
+                "available": False,
+            }
+        else:
+            ticker_sectors[sym] = {
+                "sector": "Other",
+                "short_label": "Other",
+                "etf": None,
+                "phase": None,
+                "strength_score": None,
+                "flow_score": None,
+                "rs_5d_pct": None,
+                "rvol_5d": None,
+                "available": False,
+            }
+
     return {
         **base,
         "available": True,
@@ -1035,6 +1279,7 @@ def get_status(
         "watchlist_inflow_leaders": watchlist_inflow_leaders[:4],
         "unclassified_holdings": unclassified_holdings,
         "unavailable_held_sectors": sorted(unavailable_held_sectors),
+        "ticker_sectors": ticker_sectors,
     }
 
 
@@ -1256,6 +1501,13 @@ def refresh(
             _last_error = "; ".join(errors[:6]) if errors else None
         if errors and log:
             log(f"[Sector Rotation Warning] Partial/failed refresh: {'; '.join(errors[:4])}")
+
+        if not YAHOO_THROTTLE.cooling_down() and (held_tickers or watchlist_tickers):
+            try:
+                lookup_and_cache_ticker_sectors(list(held_tickers) + list(watchlist_tickers), log=log)
+            except Exception as exc:
+                if log:
+                    log(f"[Sector Rotation Warning] Ticker sector lookup failed: {exc}")
 
         if alert_sink is not None and not errors:
             try:

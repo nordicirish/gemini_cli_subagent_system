@@ -3219,6 +3219,7 @@ function renderSectorRotationPanel(status) {
     if (!tbody) return;
 
     const data = status && typeof status === 'object' ? status : {};
+    if (status && typeof status === 'object') _lastSectorRotationStatus = data;
     if (!data.available || !Array.isArray(data.sectors) || !data.sectors.length) {
         if (asOfEl) asOfEl.textContent = '11 GICS + 4 thematic ETFs vs SPY · unavailable';
         if (strValEl) { strValEl.textContent = '—'; strValEl.className = 'rot-kpi-main'; }
@@ -3231,6 +3232,9 @@ function renderSectorRotationPanel(status) {
         if (expSubEl) expSubEl.textContent = 'Checks holdings and watchlist for sector flow';
         tbody.innerHTML = `<tr><td colspan="7" class="empty-msg">${_escAlertHtml(data.reason ? `Unavailable: ${data.reason}` : 'No sector rotation data available yet.')}</td></tr>`;
         renderSectorRotationTuningDrawer(data);
+        if (Array.isArray(_positionsInput) && _positionsInput.length && !_draggedRow && typeof renderPositionsTable === 'function') {
+            renderPositionsTable(_positionsInput);
+        }
         return;
     }
 
@@ -3340,6 +3344,9 @@ function renderSectorRotationPanel(status) {
     const table = document.getElementById('sector-rotation-table');
     _applySectorRotationDomSort(table, _rotSortKey, _rotSortDir, false);
     renderSectorRotationTuningDrawer(data);
+    if (Array.isArray(_positionsInput) && _positionsInput.length && !_draggedRow && typeof renderPositionsTable === 'function') {
+        renderPositionsTable(_positionsInput);
+    }
 }
 window.renderSectorRotationPanel = renderSectorRotationPanel;
 
@@ -3912,11 +3919,80 @@ function _positionFigures(p) {
     };
 }
 
+function _positionSectorInfo(rawTicker) {
+    const sym = String(rawTicker || '').trim().toUpperCase();
+    if (!sym || !_lastSectorRotationStatus || typeof _lastSectorRotationStatus !== 'object') return null;
+    const map = _lastSectorRotationStatus.ticker_sectors;
+    if (map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, sym)) {
+        const entry = map[sym];
+        if (entry && typeof entry === 'object') return entry;
+    }
+    const sectors = _lastSectorRotationStatus.sectors;
+    if (Array.isArray(sectors)) {
+        for (const row of sectors) {
+            if (!row || typeof row !== 'object') continue;
+            const held = Array.isArray(row.held_tickers) ? row.held_tickers : [];
+            const watch = Array.isArray(row.watchlist_tickers) ? row.watchlist_tickers : [];
+            if (String(row.etf || '').toUpperCase() === sym || held.includes(sym) || watch.includes(sym)) {
+                return {
+                    sector: row.sector,
+                    short_label: row.short_label || row.sector,
+                    etf: row.etf,
+                    phase: row.phase,
+                    strength_score: row.strength_score,
+                    flow_score: row.flow_score,
+                    rs_5d_pct: row.rs_5d_pct,
+                    rvol_5d: row.rvol_5d,
+                    available: true,
+                };
+            }
+        }
+    }
+    return null;
+}
+
+function _renderPositionSectorCell(rawTicker) {
+    const info = _positionSectorInfo(rawTicker);
+    if (!info || !info.sector || info.sector === 'Other') {
+        return '<td class="pos-sector-cell text-muted" title="Sector not yet mapped">—</td>';
+    }
+    const secRaw = String(info.sector || '');
+    const secEsc = _escAlertHtml(secRaw);
+    const shortEsc = _escAlertHtml(String(info.short_label || secRaw));
+    const etfEsc = info.etf ? _escAlertHtml(String(info.etf)) : '';
+    const etfHtml = etfEsc ? `<span class="pos-sector-etf">${etfEsc}</span>` : '';
+    if (info.available && info.strength_score !== null && info.strength_score !== undefined) {
+        const phaseKey = Object.prototype.hasOwnProperty.call(SECTOR_ROT_PHASE_META, info.phase) ? info.phase : 'NEUTRAL';
+        const pm = SECTOR_ROT_PHASE_META[phaseKey];
+        const strength = Math.max(0, Math.min(100, Number(info.strength_score) || 0));
+        const flowScore = Number(info.flow_score || 0);
+        const fillCls = flowScore > 0 ? 'inflow' : (flowScore < 0 ? 'outflow' : 'neutral');
+        const arrow = flowScore > 0 ? '▲' : (flowScore < 0 ? '▼' : '•');
+        const tipEsc = _escAlertHtml(
+            `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Strength ${strength}/100 · 5D vs SPY ${_fmtSignedPct(info.rs_5d_pct, 2)} · Click to inspect sector rotation`
+        );
+        return `<td class="pos-sector-cell" title="${tipEsc}">`
+            + `<button type="button" class="pos-sector-link" data-pos-sector-jump="${secEsc}"><span class="pos-sector-name">${shortEsc}</span>${etfHtml}</button>`
+            + `<span class="pos-sector-strength"><span class="rot-mini-bar pos-sector-bar" aria-hidden="true"><span class="rot-mini-fill ${fillCls}" style="width: ${strength}%;"></span></span>`
+            + `<span class="pos-sector-score ${pm.cls}">${arrow} ${strength}</span></span></td>`;
+    }
+    const tipEsc = _escAlertHtml(`${secRaw}${info.etf ? ` (${info.etf})` : ''} · Sector rotation data unavailable`);
+    return `<td class="pos-sector-cell" title="${tipEsc}">`
+        + `<button type="button" class="pos-sector-link" data-pos-sector-jump="${secEsc}"><span class="pos-sector-name">${shortEsc}</span>${etfHtml}</button>`
+        + `<span class="pos-sub text-muted">—</span></td>`;
+}
+
 function _sortPositions(list) {
     if (!_posSort) return _inTickerOrder(list);
     const key = _posSort.key;
     const val = (p) => {
         if (key === 'ticker') return String(p.ticker || '').toUpperCase();
+        if (key === 'sector') {
+            const info = _positionSectorInfo(p.ticker);
+            return info && info.available && info.flow_score !== null && info.flow_score !== undefined && Number.isFinite(Number(info.flow_score))
+                ? Number(info.flow_score)
+                : null;
+        }
         const f = _positionFigures(p);
         return { shares: f.shares, price: f.price, wac: f.wac, value: f.mv, weight: f.mv, today: f.todayPct, pnl: f.pnl }[key];
     };
@@ -3956,7 +4032,9 @@ function cyclePositionsSort(key) {
 window.cyclePositionsSort = cyclePositionsSort;
 document.addEventListener('click', (ev) => {
     const btn = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sort]') : null;
-    if (btn) cyclePositionsSort(btn.dataset.posSort);
+    if (btn) { cyclePositionsSort(btn.dataset.posSort); return; }
+    const secJump = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sector-jump]') : null;
+    if (secJump) openSectorRotationView(secJump.getAttribute('data-pos-sector-jump'));
 });
 
 function _renderPortfolioKpiStrip(k) {
@@ -4042,7 +4120,7 @@ function _renderPositionsFoot(list) {
             <td class="num">${_posTwoLine(_posMoney(t.mv, '$'), mvEur === null ? '' : _posMoney(mvEur, '€'))}</td>
             <td class="num ${_posCls(today)}">${_posTwoLine(todayPct === null ? '—' : `${todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(todayPct).toFixed(2)}%`, today === null ? '' : _posSigned(today, '$'))}</td>
             <td class="num ${_posCls(pnl)}">${_posTwoLine(_posPnlText(pnl, '$', pnlPct), pnlEur !== null ? _posSigned(pnlEur, '€') : '')}</td>
-            <td class="num">100%</td><td></td>
+            <td class="num">100%</td><td></td><td></td>
         </tr>`];
     if (cashEur !== null && rate !== null && rate > 0) {
         const cashUsd = cashEur * rate;
@@ -4050,12 +4128,12 @@ function _renderPositionsFoot(list) {
         <tr class="positions-cash-row">
             <td>Cash</td><td></td><td></td><td></td>
             <td class="num">${_posTwoLine(_posMoney(cashUsd, '$'), _posMoney(cashEur, '€'))}</td>
-            <td></td><td></td><td></td><td></td>
+            <td></td><td></td><td></td><td></td><td></td>
         </tr>
         <tr class="positions-total-row positions-grand-total">
             <td>Total</td><td></td><td></td><td></td>
             <td class="num">${_posTwoLine(_posMoney(t.mv + cashUsd, '$'), mvEur === null ? '' : _posMoney(mvEur + cashEur, '€'))}</td>
-            <td></td><td></td><td></td><td></td>
+            <td></td><td></td><td></td><td></td><td></td>
         </tr>`);
     }
     foot.innerHTML = rows.join('');
@@ -4071,7 +4149,7 @@ function renderPositionsTable(positions) {
     _syncPositionsSortUi();
     _renderPositionsFoot(list);
     if (!list.length) {
-        body.innerHTML = '<tr><td colspan="9" class="empty-msg">No holdings yet — add them under “Edit holdings &amp; cash”.</td></tr>';
+        body.innerHTML = '<tr><td colspan="10" class="empty-msg">No holdings yet — add them under “Edit holdings &amp; cash”.</td></tr>';
         return;
     }
     const totalMv = list.reduce((acc, p) => acc + (_posNum(p.market_value_usd) || 0), 0);
@@ -4098,6 +4176,7 @@ function renderPositionsTable(positions) {
                 <td class="num ${_posCls(f.todayPct)}">${_posTwoLine(todayTxt, f.todayUsd === null ? '' : _posSigned(f.todayUsd, '$'))}</td>
                 <td class="num ${_posCls(f.pnl)}">${_posTwoLine(_posPnlText(f.pnl, '$', f.pnlPct), f.pnlEur === null ? '' : _posSigned(f.pnlEur, '€'))}</td>
                 <td class="num">${weight === null ? '—' : `${weight.toFixed(1)}%`}</td>
+                ${_renderPositionSectorCell(p.ticker || '')}
                 <td><button type="button" class="cmd-plan-btn" data-plan-ticker="${sym}" title="Open trade plan for ${sym}">Trade plan</button></td>
             </tr>`;
     }).join('');

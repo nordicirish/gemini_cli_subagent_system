@@ -98,6 +98,11 @@ class SectorRotationStateMixin:
         )
         self._settings_patch.start()
         self.addCleanup(self._settings_patch.stop)
+        self._ticker_cache_patch = patch.object(
+            sr, "TICKER_SECTOR_CACHE_PATH", os.path.join(self._tmpdir.name, "ticker_sectors_cache.json")
+        )
+        self._ticker_cache_patch.start()
+        self.addCleanup(self._ticker_cache_patch.stop)
         self.addCleanup(self._tmpdir.cleanup)
         self._saved = (
             dict(sr._latest),
@@ -105,12 +110,14 @@ class SectorRotationStateMixin:
             sr._last_attempt_mono,
             sr._settings_cache,
             sr._ext_sector_map_cache,
+            sr._ticker_sector_disk_cache,
         )
         sr._latest.clear()
         sr._last_error = None
         sr._last_attempt_mono = 0.0
         sr._settings_cache = None
         sr._ext_sector_map_cache = None
+        sr._ticker_sector_disk_cache = None
         sr.YAHOO_THROTTLE.reset()
         clock = patch("sector_rotation._ny_now", return_value=NOW_NY)
         clock.start()
@@ -126,6 +133,7 @@ class SectorRotationStateMixin:
         sr._last_attempt_mono = self._saved[2]
         sr._settings_cache = self._saved[3]
         sr._ext_sector_map_cache = self._saved[4]
+        sr._ticker_sector_disk_cache = self._saved[5]
         sr.YAHOO_THROTTLE.reset()
         super().tearDown()
 
@@ -628,6 +636,104 @@ class TestThresholdsAndBacktestTuning(SectorRotationStateMixin, unittest.TestCas
         with patch.object(web_server, "IMPROVEMENT_STORE", store2):
             staged = web_server._stage_review_rule_proposals(reply, "turn-test", rot_perf=low_perf)
         self.assertEqual(staged, [])
+
+    def test_drone_ticker_sector_mapping_and_ticker_sectors_contract(self):
+        ext_map = {}
+        for sym in ("UMAC", "XTND", "AVEX", "KOPN", "RCAT", "DPRO", "ONDS", "AVAV", "KTOS"):
+            self.assertEqual(sr._resolve_ticker_sector(sym, ext_map), "Aerospace & Defense", f"{sym} should map to ITA")
+        self.assertEqual(sr._resolve_ticker_sector("AKAM", ext_map), "Technology")
+        self.assertEqual(sr._resolve_ticker_sector("DFTX", ext_map), "Biotech")
+        self.assertEqual(sr._resolve_ticker_sector("FRVO", ext_map), "Utilities")
+        self.assertEqual(sr._resolve_ticker_sector("PDYN", ext_map), "AI & Data")
+        self.assertEqual(sr._resolve_ticker_sector("JOBY", ext_map), "Industrials")
+
+        self._load_universe({
+            "ITA": _bars("100", "100", "104", volumes=[1000000] * 20 + [1500000] * 5),
+            "XBI": _bars("100", "102", "98", volumes=[1000000] * 25),
+        })
+        status = sr.get_status(held_tickers=["UMAC", "REGN", "ZZZZ"], watchlist_tickers=["FRVO"])
+        self.assertTrue(status["available"])
+        ts = status["ticker_sectors"]
+        self.assertEqual(ts["UMAC"]["sector"], "Aerospace & Defense")
+        self.assertEqual(ts["UMAC"]["etf"], "ITA")
+        self.assertTrue(ts["UMAC"]["available"])
+        self.assertIsInstance(ts["UMAC"]["strength_score"], int)
+        self.assertIsInstance(ts["UMAC"]["flow_score"], int)
+        self.assertEqual(ts["REGN"]["sector"], "Biotech")
+        self.assertEqual(ts["REGN"]["etf"], "XBI")
+        self.assertEqual(ts["FRVO"]["sector"], "Utilities")
+        self.assertEqual(ts["FRVO"]["etf"], "XLU")
+        self.assertEqual(ts["ZZZZ"]["sector"], "Other")
+        self.assertFalse(ts["ZZZZ"]["available"])
+        self.assertIsNone(ts["ZZZZ"]["etf"])
+
+    def test_lookup_and_cache_ticker_sectors_yahoo_aliases_and_throttle(self):
+        responses = {
+            "NEWFIN": SimpleNamespace(
+                status_code=200,
+                text=json.dumps({
+                    "quotes": [{
+                        "symbol": "NEWFIN",
+                        "sectorDisp": "Financial Services",
+                        "industryDisp": "Asset Management",
+                    }]
+                }),
+            ),
+            "NEWBIO": SimpleNamespace(
+                status_code=200,
+                text=json.dumps({
+                    "quotes": [{
+                        "symbol": "NEWBIO",
+                        "sectorDisp": "Healthcare",
+                        "industryDisp": "Biotechnology",
+                    }]
+                }),
+            ),
+            "NEWDEF": SimpleNamespace(
+                status_code=200,
+                text=json.dumps({
+                    "quotes": [{
+                        "symbol": "NEWDEF",
+                        "sectorDisp": "Industrials",
+                        "industryDisp": "Aerospace & Defense",
+                    }]
+                }),
+            ),
+        }
+        calls = []
+
+        def fake_get(url, timeout=5.0):
+            calls.append(url)
+            for sym, resp in responses.items():
+                if f"q={sym}&" in url:
+                    return resp
+            return SimpleNamespace(status_code=404, text="{}")
+
+        with patch("sector_rotation._http_get", side_effect=fake_get):
+            resolved = sr.lookup_and_cache_ticker_sectors(["NEWFIN", "NEWBIO", "NEWDEF", "UMAC"])
+            self.assertEqual(resolved, {
+                "NEWFIN": "Financials",
+                "NEWBIO": "Biotech",
+                "NEWDEF": "Aerospace & Defense",
+            })
+            # UMAC is already in curated fallback map so only 3 lookups happen.
+            self.assertEqual(len(calls), 3)
+            # Second call hits disk cache (zero extra HTTP calls).
+            again = sr.lookup_and_cache_ticker_sectors(["NEWFIN", "NEWBIO", "NEWDEF"])
+            self.assertEqual(again, {})
+            self.assertEqual(len(calls), 3)
+
+        # Verify persisted entries merge into _load_external_sector_map()
+        ext = sr._load_external_sector_map()
+        self.assertEqual(ext["NEWFIN"], "Financials")
+        self.assertEqual(ext["NEWBIO"], "Biotech")
+        self.assertEqual(ext["NEWDEF"], "Aerospace & Defense")
+
+        # HTTP 429 records throttle cooldown and fails closed without corrupting cache
+        with patch("sector_rotation._http_get", return_value=SimpleNamespace(status_code=429, text="")):
+            rl_out = sr.lookup_and_cache_ticker_sectors(["RATEHIT"])
+        self.assertEqual(rl_out, {})
+        self.assertTrue(sr.YAHOO_THROTTLE.cooling_down())
 
 
 if __name__ == "__main__":

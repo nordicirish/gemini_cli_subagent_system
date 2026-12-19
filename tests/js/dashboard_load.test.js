@@ -3269,6 +3269,57 @@ async function main() {
         assert(/Math\.max\(0\.86,/.test(modernSrc), '_applyChatFontSize must enforce >= 0.86rem floor');
     });
 
+    check('Positions Sector column: renders sector ETF, strength bar/score, unmapped —, 10-cell footer, and sorts by flow_score', () => {
+        const hdrBtn = window.document.querySelector('#positions-table thead th button[data-pos-sort="sector"]');
+        assert(hdrBtn, 'Sector sortable column button must exist in #positions-table thead');
+        assert.strictEqual(hdrBtn.getAttribute('aria-description'), 'Sortable');
+
+        window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
+        window.renderPositionsTable([
+            { ticker: 'UMAC', shares: 10, wac: 10, price: 12, market_value_usd: 120, market_value_eur: 110 },
+            { ticker: 'REGN', shares: 1, wac: 500, price: 600, market_value_usd: 600, market_value_eur: 550 },
+            { ticker: 'ZZZZ', shares: 5, wac: 20, price: 22, market_value_usd: 110, market_value_eur: 100 },
+        ]);
+        window.renderSectorRotationPanel({
+            available: true,
+            state: 'WATCH',
+            as_of_date: '2026-12-02',
+            rotation_index: 54,
+            intensity_label: 'MODERATE',
+            spread_5d_pct: '3.20',
+            macro_tilt: 'RISK_ON',
+            defensive_tilt_5d_pct: '-1.50',
+            gics_available: 11,
+            gics_total: 11,
+            benchmark: { symbol: 'SPY', ret_5d_pct: '0.50' },
+            sectors: [
+                { etf: 'ITA', sector: 'Aerospace & Defense', short_label: 'Defense', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, rs_5d_pct: '2.40', rs_20d_pct: '0.10', rvol_5d: '1.35', held_tickers: ['UMAC'], watchlist_tickers: [] },
+                { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rs_20d_pct: '1.20', rvol_5d: '1.20', held_tickers: ['REGN'], watchlist_tickers: [] },
+            ],
+            ticker_sectors: {
+                UMAC: { sector: 'Aerospace & Defense', short_label: 'Defense', etf: 'ITA', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, rs_5d_pct: '2.40', rvol_5d: '1.35', available: true },
+                REGN: { sector: 'Biotech', short_label: 'Biotech', etf: 'XBI', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rvol_5d: '1.20', available: true },
+                ZZZZ: { sector: 'Other', short_label: 'Other', etf: null, phase: null, strength_score: null, flow_score: null, rs_5d_pct: null, rvol_5d: null, available: false },
+            },
+        });
+        const footCells = window.document.querySelectorAll('#portfolio-positions-foot tr.positions-total-row:first-child td').length;
+        assert.strictEqual(footCells, 10, `expected 10 footer cells, got ${footCells}`);
+
+        const umacCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="UMAC"]').cells[8];
+        assert(umacCell.textContent.includes('Defense') && umacCell.textContent.includes('ITA') && umacCell.textContent.includes('74'), `UMAC sector cell: ${umacCell.textContent}`);
+        assert(umacCell.querySelector('.rot-mini-fill.inflow'), 'UMAC should show inflow mini bar');
+        const zzzCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="ZZZZ"]').cells[8];
+        assert.strictEqual(zzzCell.textContent.trim(), '—', 'unmapped ticker should show —');
+
+        const order = () => [...window.document.querySelectorAll('#portfolio-positions-body tr[data-ticker]')].map((r) => r.dataset.ticker).join(' ');
+        hdrBtn.click(); // desc: highest flow_score first, unmapped last
+        assert.strictEqual(order(), 'UMAC REGN ZZZZ');
+        hdrBtn.click(); // asc: weakest flow_score first, unmapped last
+        assert.strictEqual(order(), 'REGN UMAC ZZZZ');
+        hdrBtn.click(); // reset to own order
+        window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
+    });
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;

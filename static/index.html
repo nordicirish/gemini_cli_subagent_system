@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.21">
+    <link rel="stylesheet" href="styles.css?v=19.22">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -392,11 +392,12 @@
                                     <th class="num" aria-sort="none" title="Today's move: % change since the last close; below it, the change in value"><button type="button" class="pos-sort-btn" data-pos-sort="today">Today</button></th>
                                     <th class="num" aria-sort="none" title="Unrealized P&amp;L in USD (%); below it in EUR against your EUR average cost"><button type="button" class="pos-sort-btn" data-pos-sort="pnl">Unrealized P&amp;L</button></th>
                                     <th class="num" aria-sort="none" title="Share of the value of your priced holdings"><button type="button" class="pos-sort-btn" data-pos-sort="weight">Weight</button></th>
+                                    <th scope="col" aria-sort="none" title="Sector &amp; 5D rotation strength vs SPY (click to sort by sector flow strength)"><button type="button" class="pos-sort-btn" data-pos-sort="sector" aria-description="Sortable">Sector</button></th>
                                     <th><span class="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
                             <tbody id="portfolio-positions-body">
-                                <tr><td colspan="9" class="empty-msg">Loading positions…</td></tr>
+                                <tr><td colspan="10" class="empty-msg">Loading positions…</td></tr>
                             </tbody>
                             <tfoot id="portfolio-positions-foot"></tfoot>
                         </table>
@@ -1230,7 +1231,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.51"></script>
+    <script src="app.js?v=19.52"></script>
     <script src="modern_ui.js?v=18.89"></script>
 </body>
 
