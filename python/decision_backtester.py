@@ -139,7 +139,7 @@ def _extract_action_from_entry(entry: Dict[str, Any]) -> str:
         if not val:
             continue
         for tok in sorted(POSITIVE_ACTIONS | DEFENSIVE_ACTIONS, key=len, reverse=True):
-            if tok in val:
+            if re.search(rf"\b{re.escape(tok)}\b", val):
                 return tok
     return "HOLD"
 
@@ -425,8 +425,14 @@ def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
     try:
         df = hist_df[hist_df["Close"] > 0].sort_index()
         today = datetime.now(_NY_TZ).date()
-        df = df[[ts.date() < today for ts in df.index]]
-        return (df, [ts.date() for ts in df.index]) if len(df) else None
+        bar_dates = [
+            ts.tz_convert(_NY_TZ).date() if getattr(ts, "tzinfo", None) is not None else ts.date()
+            for ts in df.index
+        ]
+        keep = [d < today for d in bar_dates]
+        df = df[keep]
+        kept_dates = [d for d, k in zip(bar_dates, keep) if k]
+        return (df, kept_dates) if len(df) else None
     except Exception:
         return None
 
@@ -536,12 +542,13 @@ def backtest_decision_log(
 
         ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
         ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
-        ret_5d = round(((closes[-1] - entry_price) / entry_price) * 100.0, 2)
+        ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
+        ret_5d = round(ret_5d_raw, 2)
         mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
         mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
 
         action = _extract_action_from_entry(item)
-        vs_spy_5d = round(ret_5d - spy_ret_5d, 2)
+        vs_spy_5d = round(ret_5d_raw - spy_ret_5d, 2)
         hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
 
         row_res = {
@@ -758,12 +765,13 @@ def backtest_alert_log(
 
         ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
         ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
-        ret_5d = round(((closes[-1] - entry_price) / entry_price) * 100.0, 2)
+        ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
+        ret_5d = round(ret_5d_raw, 2)
         mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
         mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
 
         action = _extract_action_from_entry(item)
-        vs_spy_5d = round(ret_5d - spy_ret_5d, 2)
+        vs_spy_5d = round(ret_5d_raw - spy_ret_5d, 2)
         hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
         rule_key = _alert_rule_group_key(item)
 

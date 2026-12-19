@@ -36,6 +36,7 @@ from fx_rates import derive_usd_cash, get_eurusd
 from tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 
 _PORTFOLIO_KEYS = ("portfolio_snapshot", "portfolio")
+_LESSON_KEYS = ("trade_lessons", "new_trade_lessons", "lessons")
 _CASH_FIELDS = (("EUR", "unallocated_cash_eur"), ("USD", "unallocated_cash_usd"))
 _MAX_TRACKED_PROPOSALS = 64
 
@@ -226,7 +227,7 @@ def build_apply_payload(
     has_portfolio, entries = _proposed_entries(data)
     applied = copy.deepcopy(data)
     for scope in _scopes(applied):
-        for key in _PORTFOLIO_KEYS + tuple(field for _, field in _CASH_FIELDS):
+        for key in _PORTFOLIO_KEYS + _LESSON_KEYS + tuple(field for _, field in _CASH_FIELDS):
             scope.pop(key, None)
     ms = applied.get("mutable_state")
     if not isinstance(ms, dict):
@@ -356,7 +357,7 @@ class ProposalStore:
             position_changes, cash_changes = compute_changes(data, current)
             if not position_changes and not cash_changes:
                 applied = build_apply_payload(data, current, [], [])
-                res = service.update_ssot_payload(applied)
+                res = service.update_ssot_payload(applied, caller_role=role)
                 if not isinstance(res, dict) or res.get("status") != "success":
                     msg = res.get("message", "Update failed") if isinstance(res, dict) else "Update failed"
                     raise PersistenceValidationError(f"Failed to record council payload: {msg}")

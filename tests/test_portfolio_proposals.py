@@ -343,6 +343,45 @@ class TestChatEndpointStagesPayload(unittest.TestCase):
         self.assertEqual(res["proposals"][0]["positions"][0]["ticker"], "AMD")
         self.assertIsNone(web_server.PROPOSAL_STORE.current_turn_id)
 
+    def test_bundled_trade_lessons_stripped_and_caller_role_passed(self):
+        service = FakeService(positions={"NVDA": ("10", "100.00")})
+        store = ProposalStore(service_factory=lambda: service)
+        # No-changes path with bundled lessons
+        res_nc = store.submit(
+            {
+                "EXECUTION_PAYLOAD": {
+                    "portfolio_snapshot": [],
+                    "trade_lessons": ["Injected lesson"],
+                    "new_trade_lessons": ["Injected lesson 2"],
+                }
+            },
+            source_role="Terminal Orchestrator",
+        )
+        self.assertEqual(res_nc["status"], "no_changes")
+        self.assertEqual(len(service.writes), 1)
+        written_payload, written_role = service.writes[0]
+        self.assertEqual(written_role, "Terminal Orchestrator")
+        for scope in (written_payload, written_payload.get("EXECUTION_PAYLOAD", {}), written_payload.get("mutable_state", {})):
+            self.assertNotIn("trade_lessons", scope)
+            self.assertNotIn("new_trade_lessons", scope)
+            self.assertNotIn("lessons", scope)
+
+        # With-changes apply path with bundled lessons
+        out = store.submit(
+            {
+                "EXECUTION_PAYLOAD": {
+                    "portfolio_snapshot": [{"ticker": "NVDA", "shares": 12, "wac": "100.00"}],
+                    "trade_lessons": ["Sneaky lesson on apply"],
+                }
+            },
+            source_role="Terminal Orchestrator",
+        )
+        store.apply(out["proposal"]["proposal_id"], approver_role="Owner")
+        applied_payload, applied_role = service.writes[-1]
+        self.assertEqual(applied_role, "Owner")
+        for scope in (applied_payload, applied_payload.get("EXECUTION_PAYLOAD", {}), applied_payload.get("mutable_state", {})):
+            self.assertNotIn("trade_lessons", scope)
+
 
 if __name__ == "__main__":
     unittest.main()

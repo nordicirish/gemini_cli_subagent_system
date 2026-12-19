@@ -88,9 +88,18 @@ function escapeHtml(value) {
     ));
 }
 
+function _safeLocalStorageArray(key) {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+        return [];
+    }
+}
+
 let currentChatSize = 0.95;
 function _applyChatFontSize(sizeRem) {
-    currentChatSize = Math.min(1.6, Math.max(0.6, Number(sizeRem) || 0.95));
+    currentChatSize = Math.min(1.6, Math.max(0.86, Number(sizeRem) || 0.95));
     let styleEl = document.getElementById('dynamic-chat-style');
     if (!styleEl) {
         styleEl = document.createElement('style');
@@ -296,13 +305,15 @@ const ModernChat = {
         if (gearBtn && popover) {
             gearBtn.onclick = (e) => {
                 e.stopPropagation();
-                const isOpen = popover.style.display !== 'none';
+                const isOpen = getComputedStyle(popover).display !== 'none';
                 popover.style.display = isOpen ? 'none' : 'block';
+                gearBtn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
                 this.syncSettingsPopover();
             };
             document.addEventListener('click', (e) => {
                 if (!gearBtn.contains(e.target) && !popover.contains(e.target)) {
                     popover.style.display = 'none';
+                    gearBtn.setAttribute('aria-expanded', 'false');
                 }
             });
         }
@@ -827,7 +838,7 @@ const ModernChat = {
                 align-items: center;
                 justify-content: center;
                 gap: 8px;
-                transition: all 0.2s ease;
+                transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
                 box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);
             ">
                 🚀 Move to Paid Tier & Use Pro
@@ -918,7 +929,7 @@ const ModernChat = {
     },
 
     showHistory() {
-        const sessions = JSON.parse(localStorage.getItem('gemini_chat_sessions') || '[]');
+        const sessions = _safeLocalStorageArray('gemini_chat_sessions');
         if (sessions.length === 0) {
             window.gemNotice('No archived sessions yet.');
             return;
@@ -927,13 +938,13 @@ const ModernChat = {
         sessions.forEach(s => {
             const sid = Number(s.id) || 0;
             historyHtml += `
-                <div onclick="window.chatUI.loadSession(${sid})" style="padding: 10px; margin-bottom: 8px; background: rgba(255,255,255,0.05); border-radius: 8px; cursor: pointer; border: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center;">
-                    <div>
+                <div style="padding: 10px; margin-bottom: 8px; background: rgba(255,255,255,0.05); border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                    <button type="button" onclick="window.chatUI.loadSession(${sid})" style="flex: 1; text-align: left; background: none; border: none; color: inherit; cursor: pointer; padding: 0;">
                         <div style="font-size: var(--text-xs); color: #8b949e;">${escapeHtml(s.date)}</div>
                         <div style="font-weight: 500; margin-top: 4px;">${escapeHtml(s.preview)}</div>
-                    </div>
+                    </button>
                     <div style="display: flex; align-items: center; gap: 10px;">
-                        <button onclick="event.stopPropagation(); window.chatUI.deleteSession(${sid})" style="background: rgba(255, 68, 68, 0.15); border: 1px solid rgba(255, 68, 68, 0.3); color: #ff6b6b; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: var(--text-xs);" title="Delete Session">&times;</button>
+                        <button type="button" onclick="event.stopPropagation(); window.chatUI.deleteSession(${sid})" aria-label="Delete session" style="background: rgba(255, 68, 68, 0.15); border: 1px solid rgba(255, 68, 68, 0.3); color: #ff6b6b; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: var(--text-xs);" title="Delete Session">&times;</button>
                     </div>
                 </div>
             `;
@@ -948,7 +959,7 @@ const ModernChat = {
 
     async deleteSession(id) {
         if (await window.gemConfirm('Delete this archived session permanently?', { confirmLabel: 'Delete', danger: true })) {
-            let sessions = JSON.parse(localStorage.getItem('gemini_chat_sessions') || '[]');
+            let sessions = _safeLocalStorageArray('gemini_chat_sessions');
             sessions = sessions.filter(s => s.id !== id);
             localStorage.setItem('gemini_chat_sessions', JSON.stringify(sessions));
             if (sessions.length === 0) {
@@ -968,7 +979,7 @@ const ModernChat = {
     },
 
     async loadSession(id) {
-        const sessions = JSON.parse(localStorage.getItem('gemini_chat_sessions') || '[]');
+        const sessions = _safeLocalStorageArray('gemini_chat_sessions');
         const session = sessions.find(s => s.id === id);
         if (session) {
             if (await window.gemConfirm('Load this archived session? Your current conversation is archived first.', { confirmLabel: 'Load' })) {
@@ -1857,9 +1868,17 @@ const ModernChat = {
 
             if (isTurnStale()) return;
 
-            // Get last 15 messages for session hydration
-            const savedHistory = JSON.parse(localStorage.getItem('gem_chat_history') || '[]');
-            const historyPayload = savedHistory.slice(-15);
+            // Get last 15 prior messages for session hydration (exclude the just-appended current user turn)
+            const savedHistory = _safeLocalStorageArray('gem_chat_history');
+            const priorHistory = (
+                savedHistory.length > 0
+                && savedHistory[savedHistory.length - 1]
+                && savedHistory[savedHistory.length - 1].role === 'user'
+                && String(savedHistory[savedHistory.length - 1].content || '') === String(text || '')
+            )
+                ? savedHistory.slice(0, -1)
+                : savedHistory;
+            const historyPayload = priorHistory.slice(-15);
 
             const endpoint = (options && options.endpoint) || '/api/chat';
             const res = await fetch(endpoint, {

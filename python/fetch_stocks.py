@@ -67,7 +67,7 @@ import collections.abc
 
 logger = logging.getLogger(__name__)
 from types import MappingProxyType
-from atomic_io import atomic_write_json, atomic_read_json, atomic_update_json
+from atomic_io import FileLock, atomic_write_json, atomic_read_json, atomic_update_json
 from audit_logger import redact_secrets
 from tool_registry import (
     READ_ONLY_HTTP_ROLE,
@@ -763,15 +763,7 @@ def _load_macro_tickers():
         "^VIX", "^VVIX", "VIXY", "IEF", "UUP", "SPY", "GDX"
     ])
 
-# Clear active scout categories on startup to defer yahoo finance queries
-try:
-    service = get_persistence_service()
-    scouts = service.get_scout_categories()
-    if scouts:
-        service.save_scout_categories([])
-        print("[SSOT] Active scout categories cleared on startup to defer loading.")
-except Exception as e:
-    print(f"[SSOT] Clear scout categories failed via persistence service: {e}")
+# Preserve persisted scout categories across restarts (removed destructive import-time wipe).
 
 TICKERS = _load_ssot_tickers()
 MACRO_TICKERS = _load_macro_tickers()
@@ -1109,10 +1101,20 @@ async def enforce_trusted_local_origin(request: Request, call_next):
 
 def save_config():
     global config, SCOUT_LIMIT, SCOUT_MAX_RSI
-    config["SCOUT_LIMIT"] = SCOUT_LIMIT
-    config["SCOUT_MAX_RSI"] = SCOUT_MAX_RSI
-    with open('context/config.json', 'w') as f:
-        json.dump(config, f, indent=4)
+    limit_val = SCOUT_LIMIT
+    rsi_val = SCOUT_MAX_RSI
+    config_path = os.path.join(BASE_DIR, "context", "config.json")
+
+    def _update_scout_fields(current):
+        updated = dict(current) if isinstance(current, dict) else {}
+        updated["SCOUT_LIMIT"] = limit_val
+        updated["SCOUT_MAX_RSI"] = rsi_val
+        return updated
+
+    with FileLock(config_path + ".lock"):
+        updated = atomic_update_json(config_path, _update_scout_fields, indent=4)
+    if isinstance(updated, dict):
+        config = updated
 
 @app.get("/api/scout_config")
 def get_scout_config():
@@ -1121,14 +1123,54 @@ def get_scout_config():
 @app.post("/api/scout_config")
 async def update_scout_config(req: Request):
     global SCOUT_LIMIT, SCOUT_MAX_RSI
-    data = await req.json()
+    try:
+        from improvement_proposals import is_agent_caller
+    except ImportError:
+        from python.improvement_proposals import is_agent_caller
+    if is_agent_caller():
+        return JSONResponse(
+            {"status": "error", "detail": "Agent callers cannot update scout configuration."},
+            status_code=403,
+        )
+    try:
+        data = await req.json()
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Invalid JSON body"}, status_code=422)
+    if not isinstance(data, dict):
+        return JSONResponse({"status": "error", "detail": "Request body must be a JSON object"}, status_code=422)
+
     new_limit = data.get("scout_limit")
     new_max_rsi = data.get("scout_max_rsi")
     if new_limit is not None:
-        SCOUT_LIMIT = max(1, min(5, int(new_limit)))
+        if isinstance(new_limit, bool) or not isinstance(new_limit, int):
+            try:
+                if isinstance(new_limit, bool):
+                    raise ValueError("bool not allowed")
+                if isinstance(new_limit, float) and not new_limit.is_integer():
+                    raise ValueError("non-integer float")
+                new_limit = int(new_limit)
+            except (TypeError, ValueError):
+                return JSONResponse({"status": "error", "detail": "scout_limit must be an integer"}, status_code=422)
     if new_max_rsi is not None:
-        SCOUT_MAX_RSI = max(30, min(100, int(new_max_rsi)))
-    save_config()
+        if isinstance(new_max_rsi, bool) or not isinstance(new_max_rsi, int):
+            try:
+                if isinstance(new_max_rsi, bool):
+                    raise ValueError("bool not allowed")
+                if isinstance(new_max_rsi, float) and not new_max_rsi.is_integer():
+                    raise ValueError("non-integer float")
+                new_max_rsi = int(new_max_rsi)
+            except (TypeError, ValueError):
+                return JSONResponse({"status": "error", "detail": "scout_max_rsi must be an integer"}, status_code=422)
+
+    if new_limit is not None:
+        SCOUT_LIMIT = max(1, min(5, new_limit))
+    if new_max_rsi is not None:
+        SCOUT_MAX_RSI = max(30, min(100, new_max_rsi))
+    try:
+        await asyncio.to_thread(save_config)
+    except Exception as e:
+        logger.warning("Failed to save scout_config: %s", redact_secrets(str(e)))
+        return JSONResponse({"status": "error", "detail": "Failed to persist scout configuration"}, status_code=503)
     return JSONResponse({"status": "success", "scout_limit": SCOUT_LIMIT, "scout_max_rsi": SCOUT_MAX_RSI})
 
 def _execute_news_grounding_raw(symbol: str, cancel_check: Optional[Callable[[], bool]] = None) -> dict:
@@ -1807,15 +1849,24 @@ yf_data = YfData()  # Initialize yfinance data handler (handles crumbs/cookies)
 # UTILS
 # -----------------------------
 def safe_yf_get(url, timeout=3):
-    """Fallback fetcher for yfinance curl_cffi TLS errors."""
+    """Throttle-aware fetcher; falls back to requests.Session only on transport/TLS errors."""
+    if YAHOO_THROTTLE.cooling_down():
+        resp = requests.Response()
+        resp.status_code = 429
+        resp.url = url
+        resp._content = b'{"error":"yahoo_throttle_cooldown"}'
+        return resp
     try:
         r = yf_data.get(url, timeout=timeout)
-        if r.status_code == 200:
-            return r
+        if getattr(r, "status_code", None) == 429:
+            YAHOO_THROTTLE.record_rate_limited(source="safe_yf_get")
+        return r
     except Exception:
-        pass
-    # Fallback to standard requests.Session if curl_cffi fails internally
-    return session.get(url, timeout=timeout)
+        # Fallback to standard requests.Session only if curl_cffi fails at transport/TLS layer
+        r = session.get(url, timeout=timeout)
+        if getattr(r, "status_code", None) == 429:
+            YAHOO_THROTTLE.record_rate_limited(source="safe_yf_get")
+        return r
 
 class USTradingCalendar(AbstractHolidayCalendar):
     """Canonical US Equity Market (NYSE/NASDAQ) Holiday Schedule using pandas components."""
@@ -5750,6 +5801,9 @@ def apply_background_market_data_results(
             if cur_status == "PRE-MARKET":
                 pending_fallbacks[sym]["needs_post_vol"] = False
         elif target.startswith("BATCH_QUOTE:"):
+            # Do not amplify a Yahoo 429/cooldown into O(N) per-symbol fallback requests.
+            if YAHOO_THROTTLE.cooling_down() or is_rate_limit_error(str(getattr(res, "error", "") or "")):
+                continue
             remainder = target.removeprefix("BATCH_QUOTE:")
             sym_list_part = remainder.rsplit(":", 1)[1] if ":" in remainder else remainder
             for sym in sym_list_part.split(","):
@@ -7443,7 +7497,7 @@ def run_daemon():
             if is_heavy and get_global_state_snapshot().get("tickers"):
                 update_global_state_snapshot(lambda s: {**s, "is_heavy_refresh": True})
                 try:
-                    for p_sym in WATCHLIST:
+                    for p_sym in list(TICKERS):
                         if p_sym not in cache.qualitative_grounding:
                             enqueue_news_grounding(p_sym, obs_time=None)
                 except Exception as g_err:

@@ -401,6 +401,29 @@ class TestAnalyticsApiRoute(unittest.TestCase):
         self.assertGreaterEqual(len(body["global_vetoes"]), 2)
         self.assertEqual(body["positions"][0]["tranches"]["25pct"]["sell_shares"], 465)
 
+    def test_classify_regime_ignores_stale_or_invalid_macro_rows(self):
+        stale = classify_regime(
+            [
+                _tick("^VIX", 35.0, validity="VALID", freshness="STALE"),
+                _tick("SPY", 500.0, ma_50=700.0, validity="INVALID", freshness="CURRENT"),
+                _tick("QQQ", 400.0, ma_50=600.0, validity="VALID", freshness="UNAVAILABLE"),
+            ],
+            market_status="OPEN",
+        )
+        self.assertIsNone(stale["vix"])
+        self.assertEqual(stale["volatility_state"], "NEUTRAL")
+        self.assertEqual(stale["spy_dealer_posture"], "NEUTRAL")
+
+        closed_hist = classify_regime(
+            [
+                _tick("^VIX", 25.0, validity="VALID", freshness="HISTORICAL"),
+                _tick("SPY", 718.0, ma_50=730.0, validity="VALID", freshness="HISTORICAL"),
+            ],
+            market_status="CLOSED",
+        )
+        self.assertEqual(closed_hist["vix"], 25.0)
+        self.assertEqual(closed_hist["volatility_state"], "BEAR_VOLATILE")
+
 
 if __name__ == "__main__":
     unittest.main()

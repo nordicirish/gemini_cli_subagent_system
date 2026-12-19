@@ -307,7 +307,6 @@ class TradeEditRequest(BaseModel):
         return v
 
 # --- LOGGING SYSTEM ---
-_system_logs_queue = None
 _log_subscribers: set[asyncio.Queue] = set()
 _log_subscribers_lock = threading.Lock()
 main_loop = None
@@ -1752,12 +1751,11 @@ def save_decision_log(req: DecisionLogRequest):
     authorize_financial_mutation(
         operation_name="update_decision_log",
         target_resource="context/decision_log.json",
-        payload=req.dict(),
+        payload=req.model_dump(),
     )
     try:
-        import datetime
         entry = {
-            "date": datetime.datetime.now().strftime("%Y-%m-%d"),
+            "date": agent_framework.ny_now().strftime("%Y-%m-%d"),
             "ticker": req.ticker,
             "lesson": req.lesson,
             "outcome": req.outcome,
@@ -1859,37 +1857,42 @@ class MacroRequest(BaseModel):
 
 @app.post("/api/macro")
 def save_macro(req: MacroRequest):
+    if is_agent_caller():
+        return JSONResponse(
+            {"status": "error", "detail": "Agent callers cannot modify macro ticker settings."},
+            status_code=403,
+        )
     # Auto-uppercase and fix common index prefixes
     cleaned_macro = []
     for m in req.macro:
+        if not isinstance(m, str):
+            continue
         m = m.strip().upper()
         if m in ['VIX', 'VVIX', 'SPX', 'NDX', 'RUT']:
             m = '^' + m
         if m:
             cleaned_macro.append(m)
-            
-    req.macro = cleaned_macro
+
+    req.macro = list(dict.fromkeys(cleaned_macro))
 
     config_path = "context/user_config.json"
-    config = {"tickers": [], "macro": []}
-    if os.path.exists(config_path):
-        try:
-            loaded_cfg = atomic_read_json(config_path, default=config)
-            if isinstance(loaded_cfg, dict):
-                config = loaded_cfg
-        except Exception:
-            pass
+    from atomic_io import FileLock, atomic_update_json
 
-    config["macro"] = req.macro
-    atomic_write_json(config_path, config, indent=2)
-        
+    def _update_macro(current):
+        updated = dict(current) if isinstance(current, dict) else {"tickers": [], "macro": []}
+        updated["macro"] = req.macro
+        return updated
+
+    with FileLock(config_path + ".lock"):
+        atomic_update_json(config_path, _update_macro, indent=2)
+
     try:
         import fetch_stocks
         fetch_stocks.MACRO_TICKERS = req.macro if req.macro else fetch_stocks.config.get("DEFAULT_MACRO_TICKERS", [])
-        fetch_stocks.ALL_TICKERS = fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS
+        fetch_stocks.ALL_TICKERS = list(dict.fromkeys(fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS))
     except Exception as e:
         framework.log(f"[Error] Failed to hot-reload MACRO_TICKERS: {e}")
-        
+
     framework.log(f"[System] Macro indices updated: {req.macro}")
     return {"status": "success", "macro": req.macro}
 
@@ -1916,66 +1919,70 @@ async def save_basket(request: Request):
     )
     try:
         raw_bytes = await request.body()
-        try:
-            raw_payload = json.loads(
-                raw_bytes.decode("utf-8"),
-                parse_float=Decimal,
-                parse_constant=_reject_non_finite_json_constant,
-            )
-        except PersistenceValidationError as pve:
-            return JSONResponse({"status": "error", "detail": redact_secrets(str(pve))}, status_code=422)
-        except Exception as parse_err:
-            return JSONResponse(
-                {"status": "error", "detail": f"Invalid financial JSON payload: {redact_secrets(str(parse_err))}"},
-                status_code=422,
-            )
 
-        try:
-            req = BasketSaveRequest.model_validate(raw_payload)
-        except (ValidationError, PersistenceValidationError) as ve:
-            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+        def _work():
+            try:
+                raw_payload = json.loads(
+                    raw_bytes.decode("utf-8"),
+                    parse_float=Decimal,
+                    parse_constant=_reject_non_finite_json_constant,
+                )
+            except PersistenceValidationError as pve:
+                return JSONResponse({"status": "error", "detail": redact_secrets(str(pve))}, status_code=422)
+            except Exception as parse_err:
+                return JSONResponse(
+                    {"status": "error", "detail": f"Invalid financial JSON payload: {redact_secrets(str(parse_err))}"},
+                    status_code=422,
+                )
 
-        authorize_financial_mutation(
-            operation_name="update_ssot",
-            target_resource="context/ssot.json",
-            payload=req.model_dump(),
-        )
+            try:
+                req = BasketSaveRequest.model_validate(raw_payload)
+            except (ValidationError, PersistenceValidationError) as ve:
+                return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
 
-        # Validate portfolio symbols before saving (only active holdings with shares > 0)
-        symbols = [item.ticker for item in req.portfolio if item.shares > Decimal("0")]
-        invalid = check_invalid_tickers(symbols)
-        if invalid:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid ticker symbol(s): {', '.join(invalid)}",
+            authorize_financial_mutation(
+                operation_name="update_ssot",
+                target_resource="context/ssot.json",
+                payload=req.model_dump(),
             )
 
-        new_snapshot = [
-            {"ticker": item.ticker, "shares": item.shares, "wac": item.wac}
-            for item in req.portfolio if item.shares > Decimal("0")
-        ]
+            # Validate portfolio symbols before saving (only active holdings with shares > 0)
+            symbols = [item.ticker for item in req.portfolio if item.shares > Decimal("0")]
+            invalid = check_invalid_tickers(symbols)
+            if invalid:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid ticker symbol(s): {', '.join(invalid)}",
+                )
 
-        service = get_persistence_service()
-        updated_basket = service.save_portfolio_basket(
-            portfolio=new_snapshot,
-            unallocated_cash_eur=req.unallocated_cash_eur,
-            unallocated_cash_usd=req.unallocated_cash_usd,
-        )
-        framework.log(
-            f"[System] SSoT Basket & Cash updated: {len(new_snapshot)} holding(s). "
-            f"Cash: {req.unallocated_cash_eur} EUR | {updated_basket.get('unallocated_cash_usd')} USD"
-        )
+            new_snapshot = [
+                {"ticker": item.ticker, "shares": item.shares, "wac": item.wac}
+                for item in req.portfolio if item.shares > Decimal("0")
+            ]
 
-        _refresh_live_state_after_portfolio_change(
-            service, {item["ticker"].upper() for item in new_snapshot}
-        )
+            service = get_persistence_service()
+            updated_basket = service.save_portfolio_basket(
+                portfolio=new_snapshot,
+                unallocated_cash_eur=req.unallocated_cash_eur,
+                unallocated_cash_usd=req.unallocated_cash_usd,
+            )
+            framework.log(
+                f"[System] SSoT Basket & Cash updated: {len(new_snapshot)} holding(s). "
+                f"Cash: {req.unallocated_cash_eur} EUR | {updated_basket.get('unallocated_cash_usd')} USD"
+            )
 
-        return DecimalJSONResponse({
-            "status": "success",
-            "portfolio": updated_basket.get("portfolio", new_snapshot),
-            "unallocated_cash_eur": updated_basket.get("unallocated_cash_eur", req.unallocated_cash_eur),
-            "unallocated_cash_usd": updated_basket.get("unallocated_cash_usd", req.unallocated_cash_usd),
-        })
+            _refresh_live_state_after_portfolio_change(
+                service, {item["ticker"].upper() for item in new_snapshot}
+            )
+
+            return DecimalJSONResponse({
+                "status": "success",
+                "portfolio": updated_basket.get("portfolio", new_snapshot),
+                "unallocated_cash_eur": updated_basket.get("unallocated_cash_eur", req.unallocated_cash_eur),
+                "unallocated_cash_usd": updated_basket.get("unallocated_cash_usd", req.unallocated_cash_usd),
+            })
+
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except HTTPException as he:
@@ -2103,34 +2110,38 @@ async def record_trade_endpoint(request: Request):
     authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
     try:
         raw_bytes = await request.body()
-        try:
-            raw_payload = json.loads(
-                raw_bytes.decode("utf-8"),
-                parse_float=Decimal,
-                parse_constant=_reject_non_finite_json_constant,
+
+        def _work():
+            try:
+                raw_payload = json.loads(
+                    raw_bytes.decode("utf-8"),
+                    parse_float=Decimal,
+                    parse_constant=_reject_non_finite_json_constant,
+                )
+                req = TradeRecordRequest.model_validate(raw_payload)
+            except (ValidationError, PersistenceValidationError, ValueError) as ve:
+                return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+            ticker = req.ticker.strip().upper()
+            if req.side.strip().upper() == "BUY":
+                invalid = check_invalid_tickers([ticker])
+                if invalid:
+                    return JSONResponse({"status": "error", "detail": f"Invalid ticker symbol: {ticker}"}, status_code=400)
+
+            trade = req.model_dump()
+            trade["ticker"] = ticker
+            service = get_persistence_service()
+            result = service.record_trade(trade, market=_market_quote_snapshot(ticker))
+            t = result.get("trade") or {}
+            framework.log(
+                f"[System] Trade recorded: {t.get('side')} {t.get('shares')} {ticker} @ ${t.get('price_usd')} "
+                f"(market {t.get('market_price_usd') or 'n/a'})"
             )
-            req = TradeRecordRequest.model_validate(raw_payload)
-        except (ValidationError, PersistenceValidationError, ValueError) as ve:
-            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+            _refresh_live_state_after_portfolio_change(service, held)
+            return DecimalJSONResponse(result)
 
-        ticker = req.ticker.strip().upper()
-        if req.side.strip().upper() == "BUY":
-            invalid = check_invalid_tickers([ticker])
-            if invalid:
-                return JSONResponse({"status": "error", "detail": f"Invalid ticker symbol: {ticker}"}, status_code=400)
-
-        trade = req.model_dump()
-        trade["ticker"] = ticker
-        service = get_persistence_service()
-        result = service.record_trade(trade, market=_market_quote_snapshot(ticker))
-        t = result.get("trade") or {}
-        framework.log(
-            f"[System] Trade recorded: {t.get('side')} {t.get('shares')} {ticker} @ ${t.get('price_usd')} "
-            f"(market {t.get('market_price_usd') or 'n/a'})"
-        )
-        held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
-        _refresh_live_state_after_portfolio_change(service, held)
-        return DecimalJSONResponse(result)
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except PersistenceValidationError as ve:
@@ -2147,30 +2158,34 @@ async def correct_trade_cost_endpoint(trade_id: str, request: Request):
     authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
     try:
         raw_bytes = await request.body()
-        try:
-            raw_payload = json.loads(
-                raw_bytes.decode("utf-8"),
-                parse_float=Decimal,
-                parse_constant=_reject_non_finite_json_constant,
-            )
-            req = TradeCostCorrectionRequest.model_validate(raw_payload)
-        except (ValidationError, PersistenceValidationError, ValueError) as ve:
-            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
 
-        service = get_persistence_service()
-        result = service.correct_trade_cost(trade_id, req.wac_eur, update_holding=req.update_holding)
-        t = result.get("trade") or {}
-        prev = result.get("previous") or {}
-        framework.log(
-            f"[System] Trade corrected: {t.get('side')} {t.get('shares')} {t.get('ticker')} average cost "
-            f"EUR {prev.get('wac_eur_before')} -> {t.get('wac_eur_before')}, realized P&L "
-            f"EUR {prev.get('realized_pnl_eur')} -> {t.get('realized_pnl_eur')}"
-            f"{' (holding updated)' if result.get('holding_updated') else ''}"
-        )
-        if result.get("holding_updated"):
-            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
-            _refresh_live_state_after_portfolio_change(service, held)
-        return DecimalJSONResponse(result)
+        def _work():
+            try:
+                raw_payload = json.loads(
+                    raw_bytes.decode("utf-8"),
+                    parse_float=Decimal,
+                    parse_constant=_reject_non_finite_json_constant,
+                )
+                req = TradeCostCorrectionRequest.model_validate(raw_payload)
+            except (ValidationError, PersistenceValidationError, ValueError) as ve:
+                return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+            service = get_persistence_service()
+            result = service.correct_trade_cost(trade_id, req.wac_eur, update_holding=req.update_holding)
+            t = result.get("trade") or {}
+            prev = result.get("previous") or {}
+            framework.log(
+                f"[System] Trade corrected: {t.get('side')} {t.get('shares')} {t.get('ticker')} average cost "
+                f"EUR {prev.get('wac_eur_before')} -> {t.get('wac_eur_before')}, realized P&L "
+                f"EUR {prev.get('realized_pnl_eur')} -> {t.get('realized_pnl_eur')}"
+                f"{' (holding updated)' if result.get('holding_updated') else ''}"
+            )
+            if result.get("holding_updated"):
+                held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+                _refresh_live_state_after_portfolio_change(service, held)
+            return DecimalJSONResponse(result)
+
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except PersistenceValidationError as ve:
@@ -2189,33 +2204,37 @@ async def edit_trade_endpoint(trade_id: str, request: Request):
     authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
     try:
         raw_bytes = await request.body()
-        try:
-            raw_payload = json.loads(
-                raw_bytes.decode("utf-8"),
-                parse_float=Decimal,
-                parse_constant=_reject_non_finite_json_constant,
+
+        def _work():
+            try:
+                raw_payload = json.loads(
+                    raw_bytes.decode("utf-8"),
+                    parse_float=Decimal,
+                    parse_constant=_reject_non_finite_json_constant,
+                )
+                req = TradeEditRequest.model_validate(raw_payload)
+            except (ValidationError, PersistenceValidationError, ValueError) as ve:
+                return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+            patch = req.model_dump(exclude_unset=True, exclude={"apply_to_portfolio"})
+            if not patch:
+                return JSONResponse({"status": "error", "detail": "No editable fields provided"}, status_code=422)
+
+            service = get_persistence_service()
+            result = service.edit_trade(trade_id, patch, apply_to_portfolio=req.apply_to_portfolio)
+            t = result.get("trade") or {}
+            framework.log(
+                f"[System] Trade edited: {t.get('side')} {t.get('shares')} {t.get('ticker')} @ ${t.get('price_usd')}"
+                f" (cash delta EUR {result.get('cash_delta_eur')})"
+                f"{' [holding updated]' if result.get('holding_updated') else ''}"
+                f"{' [cash updated]' if result.get('cash_updated') else ''}"
             )
-            req = TradeEditRequest.model_validate(raw_payload)
-        except (ValidationError, PersistenceValidationError, ValueError) as ve:
-            return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+            if result.get("holding_updated") or result.get("cash_updated"):
+                held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
+                _refresh_live_state_after_portfolio_change(service, held)
+            return DecimalJSONResponse(result)
 
-        patch = req.model_dump(exclude_unset=True, exclude={"apply_to_portfolio"})
-        if not patch:
-            return JSONResponse({"status": "error", "detail": "No editable fields provided"}, status_code=422)
-
-        service = get_persistence_service()
-        result = service.edit_trade(trade_id, patch, apply_to_portfolio=req.apply_to_portfolio)
-        t = result.get("trade") or {}
-        framework.log(
-            f"[System] Trade edited: {t.get('side')} {t.get('shares')} {t.get('ticker')} @ ${t.get('price_usd')}"
-            f" (cash delta EUR {result.get('cash_delta_eur')})"
-            f"{' [holding updated]' if result.get('holding_updated') else ''}"
-            f"{' [cash updated]' if result.get('cash_updated') else ''}"
-        )
-        if result.get("holding_updated") or result.get("cash_updated"):
-            held = {str(p.get("ticker") or "").upper() for p in (service.get_portfolio_basket().get("portfolio") or [])}
-            _refresh_live_state_after_portfolio_change(service, held)
-        return DecimalJSONResponse(result)
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except PersistenceValidationError as ve:
@@ -2228,7 +2247,7 @@ async def edit_trade_endpoint(trade_id: str, request: Request):
 
 
 @app.delete("/api/trades/{trade_id}")
-async def delete_trade_endpoint(trade_id: str, reverse_portfolio: bool = True):
+def delete_trade_endpoint(trade_id: str, reverse_portfolio: bool = True):
     """Delete a recorded BUY or SELL and optionally reverse its holdings & EUR/USD cash effect atomically."""
     from tool_registry import authorize_financial_mutation
     authorize_financial_mutation(operation_name="update_ssot", target_resource="trade_journal")
@@ -2286,58 +2305,66 @@ async def save_watch_list(req: Request):
     from tool_registry import authorize_financial_mutation
     try:
         payload = await req.json()
-        authorize_financial_mutation(
-            operation_name="update_ssot",
-            target_resource="context/ssot.json",
-            payload=payload,
-        )
-        
-        # Robustly handle both list payloads and dict payloads
-        if isinstance(payload, dict):
-            watch_list = payload.get("watchlist", [])
-        elif isinstance(payload, list):
-            watch_list = payload
-        else:
-            watch_list = []
-            
-        # Clean and uppercase
-        watch_list = [w.strip().upper() for w in watch_list if isinstance(w, str) and w.strip()]
-        
-        # Validate watchlist symbols before saving
-        invalid = check_invalid_tickers(watch_list)
-        if invalid:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Invalid ticker symbol(s): {', '.join(invalid)}"
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Invalid JSON watchlist payload"}, status_code=422)
+
+    if isinstance(payload, dict):
+        if "watchlist" not in payload or not isinstance(payload.get("watchlist"), list):
+            return JSONResponse({"status": "error", "detail": "Payload 'watchlist' must be a list of ticker symbols"}, status_code=422)
+        raw_list = payload["watchlist"]
+    elif isinstance(payload, list):
+        raw_list = payload
+    else:
+        return JSONResponse({"status": "error", "detail": "Watchlist payload must be a JSON array or object"}, status_code=422)
+
+    try:
+        def _work():
+            authorize_financial_mutation(
+                operation_name="update_ssot",
+                target_resource="context/ssot.json",
+                payload=payload,
             )
 
-        service = get_persistence_service()
-        service.save_watchlist(watch_list)
-        framework.log("[System] Watch list updated in ssot.json and config.json.")
-            
-        # FORCE HOT-RELOAD OF DAEMON TICKERS
-        try:
-            import fetch_stocks
-            fetch_stocks.TICKERS = fetch_stocks._load_ssot_tickers()
-            fetch_stocks.ALL_TICKERS = fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS
-            _trigger_force_refresh(fetch_stocks)
-            if hasattr(fetch_stocks, "update_global_state_snapshot"):
-                def _update_watchlist_state(current):
-                    new_state = dict(current)
-                    new_state["local_storage_state"] = service.get_ssot_data()
-                    return new_state
-                fetch_stocks.update_global_state_snapshot(_update_watchlist_state)
-            elif isinstance(getattr(fetch_stocks, "GLOBAL_STATE", None), dict):
-                fetch_stocks.GLOBAL_STATE["local_storage_state"] = service.get_ssot_data()
-        except Exception as se:
-            framework.log(f"[Warning] Failed to hot-reload TICKERS: {se}")
+            # Clean and uppercase
+            watch_list = [w.strip().upper() for w in raw_list if isinstance(w, str) and w.strip()]
 
-        try:
-            ALERT_SENTINEL.sync_if_deterministic()
-        except Exception:
-            pass
+            # Validate watchlist symbols before saving
+            invalid = check_invalid_tickers(watch_list)
+            if invalid:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid ticker symbol(s): {', '.join(invalid)}"
+                )
 
-        return {"status": "success"}
+            service = get_persistence_service()
+            service.save_watchlist(watch_list)
+            framework.log("[System] Watch list updated in ssot.json and config.json.")
+
+            # FORCE HOT-RELOAD OF DAEMON TICKERS
+            try:
+                import fetch_stocks
+                fetch_stocks.TICKERS = fetch_stocks._load_ssot_tickers()
+                fetch_stocks.ALL_TICKERS = list(dict.fromkeys(fetch_stocks.TICKERS + fetch_stocks.MACRO_TICKERS))
+                _trigger_force_refresh(fetch_stocks)
+                if hasattr(fetch_stocks, "update_global_state_snapshot"):
+                    def _update_watchlist_state(current):
+                        new_state = dict(current)
+                        new_state["local_storage_state"] = service.get_ssot_data()
+                        return new_state
+                    fetch_stocks.update_global_state_snapshot(_update_watchlist_state)
+                elif isinstance(getattr(fetch_stocks, "GLOBAL_STATE", None), dict):
+                    fetch_stocks.GLOBAL_STATE["local_storage_state"] = service.get_ssot_data()
+            except Exception as se:
+                framework.log(f"[Warning] Failed to hot-reload TICKERS: {se}")
+
+            try:
+                ALERT_SENTINEL.sync_if_deterministic()
+            except Exception:
+                pass
+
+            return {"status": "success"}
+
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except HTTPException as he:
@@ -2360,37 +2387,49 @@ async def run_ai_scout(request: Request, background_tasks: BackgroundTasks):
     try:
         body = await request.json()
     except Exception:
-        body = {}
+        return JSONResponse({"status": "error", "detail": "Invalid JSON body"}, status_code=422)
+    if not isinstance(body, dict):
+        return JSONResponse({"status": "error", "detail": "Request body must be a JSON object"}, status_code=422)
 
     mode = body.get("mode", "sectors")  # 'sectors' | 'watchlist'
-    limit = int(body.get("limit", 2))
-    max_rsi = int(body.get("max_rsi", 75))
+    if mode not in ("sectors", "watchlist"):
+        return JSONResponse({"status": "error", "detail": "mode must be 'sectors' or 'watchlist'"}, status_code=422)
+    raw_limit = body.get("limit", 2)
+    raw_max_rsi = body.get("max_rsi", 75)
+    if isinstance(raw_limit, bool) or isinstance(raw_max_rsi, bool):
+        return JSONResponse({"status": "error", "detail": "limit and max_rsi must be integers"}, status_code=422)
+    try:
+        limit = int(raw_limit)
+        max_rsi = int(raw_max_rsi)
+    except (TypeError, ValueError):
+        return JSONResponse({"status": "error", "detail": "limit and max_rsi must be integers"}, status_code=422)
+    if not (1 <= limit <= 5) or not (30 <= max_rsi <= 100):
+        return JSONResponse({"status": "error", "detail": "limit must be 1..5 and max_rsi must be 30..100"}, status_code=422)
 
     try:
-        import fetch_stocks
+        def _work():
+            import fetch_stocks
 
-        # ── Mode: Watchlist rescan ───────────────────────────────────────────
-        if mode == "watchlist":
-            watchlist = []
-            try:
-                watchlist = get_persistence_service().get_watchlist()
-            except Exception:
-                pass
+            # ── Mode: Watchlist rescan ───────────────────────────────────────────
+            if mode == "watchlist":
+                watchlist = []
+                try:
+                    watchlist = get_persistence_service().get_watchlist()
+                except Exception:
+                    pass
 
-            if not watchlist:
-                return JSONResponse({"status": "error", "message": "No tickers in Watchlist. Add tickers to the Watchlist first."})
+                if not watchlist:
+                    return JSONResponse({"status": "error", "message": "No tickers in Watchlist. Add tickers to the Watchlist first."}), False
 
-            # Force a refresh cycle so daemon re-evaluates them
-            _trigger_force_refresh(fetch_stocks)
-            background_tasks.add_task(reload_scout_tickers_task)
-            return JSONResponse({
-                "status": "success",
-                "scouts": watchlist,
-                "message": f"Watchlist rescan triggered for {len(watchlist)} tickers."
-            })
+                # Force a refresh cycle so daemon re-evaluates them
+                _trigger_force_refresh(fetch_stocks)
+                return JSONResponse({
+                    "status": "success",
+                    "scouts": watchlist,
+                    "message": f"Watchlist rescan triggered for {len(watchlist)} tickers."
+                }), True
 
-        # ── Mode: Sector discovery (unified through Colab Stock Finder when ready) ──
-        else:
+            # ── Mode: Sector discovery (unified through Colab Stock Finder when ready) ──
             categories = []
             try:
                 scout_data = get_persistence_service().get_scout_categories()
@@ -2399,7 +2438,7 @@ async def run_ai_scout(request: Request, background_tasks: BackgroundTasks):
                 pass
 
             if not categories:
-                return JSONResponse({"status": "error", "message": "No Scout Sectors enabled. Toggle at least one sector to scan."})
+                return JSONResponse({"status": "error", "message": "No Scout Sectors enabled. Toggle at least one sector to scan."}), False
 
             try:
                 mgr = get_colab_job_manager()
@@ -2418,7 +2457,7 @@ async def run_ai_scout(request: Request, background_tasks: BackgroundTasks):
                         return JSONResponse({
                             "status": "error",
                             "message": "A Colab Stock Finder scan is already running. Wait for it to finish cleanly.",
-                        }, status_code=409)
+                        }, status_code=409), False
                     framework.log(f"[Colab Scout] Queued sector job {rec['job_id']} for {categories} (max_rsi={max_rsi}).")
                     return JSONResponse({
                         "status": "success",
@@ -2428,20 +2467,23 @@ async def run_ai_scout(request: Request, background_tasks: BackgroundTasks):
                         "requested_limit": limit,
                         "scouts": [],
                         "message": f"Colab sector scan started for {', '.join(categories)} (max RSI {max_rsi})...",
-                    }, status_code=202)
+                    }, status_code=202), False
             except Exception as colab_err:
                 framework.log(f"[Warning] Colab sector scout unavailable, falling back to local: {redact_secrets(str(colab_err))}")
 
             # Fallback local dynamic scout ticker discovery when Colab is offline
             _trigger_force_refresh(fetch_stocks)
-            background_tasks.add_task(reload_scout_tickers_task)
-
             return JSONResponse({
                 "status": "success",
                 "engine": "local",
                 "scouts": [],
                 "message": f"Local sector scout triggered for {len(categories)} sector(s): {', '.join(categories)}. New tickers will appear in the table shortly."
-            })
+            }), True
+
+        resp, schedule_reload = await asyncio.to_thread(_work)
+        if schedule_reload:
+            background_tasks.add_task(reload_scout_tickers_task)
+        return resp
 
     except Exception as e:
         framework.log(f"[Error] AI Scout Failed: {e}")
@@ -2517,28 +2559,31 @@ async def add_trade_lesson_endpoint(req: Request):
     ticker_sym = raw_ticker if (raw_ticker and len(raw_ticker) <= 10) else "PORTFOLIO"
 
     try:
-        authorize_financial_mutation(
-            operation_name="update_trade_lessons",
-            target_resource="context/trade_lessons.json",
-            payload=body,
-        )
-        service = get_persistence_service()
-        existing = service.get_trade_lessons()
-        lessons_list = list(existing) if isinstance(existing, list) else []
-        entry = {
-            "date": agent_framework.ny_now().strftime("%Y-%m-%d"),
-            "ticker": ticker_sym,
-            "lesson": lesson_text,
-            "source": str(body.get("source") or "OWNER_APPROVED_REVIEW").strip()[:64],
-        }
-        already = any(
-            isinstance(x, dict) and str(x.get("lesson") or "").strip() == lesson_text
-            for x in lessons_list
-        )
-        if not already:
-            lessons_list.append(entry)
-            service.save_trade_lessons(lessons_list)
-        return {"status": "success", "total_lessons": len(lessons_list), "entry": entry, "duplicate": already}
+        def _work():
+            authorize_financial_mutation(
+                operation_name="update_trade_lessons",
+                target_resource="context/trade_lessons.json",
+                payload=body,
+            )
+            service = get_persistence_service()
+            existing = service.get_trade_lessons()
+            lessons_list = list(existing) if isinstance(existing, list) else []
+            entry = {
+                "date": agent_framework.ny_now().strftime("%Y-%m-%d"),
+                "ticker": ticker_sym,
+                "lesson": lesson_text,
+                "source": str(body.get("source") or "OWNER_APPROVED_REVIEW").strip()[:64],
+            }
+            already = any(
+                isinstance(x, dict) and str(x.get("lesson") or "").strip() == lesson_text
+                for x in lessons_list
+            )
+            if not already:
+                lessons_list.append(entry)
+                service.save_trade_lessons(lessons_list)
+            return {"status": "success", "total_lessons": len(lessons_list), "entry": entry, "duplicate": already}
+
+        return await asyncio.to_thread(_work)
     except PermissionError:
         raise
     except PersistenceValidationError as ve:
@@ -2567,7 +2612,7 @@ async def apply_improvement_proposal(proposal_id: str, req: Request):
     except Exception:
         return JSONResponse({"status": "error", "detail": "Invalid JSON body"}, status_code=422)
     try:
-        applied = IMPROVEMENT_STORE.apply(proposal_id, edited_text=edited_text)
+        applied = await asyncio.to_thread(IMPROVEMENT_STORE.apply, proposal_id, edited_text=edited_text)
     except ImprovementNotFoundError:
         return JSONResponse({"status": "error", "detail": "Proposal not found."}, status_code=404)
     except ImprovementStateError as se:
@@ -2676,7 +2721,12 @@ async def update_alert_sentinel_config(req: Request):
         body = await req.json()
     except Exception:
         return JSONResponse({"status": "error", "detail": "Invalid Sentinel config JSON"}, status_code=422)
-    ALERT_SENTINEL.update_config(body, persist=True)
+    if not isinstance(body, dict):
+        return JSONResponse({"status": "error", "detail": "Sentinel config must be a JSON object"}, status_code=422)
+    try:
+        ALERT_SENTINEL.update_config(body, persist=True)
+    except (ValueError, TypeError) as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
     return {"status": "success", "sentinel": ALERT_SENTINEL.get_status()}
 
 
@@ -3396,7 +3446,8 @@ async def launch_all_colab_mcp_jobs_endpoint(req: Request):
 
     options_by_job = {"sec_nlp": {"use_llm": True}} if use_llm else None
     try:
-        pipeline = get_colab_job_manager().run_pipeline(
+        pipeline = await asyncio.to_thread(
+            get_colab_job_manager().run_pipeline,
             job_types=job_types,
             only_stale=only_stale,
             retry_failed_only=retry_failed_only,
@@ -3435,7 +3486,8 @@ async def launch_colab_mcp_job_endpoint(job_type: str, req: Request):
 
     norm_type = str(job_type or "").strip().lower()
     try:
-        record = get_colab_job_manager().submit_job(
+        record = await asyncio.to_thread(
+            get_colab_job_manager().submit_job,
             norm_type,
             options=body.get("options"),
             mode=body.get("mode"),
@@ -3550,7 +3602,8 @@ async def system_logs_endpoint():
         try:
             while True:
                 log_msg = await queue.get()
-                yield f"data: {log_msg}\n\n"
+                lines = str(log_msg).splitlines() or [""]
+                yield "".join(f"data: {ln}\n" for ln in lines) + "\n"
         finally:
             unsubscribe_log_queue(queue)
 
@@ -3669,7 +3722,6 @@ def main() -> int:
 
     try:
         import fetch_stocks
-        fetch_stocks.compile_master_document()
         ALERT_SENTINEL.set_snapshot_provider(fetch_stocks.get_global_state_snapshot)
         ALERT_SENTINEL.set_log_callback(framework.log)
         ALERT_SENTINEL.start()
@@ -3678,7 +3730,7 @@ def main() -> int:
         NEWS_ALERT_MONITOR.start()
         # Cloud sync daemon removed — GDrive Decoupling Guardrail (ANTIGRAVITY v11.03)
     except Exception as e:
-        print(f"Failed to compile master document: {e}")
+        print(f"Failed to start alert monitors: {e}")
 
     try:
         pipe = get_colab_job_manager().maybe_start_startup_pipeline()

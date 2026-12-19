@@ -259,18 +259,19 @@ const PortfolioPanel = {
             const draftAttr = isDraft ? ' data-draft="true"' : '';
             const wacInputVal = showEmptyWac ? '' : wacVal;
             const wacPlaceholderAttr = showEmptyWac ? ' placeholder="WAC > 0" style="border-color: var(--yellow, #d29922);"' : '';
-            const escTicker = String(item.ticker || '')
+            const escAttr = (v) => String(v ?? '')
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+            const escTicker = escAttr(item.ticker || '');
             html += `
             <tr data-index="${index}"${draftAttr} class="portfolio-item-row">
                 <td style="color: var(--accent); font-weight: 700; font-size: 0.8rem;">${escTicker}</td>
-                <td><input type="number" class="portfolio-input" data-key="shares" value="${sharesVal}" oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
-                <td><input type="number" step="0.01" class="portfolio-input" data-key="wac" data-saved-wac="${isDraft ? '' : wacVal}" value="${wacInputVal}"${wacPlaceholderAttr} oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
-                <td><button class="delete-btn" onclick="deleteFromPortfolio(${index})">&times;</button></td>
+                <td><input type="number" class="portfolio-input" data-key="shares" value="${escAttr(sharesVal)}" oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
+                <td><input type="number" step="0.01" class="portfolio-input" data-key="wac" data-saved-wac="${isDraft ? '' : escAttr(wacVal)}" value="${escAttr(wacInputVal)}"${wacPlaceholderAttr} oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
+                <td><button type="button" class="delete-btn" onclick="deleteFromPortfolio(${index})" aria-label="Remove ${escTicker}">&times;</button></td>
             </tr>
         `;
         });
@@ -283,7 +284,7 @@ const PortfolioPanel = {
         html += `
         <tr class="cash-row" style="background: rgba(0, 255, 148, 0.05);">
             <td style="color: var(--green); font-weight: 700; font-size: var(--text-xs);">CASH (€)</td>
-            <td><input type="number" step="0.01" class="portfolio-input" id="cash-input-eur" value="${cashRaw}" style="color: var(--green);" oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
+            <td><input type="number" step="0.01" class="portfolio-input" id="cash-input-eur" value="${String(cashRaw ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" style="color: var(--green);" oninput="updatePortfolioTotals()" onchange="savePortfolio()"></td>
             <td colspan="2" id="cash-val-usd"${fxTitle} style="font-size: var(--text-xs); font-weight: 700; color: #fff; text-align: left; padding-left: 8px; font-family: var(--font-mono);">${cashUsd}</td>
         </tr>
         <tr class="total-row" style="background: rgba(88, 166, 255, 0.08);">
@@ -565,11 +566,15 @@ async function savePortfolio(portfolioArr, options = {}) {
     try {
         const cVal = getCurrentCash();
         const rate = currentEurUsdRate;
-        const cleanPortfolio = pArray.map(({ ticker, shares, wac }) => ({ ticker, shares, wac }));
+        const cleanPortfolio = pArray.map(({ ticker, shares, wac }) => ({
+            ticker,
+            shares: String(shares ?? '0').trim() || '0',
+            wac: String(wac ?? '0').trim() || '0',
+        }));
         // USD cash is derived server-side from EUR at the live rate (unchanged if no fresh rate)
         const payload = {
             portfolio: cleanPortfolio,
-            unallocated_cash_eur: cVal
+            unallocated_cash_eur: String(cVal ?? '0').trim() || '0'
         };
         const res = await fetch(`${API_BASE_PORTFOLIO}/basket`, {
             method: 'POST',
@@ -582,7 +587,7 @@ async function savePortfolio(portfolioArr, options = {}) {
                 renderPortfolio({
                     portfolio: resData.portfolio,
                     unallocated_cash_eur: resData.unallocated_cash_eur !== undefined ? resData.unallocated_cash_eur : cVal,
-                    eurusd_rate: rate
+                    eurusd_rate: resData.eurusd_rate !== undefined && resData.eurusd_rate !== null ? resData.eurusd_rate : rate
                 });
             }
             setPortfolioHint('');
@@ -608,9 +613,9 @@ async function savePortfolio(portfolioArr, options = {}) {
                 }
             } catch (_) {}
             if (btn) {
-                btn.innerHTML = "SYNC";
+                btn.innerHTML = "Save changes";
                 btn.disabled = false;
-                showFeedback(btn, "SYNC ❌", detail, true, feedbackEl);
+                showFeedback(btn, "Save failed", detail, true, feedbackEl);
             } else {
                 setPortfolioHint(detail, 'text-red');
             }
@@ -619,9 +624,9 @@ async function savePortfolio(portfolioArr, options = {}) {
         console.error("Portfolio update failed", e); 
         const msg = (e && e.message) || "Portfolio update failed";
         if (btn) {
-            btn.innerHTML = "SYNC";
+            btn.innerHTML = "Save changes";
             btn.disabled = false;
-            showFeedback(btn, "SYNC ❌", msg, true, feedbackEl);
+            showFeedback(btn, "Save failed", msg, true, feedbackEl);
         } else {
             setPortfolioHint(msg, 'text-red');
         }
@@ -630,13 +635,15 @@ async function savePortfolio(portfolioArr, options = {}) {
         if (btn) {
             btn.disabled = false;
             if (btn.dataset.isFeedback !== "true") {
-                btn.innerHTML = "SYNC";
+                btn.innerHTML = "Save changes";
             }
         }
         if (pendingPortfolioSave) {
             const next = pendingPortfolioSave;
             pendingPortfolioSave = null;
-            savePortfolio(next, { wacChecked: true });
+            Promise.resolve(savePortfolio(next, { wacChecked: true })).catch((err) => {
+                console.error("Queued portfolio save failed", err);
+            });
         }
     }
 }

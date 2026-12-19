@@ -114,6 +114,18 @@ def _is_ticker_valid_and_fresh(row: Dict[str, Any]) -> bool:
     return price is not None and price > 0
 
 
+def _is_macro_row_usable(row: Dict[str, Any], market_status: str) -> bool:
+    if _is_ticker_valid_and_fresh(row):
+        return True
+    if not isinstance(row, dict):
+        return False
+    if str(market_status or "").strip().upper() in ("CLOSED", "AFTER-HOURS", "PRE-MARKET"):
+        if row.get("price_validity") == "VALID" and row.get("freshness") == "HISTORICAL":
+            price = _safe_float(row.get("price"))
+            return price is not None and price > 0
+    return False
+
+
 _VALUATION_FIELDS = (
     "price",
     "market_value_usd",
@@ -212,19 +224,26 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
     spy_row = by_sym.get("SPY", {})
     qqq_row = by_sym.get("QQQ", {})
 
-    vix = _safe_float(vix_row.get("price")) if _is_ticker_valid_and_fresh(vix_row) else _safe_float(vix_row.get("price"))
-    vvix = _safe_float(vvix_row.get("price"))
-    vixy_chg = _safe_float(vixy_row.get("session_change_pct"))
-    ief_chg = _safe_float(ief_row.get("session_change_pct"))
+    vix_ok = _is_macro_row_usable(vix_row, market_status)
+    vvix_ok = _is_macro_row_usable(vvix_row, market_status)
+    vixy_ok = _is_macro_row_usable(vixy_row, market_status)
+    ief_ok = _is_macro_row_usable(ief_row, market_status)
+    spy_ok = _is_macro_row_usable(spy_row, market_status)
+    qqq_ok = _is_macro_row_usable(qqq_row, market_status)
 
-    spy_price = _safe_float(spy_row.get("price"))
-    spy_ma20 = _safe_float(spy_row.get("ma_20"))
-    spy_ma50 = _safe_float(spy_row.get("ma_50"))
-    qqq_price = _safe_float(qqq_row.get("price"))
-    qqq_ma50 = _safe_float(qqq_row.get("ma_50"))
+    vix = _safe_float(vix_row.get("price")) if vix_ok else None
+    vvix = _safe_float(vvix_row.get("price")) if vvix_ok else None
+    vixy_chg = _safe_float(vixy_row.get("session_change_pct")) if vixy_ok else None
+    ief_chg = _safe_float(ief_row.get("session_change_pct")) if ief_ok else None
 
-    spy_posture = str(spy_row.get("dealer_posture") or "NEUTRAL").strip().upper()
-    spy_net_gex = _safe_float(spy_row.get("net_gex_total"))
+    spy_price = _safe_float(spy_row.get("price")) if spy_ok else None
+    spy_ma20 = _safe_float(spy_row.get("ma_20")) if spy_ok else None
+    spy_ma50 = _safe_float(spy_row.get("ma_50")) if spy_ok else None
+    qqq_price = _safe_float(qqq_row.get("price")) if qqq_ok else None
+    qqq_ma50 = _safe_float(qqq_row.get("ma_50")) if qqq_ok else None
+
+    spy_posture = str(spy_row.get("dealer_posture") or "NEUTRAL").strip().upper() if spy_ok else "NEUTRAL"
+    spy_net_gex = _safe_float(spy_row.get("net_gex_total")) if spy_ok else None
     if spy_net_gex is not None and spy_net_gex < 0 and spy_posture == "NEUTRAL":
         spy_posture = "SHORT_GAMMA"
 
@@ -233,8 +252,8 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
     qqq_below_50 = bool(qqq_price and qqq_ma50 and qqq_price < qqq_ma50)
 
     vol_regime_tag = "NORMAL"
-    for row in (spy_row, qqq_row, vix_row):
-        if row.get("volatility_regime"):
+    for row, ok in ((spy_row, spy_ok), (qqq_row, qqq_ok), (vix_row, vix_ok)):
+        if ok and row.get("volatility_regime"):
             vol_regime_tag = str(row["volatility_regime"]).strip().upper()
             break
 

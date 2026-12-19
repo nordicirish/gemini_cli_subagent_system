@@ -383,7 +383,7 @@ class PersistenceAdapter(ABC):
     # --- Decision Log Operations ---
 
     @abstractmethod
-    def get_decision_log(self) -> List[Dict[str, Any]]:
+    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
         """Returns the chronological decision history records."""
         pass
 

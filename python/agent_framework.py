@@ -606,10 +606,27 @@ def _get_windows_descendant_pids(parent_pid: int) -> Tuple[List[int], bool]:
         return [], False
 
 
+def _close_subprocess_streams(proc: subprocess.Popen) -> tuple[bool, List[str]]:
+    """Closes stdin/stdout/stderr handles once reader threads have finished."""
+    ok = True
+    errors: List[str] = []
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(proc, name, None)
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception as ex:
+                ok = False
+                errors.append(f"Failed to close {name}: {ex}")
+                logging.getLogger("agent_framework").error(f"[SubprocessCleanup] Stream closure failed: {ex}")
+    return ok, errors
+
+
 def _cleanup_subprocess(
     proc: subprocess.Popen,
     graceful_timeout: float = 0.2,
-    raise_on_error: bool = False
+    raise_on_error: bool = False,
+    close_streams: bool = True,
 ) -> bool:
     """
     Guarantees deterministic termination, reaping, and stream cleanup for proc and its descendants.
@@ -782,21 +799,15 @@ def _cleanup_subprocess(
         cleanup_success = False
         cleanup_errors.append(f"Subprocess cleanup exception: {ex}")
     finally:
-        # 5. Close/release associated pipes and streams
-        stream_names = [("stdin", getattr(proc, "stdin", None)),
-                        ("stdout", getattr(proc, "stdout", None)),
-                        ("stderr", getattr(proc, "stderr", None))]
-        for name, stream in stream_names:
-            if stream is not None:
-                try:
-                    stream.close()
-                except Exception as ex:
-                    cleanup_success = False
-                    cleanup_errors.append(f"Failed to close {name}: {ex}")
-                    logging.getLogger("agent_framework").error(f"[SubprocessCleanup] Stream closure failed: {ex}")
+        # 5. Close/release associated pipes and streams (caller may defer until reader thread joins)
+        if close_streams:
+            streams_ok, stream_errs = _close_subprocess_streams(proc)
+            if not streams_ok:
+                cleanup_success = False
+                cleanup_errors.extend(stream_errs)
 
     # _cleaned_up may ONLY be set after all required cleanup conditions have been established
-    if cleanup_success and reaped and descendants_cleaned:
+    if close_streams and cleanup_success and reaped and descendants_cleaned:
         try:
             proc._cleaned_up = True
         except Exception:
@@ -1262,23 +1273,29 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
     result: Optional[Dict[str, Any]] = None
     conversation_id: Optional[str] = None
     saw_json = False
-    for line in proc.stdout:
-        raw_lines.append(line)
-        parsed = parse_agy_stream_line(line)
-        if parsed is None:
-            continue
-        saw_json = True
-        if "init" in parsed:
-            conversation_id = parsed["init"]
-        elif "delta" in parsed:
-            deltas.append(parsed["delta"])
-            try:
-                on_text_delta(parsed["delta"])
-            except Exception:  # a display sink must never break the Council turn
-                pass
-        else:
-            result = parsed["result"]
-    proc.wait()
+    try:
+        for line in proc.stdout:
+            raw_lines.append(line)
+            parsed = parse_agy_stream_line(line)
+            if parsed is None:
+                continue
+            saw_json = True
+            if "init" in parsed:
+                conversation_id = parsed["init"]
+            elif "delta" in parsed:
+                deltas.append(parsed["delta"])
+                try:
+                    on_text_delta(parsed["delta"])
+                except Exception:  # a display sink must never break the Council turn
+                    pass
+            else:
+                result = parsed["result"]
+    except (ValueError, OSError):
+        pass
+    try:
+        proc.wait()
+    except (ValueError, OSError):
+        pass
     writer.join(timeout=5)
     drainer.join(timeout=5)
 
@@ -1655,13 +1672,13 @@ class AntigravityAgentRunner:
                 comm_thread.join(timeout=poll_interval)
 
             if cancelled:
-                _cleanup_subprocess(proc)
-                comm_thread.join(timeout=0.1)
+                _cleanup_subprocess(proc, close_streams=False)
+                comm_thread.join(timeout=1.5)
                 raise RuntimeError("Operation cancelled by user.")
 
             if timed_out:
-                _cleanup_subprocess(proc)
-                comm_thread.join(timeout=0.1)
+                _cleanup_subprocess(proc, close_streams=False)
+                comm_thread.join(timeout=1.5)
                 raise TimeoutError(f"Antigravity Agent timed out after {timeout}s.")
 
             if exc_holder:
@@ -1672,18 +1689,18 @@ class AntigravityAgentRunner:
 
         finally:
             if not cancelled and not timed_out and not exc_holder and proc.returncode == 0:
-                for stream in (
-                    getattr(proc, "stdin", None),
-                    getattr(proc, "stdout", None),
-                    getattr(proc, "stderr", None),
-                ):
-                    if stream is not None:
+                _close_subprocess_streams(proc)
+            else:
+                _cleanup_subprocess(proc, close_streams=False)
+                if comm_thread.is_alive():
+                    comm_thread.join(timeout=1.5)
+                if not comm_thread.is_alive():
+                    streams_ok, _ = _close_subprocess_streams(proc)
+                    if streams_ok and getattr(proc, "poll", lambda: None)() is not None:
                         try:
-                            stream.close()
+                            proc._cleaned_up = True
                         except Exception:
                             pass
-            else:
-                _cleanup_subprocess(proc)
 
         # Normalise the three output shapes: stream-json, json, or plain text (older agy / test doubles).
         agy_result: Optional[Dict[str, Any]] = None
@@ -2931,7 +2948,7 @@ class AgentFramework:
                         except Exception:
                             raw_results[agent_key] = "[OFFLINE] Session terminated by user interrupt."
         finally:
-            executor.shutdown(wait=True, cancel_futures=True)
+            executor.shutdown(wait=not cancelled_mid_batch, cancel_futures=True)
 
         return {
             agent_key: raw_results.get(agent_key, "[OFFLINE] Session terminated by user interrupt.")

@@ -788,17 +788,22 @@ class JsonPersistenceAdapter(PersistenceAdapter):
     # Decision Log Operations
     # -----------------------------------------------------------------------
 
-    def get_decision_log(self) -> List[Dict[str, Any]]:
+    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
         """Reads decision records from decision_log.json."""
         if not os.path.exists(self.decision_log_path):
             return []
         try:
             data = atomic_read_json(self.decision_log_path, default=[])
             if isinstance(data, dict) and "decision_log" in data:
-                return list(data["decision_log"])
+                rows = list(data["decision_log"])
             elif isinstance(data, list):
-                return list(data)
-            return []
+                rows = list(data)
+            else:
+                return []
+            if limit is not None:
+                eff_limit = max(1, int(limit))
+                return rows[-eff_limit:]
+            return rows
         except Exception as e:
             raise PersistenceError(f"Failed to read decision log from JSON: {e}") from e
 

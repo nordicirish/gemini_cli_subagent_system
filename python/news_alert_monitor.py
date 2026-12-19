@@ -932,11 +932,6 @@ class NewsAlertMonitor:
                         continue
                     it["item_id"] = h
                     fresh.append(it)
-                for h in batch_seen:
-                    self._seen[h] = ts
-                if len(self._seen) > MAX_SEEN:
-                    for h, _ in sorted(self._seen.items(), key=lambda kv: kv[1])[: len(self._seen) - MAX_SEEN]:
-                        self._seen.pop(h, None)
 
             scored_items: List[Dict[str, Any]] = []
             for it in fresh:
@@ -1044,6 +1039,12 @@ class NewsAlertMonitor:
                         hit["story_id"] = sid
 
             with self._lock:
+                # Commit seen hashes only after scoring and alert emission complete.
+                for h in batch_seen:
+                    self._seen[h] = ts
+                if len(self._seen) > MAX_SEEN:
+                    for h, _ in sorted(self._seen.items(), key=lambda kv: kv[1])[: len(self._seen) - MAX_SEEN]:
+                        self._seen.pop(h, None)
                 self._recent = (hits + self._recent)[:MAX_RECENT_HITS]
                 self._last_poll = {
                     "status": "OK" if not errors or raw_items else "DEGRADED",

@@ -33,7 +33,7 @@ const API = {
     },
     '/api/scout_categories': ['AI_INFRA'],
     '/api/scout_sectors': [],
-    '/api/scout_config': { limit: 5, max_rsi: 70 },
+    '/api/scout_config': { scout_limit: 5, scout_max_rsi: 70 },
     '/api/data': {
         status: 'OPEN',
         timestamp: '2026-11-24T16:00:00Z',
@@ -3231,6 +3231,42 @@ async function main() {
         assert.strictEqual(getHdr(seen[0], 'X-GEM-Session'), 'tok-test-123', 'same-origin POST must carry token');
         assert.strictEqual(getHdr(seen[1], 'X-GEM-Session'), null, 'GET must not carry token');
         assert.strictEqual(getHdr(seen[2], 'X-GEM-Session'), null, 'cross-origin POST must not carry token');
+    });
+
+    check('Delegated actions: app.js has zero inline onclick handlers and preserves data-* attributes', () => {
+        const appSrc = read(path.join(staticDir, 'app.js'));
+        assert(!/\bonclick\s*=\s*["']/i.test(appSrc), 'app.js must not emit inline onclick HTML attributes');
+        for (const id of ['market-tbody', 'alerts-content', 'alert-rules-list', 'scout-categories-container', 'execution-plan-modal-body']) {
+            const el = window.document.getElementById(id);
+            if (el) assert(!/\bonclick\s*=/i.test(el.innerHTML), `#${id} must not contain inline onclick`);
+        }
+        assert(window.document._gemDelegatedActionsBound === true, 'global delegated click listener must be bound');
+    });
+
+    check('Batch 3 invariants: [hidden] CSS rule, first-click settings popover, no 2-arg classList.toggle, chat font floor', () => {
+        const cssText = read(path.join(staticDir, 'styles.css'));
+        assert(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i.test(cssText), 'styles.css must enforce [hidden] { display: none !important; }');
+
+        const appSrc = read(path.join(staticDir, 'app.js'));
+        assert(!/\.classList\.toggle\([^,)]+,/.test(appSrc), 'app.js must not use 2-arg classList.toggle');
+
+        const gearBtn = window.document.getElementById('settings-gear-btn');
+        const popover = window.document.getElementById('settings-popover');
+        assert(gearBtn && popover, 'settings popover elements must exist');
+        const st = window.document.createElement('style');
+        st.textContent = '.settings-popover { display: none; }';
+        window.document.head.appendChild(st);
+        popover.style.display = '';
+        gearBtn.click();
+        assert.strictEqual(popover.style.display, 'block', 'settings popover must open on first click');
+        assert.strictEqual(gearBtn.getAttribute('aria-expanded'), 'true', 'aria-expanded must become true');
+        gearBtn.click();
+        assert.strictEqual(popover.style.display, 'none', 'settings popover must close on second click');
+        assert.strictEqual(gearBtn.getAttribute('aria-expanded'), 'false', 'aria-expanded must become false');
+        st.remove();
+
+        const modernSrc = read(path.join(staticDir, 'modern_ui.js'));
+        assert(/Math\.max\(0\.86,/.test(modernSrc), '_applyChatFontSize must enforce >= 0.86rem floor');
     });
 
     window.close();

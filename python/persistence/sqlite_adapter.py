@@ -1446,6 +1446,12 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
         caller_role: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Replaces scout category definitions in SQLite atomically."""
+        authorize_financial_mutation(
+            operation_name="update_ssot",
+            target_resource="scout_categories",
+            payload=categories,
+            caller_role=caller_role,
+        )
         desired: Dict[str, Optional[List[str]]] = {}
         if isinstance(categories, dict):
             for name, tickers in categories.items():
@@ -1566,11 +1572,12 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
     # Decision Log Operations
     # -----------------------------------------------------------------------
 
-    def get_decision_log(self) -> List[Dict[str, Any]]:
+    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
         """Reads the latest decision records from decision_log table, oldest first like the JSON adapter."""
         try:
+            eff_limit = max(1, int(limit)) if limit is not None else 1000
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:
-                recs = uow.decision_log.list_decisions(limit=300)
+                recs = uow.decision_log.list_decisions(limit=eff_limit)
                 return [
                     {
                         "session_id": r.session_id,

@@ -217,6 +217,12 @@ function _friendlyEnum(value) {
 const WORKSPACE_VIEWS = ['today', 'portfolio', 'opportunities', 'alerts', 'research'];
 let _activeWorkspaceView = 'today';
 
+function _setClass(el, cls, on) {
+    if (!el || !el.classList) return;
+    if (on) el.classList.add(cls);
+    else el.classList.remove(cls);
+}
+
 function setWorkspaceView(view, opts = {}) {
     const target = WORKSPACE_VIEWS.includes(view) ? view : 'today';
     _activeWorkspaceView = target;
@@ -226,7 +232,7 @@ function setWorkspaceView(view, opts = {}) {
         const on = v === target;
         if (panel) panel.hidden = !on;
         if (tab) {
-            tab.classList.toggle('active', on);
+            _setClass(tab, 'active', on);
             tab.setAttribute('aria-selected', on ? 'true' : 'false');
             tab.tabIndex = on ? 0 : -1;
         }
@@ -311,7 +317,7 @@ function _initAppSettingsPopover() {
     const setOpen = (open) => {
         pop.hidden = !open;
         btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        btn.classList.toggle('active', open);
+        _setClass(btn, 'active', open);
     };
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -436,7 +442,6 @@ document.addEventListener('keydown', (e) => {
             return;
         }
         closeModal(dIndicesModalOverlay);
-        if (typeof closeScoutRankingsModal === 'function') closeScoutRankingsModal();
     }
 });
 
@@ -521,17 +526,17 @@ function _syncFullWidthColspans() {
 function _applyTableView(viewMode) {
     const mode = viewMode === 'pro' ? 'pro' : 'simple';
     if (dTableContainer) {
-        dTableContainer.classList.toggle('view-simple', mode === 'simple');
+        _setClass(dTableContainer, 'view-simple', mode === 'simple');
     }
     _syncFullWidthColspans();
     const simpleBtn = document.getElementById('table-view-simple-btn');
     const proBtn = document.getElementById('table-view-pro-btn');
     if (simpleBtn) {
-        simpleBtn.classList.toggle('active', mode === 'simple');
+        _setClass(simpleBtn, 'active', mode === 'simple');
         simpleBtn.setAttribute('aria-pressed', mode === 'simple' ? 'true' : 'false');
     }
     if (proBtn) {
-        proBtn.classList.toggle('active', mode === 'pro');
+        _setClass(proBtn, 'active', mode === 'pro');
         proBtn.setAttribute('aria-pressed', mode === 'pro' ? 'true' : 'false');
     }
     try {
@@ -541,11 +546,11 @@ function _applyTableView(viewMode) {
 
 function _applyTableDensity(isCompact) {
     if (dTableContainer) {
-        dTableContainer.classList.toggle('density-compact', Boolean(isCompact));
+        _setClass(dTableContainer, 'density-compact', Boolean(isCompact));
     }
     const densityBtn = document.getElementById('table-density-btn');
     if (densityBtn) {
-        densityBtn.classList.toggle('active', Boolean(isCompact));
+        _setClass(densityBtn, 'active', Boolean(isCompact));
         densityBtn.setAttribute('aria-pressed', isCompact ? 'true' : 'false');
         densityBtn.textContent = isCompact ? 'Comfortable' : 'Compact';
     }
@@ -565,10 +570,12 @@ function _rerenderCurrentTable() {
     const select = document.getElementById('nordea-level');
     const status = document.getElementById('nordea-level-status');
     if (!select) return;
+    let lastSavedLevel = select.value;
     const request = async (options) => {
         const res = await fetch('/api/nordea_level', options);
         if (!res.ok) throw new Error('request failed');
-        select.value = String((await res.json()).level);
+        lastSavedLevel = String((await res.json()).level);
+        select.value = lastSavedLevel;
     };
     const show = (text, cls) => {
         status.textContent = text;
@@ -576,9 +583,13 @@ function _rerenderCurrentTable() {
     };
     request().catch(() => show('Could not load your level.', 'text-red'));
     select.addEventListener('change', () => {
-        request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level: Number(select.value) }) })
+        const nextLevel = Number(select.value);
+        request({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level: nextLevel }) })
             .then(() => show('Saved.', 'text-green'))
-            .catch(() => show('Not saved. Try again.', 'text-red'));
+            .catch(() => {
+                select.value = lastSavedLevel;
+                show('Not saved. Try again.', 'text-red');
+            });
     });
 })();
 
@@ -703,7 +714,7 @@ function _initTableToolbarAndShortcuts() {
         const setGuideOpen = (open) => {
             guidePop.hidden = !open;
             guideBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-            guideBtn.classList.toggle('active', open);
+            _setClass(guideBtn, 'active', open);
         };
         guideBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -759,7 +770,7 @@ function _initTableToolbarAndShortcuts() {
             _tableFilterMode = mode;
             filterPills.forEach((btn) => {
                 const active = btn.getAttribute('data-table-filter') === mode;
-                btn.classList.toggle('active', active);
+                _setClass(btn, 'active', active);
                 btn.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             _rerenderCurrentTable();
@@ -842,12 +853,12 @@ function _activateSidebarTab(container, target) {
     if (tablist) {
         tablist.querySelectorAll('.sidebar-tab-btn[data-panel-tab]').forEach((tabBtn) => {
             const isActive = tabBtn.getAttribute('data-panel-tab') === target;
-            tabBtn.classList.toggle('active', isActive);
+            _setClass(tabBtn, 'active', isActive);
             tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
         });
     }
     container.querySelectorAll(':scope > .sidebar-tab-pane[data-tab-pane]').forEach((pane) => {
-        pane.classList.toggle('hidden', pane.getAttribute('data-tab-pane') !== target);
+        _setClass(pane, 'hidden', pane.getAttribute('data-tab-pane') !== target);
     });
 }
 
@@ -870,17 +881,6 @@ function _initSidebarTabs() {
             _activateSidebarTab(tablist.parentElement, btn.getAttribute('data-panel-tab'));
         });
     });
-    const briefAskBtn = document.getElementById('brief-ask-council-btn');
-    if (briefAskBtn && !briefAskBtn._gemBound) {
-        briefAskBtn.addEventListener('click', () => {
-            if (window.chatUI && typeof window.chatUI.open === 'function') window.chatUI.open();
-            else {
-                const launchBtn = document.getElementById('launch-chat-btn');
-                if (launchBtn) launchBtn.click();
-            }
-        });
-        briefAskBtn._gemBound = true;
-    }
     const briefToggleBtn = document.getElementById('brief-toggle-btn');
     const briefCard = document.getElementById('action-brief-card');
     if (briefToggleBtn && briefCard && !briefToggleBtn._gemBound) {
@@ -918,8 +918,12 @@ async function init() {
     if (typeof fetchColabMcpStatus === 'function') fetchColabMcpStatus();
     // Google Drive sync disabled in this repo
     pollData();
+    let _intervalPollTick = 0;
     setInterval(() => {
-        if (!document.hidden) pollData();
+        if (!document.hidden) {
+            _intervalPollTick += 1;
+            pollData({ refreshLists: _intervalPollTick % 5 === 0 });
+        }
     }, 3000);
     if (!window._gemVisibilityPollBound) {
         document.addEventListener('visibilitychange', () => {
@@ -1082,7 +1086,8 @@ function renderTable(tickers, state) {
     const processedSyms = new Set();
 
     tickers.forEach(t => {
-        const sym = t.ticker.toUpperCase();
+        if (!t || typeof t.ticker !== 'string' || !t.ticker.trim()) return;
+        const sym = t.ticker.trim().toUpperCase();
         if (MACRO_TICKERS.includes(sym) || sym === 'EURUSD=X') return;
         processedSyms.add(sym);
 
@@ -1334,7 +1339,7 @@ function renderTable(tickers, state) {
         const secBadgeHtml = _buildSecBadgeHtml(sym);
         const secNlpBadgeHtml = _buildSecNlpBadgeHtml(sym);
         const planTitle = `${row._isHeld ? 'Open Execution &amp; Risk Ticket' : 'Buy-back checklist'} for ${_escAlertHtml(sym)}`;
-        const heldPlanHtml = `<button type="button" class="row-plan-btn" onclick="event.stopPropagation(); openExecutionPlanModal('${_escAlertHtml(sym)}')" title="${planTitle}">⚡</button>`;
+        const heldPlanHtml = `<button type="button" class="row-plan-btn" data-plan-ticker="${_escAlertHtml(sym)}" title="${planTitle}">⚡</button>`;
         const vwapNum = Number(row.vwap);
         const hasVwap = isNum(row.vwap) && vwapNum > 0;
         let vwapClass = 'num-col text-muted';
@@ -1372,10 +1377,10 @@ function renderTable(tickers, state) {
         const safeSym = _escAlertHtml(sym);
         const plainSig = _plainSignalFor(row);
         return `
-            <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" onclick="openChartModal('${safeSym}')" title="Open ${safeSym} chart &amp; inspector (click or Enter) · drag to reorder">
+            <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" title="Open ${safeSym} chart &amp; inspector (click or Enter) · drag to reorder">
                 <td class="ticker-cell ${row._isScout ? 'is-scout' : ''}" data-sec-ticker="${safeSym}">
                     <span class="ticker-symbol ${dayColor}">${safeSym}</span>
-                    <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
+                    <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
                     ${scoutIndicator}${heldPlanHtml}${secBadgeHtml}${secNlpBadgeHtml}
                 </td>
                 <td class="num-col ${pClass}">${isNum(row.price) ? `$${p}` : p}</td>
@@ -1577,6 +1582,21 @@ _initRowDragging(document.getElementById('portfolio-positions-body'));
 // Enter / Space on a focused row opens that ticker's chart & inspector.
 if (dTableBody && !dTableBody._gemRowKeysBound) {
     dTableBody._gemRowKeysBound = true;
+    dTableBody.addEventListener('click', (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        if (target.closest('a.open-charts-link, a.sec-dilution-badge')) return;
+        const planBtn = target.closest('.row-plan-btn[data-plan-ticker]');
+        if (planBtn) {
+            e.stopPropagation();
+            if (typeof openExecutionPlanModal === 'function') openExecutionPlanModal(planBtn.dataset.planTicker);
+            return;
+        }
+        const row = target.closest('tr.chart-clickable[data-ticker]');
+        if (row && dTableBody.contains(row) && typeof openChartModal === 'function') {
+            openChartModal(row.dataset.ticker);
+        }
+    });
     dTableBody.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         const row = e.target && e.target.matches && e.target.matches('tr[data-ticker]') ? e.target : null;
@@ -1586,11 +1606,76 @@ if (dTableBody && !dTableBody._gemRowKeysBound) {
     });
 }
 
-async function pollData() {
+if (!document._gemDelegatedActionsBound) {
+    document._gemDelegatedActionsBound = true;
+    document.addEventListener('click', (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+
+        const ackBtn = target.closest('.alert-dismiss-btn[data-ack-event-id]');
+        if (ackBtn) {
+            if (typeof ackAlertEvent === 'function') ackAlertEvent(ackBtn.dataset.ackEventId);
+            return;
+        }
+        const chartBtn = target.closest('[data-chart-ticker]');
+        if (chartBtn) {
+            if (typeof openChartModal === 'function') openChartModal(chartBtn.dataset.chartTicker);
+            return;
+        }
+        const watchDelBtn = target.closest('[data-watch-delete-index]');
+        if (watchDelBtn) {
+            const idx = Number(watchDelBtn.dataset.watchDeleteIndex);
+            if (Number.isInteger(idx) && idx >= 0 && typeof deleteFromWatchlist === 'function') {
+                deleteFromWatchlist(idx);
+            }
+            return;
+        }
+        const scoutBtn = target.closest('#scout-categories-container .scout-toggle-btn[data-sector]');
+        if (scoutBtn) {
+            if (typeof toggleScoutCategory === 'function') toggleScoutCategory(scoutBtn.dataset.sector);
+            return;
+        }
+        const ruleBtn = target.closest('[data-rule-action][data-rule-id]');
+        if (ruleBtn) {
+            const rid = ruleBtn.dataset.ruleId;
+            if (ruleBtn.dataset.ruleAction === 'toggle' && typeof toggleAlertRule === 'function') {
+                toggleAlertRule(rid);
+            } else if (ruleBtn.dataset.ruleAction === 'delete' && typeof deleteAlertRule === 'function') {
+                deleteAlertRule(rid);
+            }
+            return;
+        }
+        const modalActionBtn = target.closest('[data-plan-action]');
+        if (modalActionBtn) {
+            if (modalActionBtn.dataset.planAction === 'arm' && typeof armQuickTriggerFromPlan === 'function') {
+                armQuickTriggerFromPlan(
+                    modalActionBtn.dataset.ticker || '',
+                    modalActionBtn.dataset.op || '>=',
+                    Number(modalActionBtn.dataset.price),
+                    modalActionBtn.dataset.label || ''
+                );
+            } else if (modalActionBtn.dataset.planAction === 'copy' && typeof copyExecutionOrderText === 'function') {
+                copyExecutionOrderText(modalActionBtn.dataset.orderText || '', modalActionBtn);
+            }
+            return;
+        }
+        const planBtn = target.closest('[data-plan-ticker]');
+        if (planBtn && !planBtn.classList.contains('row-plan-btn')) {
+            if (typeof openExecutionPlanModal === 'function') openExecutionPlanModal(planBtn.dataset.planTicker);
+        }
+    });
+}
+
+let _pollInFlight = false;
+
+async function pollData(options = {}) {
+    if (_pollInFlight) return;
+    _pollInFlight = true;
     try {
-        // Refresh managers if not focused
+        // Explicit pollData() refreshes portfolio/watchlist; the 3s interval passes refreshLists every ~15s.
         const active = document.activeElement;
-        if (!active || (!active.classList.contains('portfolio-input') && active !== dAddWatchlistTicker)) {
+        const shouldRefreshLists = options.refreshLists !== false;
+        if (shouldRefreshLists && (!active || (!active.classList.contains('portfolio-input') && active !== dAddWatchlistTicker))) {
             fetchPortfolio();
             fetchWatchlist();
         }
@@ -1670,7 +1755,7 @@ async function pollData() {
                 if (ticker === 'COMPLETE') {
                     dProgressDetails.innerHTML = `<span class="loading-ticker">All systems ready — initializing live data stream</span>`;
                 } else if (ticker && ticker !== 'SYSTEM') {
-                    dProgressDetails.innerHTML = `Loading ticker data: <span class="loading-ticker">${ticker}</span> [${progress}/${total}]`;
+                    dProgressDetails.innerHTML = `Loading ticker data: <span class="loading-ticker">${_escAlertHtml(ticker)}</span> [${Number(progress) || 0}/${Number(total) || 0}]`;
                 } else {
                     dProgressDetails.innerHTML = `Synchronizing state with SSoT database...`;
                 }
@@ -1748,7 +1833,7 @@ async function pollData() {
             }
 
             // Heavy Refresh indicator
-            dUpdated.classList.toggle('text-yellow', Boolean(state.is_heavy_refresh));
+            _setClass(dUpdated, 'text-yellow', Boolean(state.is_heavy_refresh));
             dUpdated.title = state.is_heavy_refresh ? 'Full data refresh in progress' : '';
 
             // Render table with bifurcated sections
@@ -1925,7 +2010,7 @@ async function pollData() {
                         _notifyNewAlertEvent(ev);
                         return;
                     }
-                    alertsHtml += `<div class="alert-item ${sev}" data-event-id="${evId}" data-ticker="${evTicker}"><span>${icon} ${evMsg}${timingHtml}</span><button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
+                    alertsHtml += `<div class="alert-item ${sev}" data-event-id="${evId}" data-ticker="${evTicker}"><span>${icon} ${evMsg}${timingHtml}</span><button type="button" class="alert-dismiss-btn" data-ack-event-id="${evId}" aria-label="Acknowledge alert" title="Acknowledge alert">&times;</button></div>`;
                     alertKeys.push(`ev:${ev.event_id || evTicker}:${sev}:${evMsg}`);
                     _notifyNewAlertEvent(ev);
                 });
@@ -1935,7 +2020,7 @@ async function pollData() {
                 }
                 
                 renderAlertTicker(alertsContent, alertsHtml, alertKeys.join('|'), dynamicUpdates);
-                if (topBar) topBar.classList.toggle('has-alerts', Boolean(alertsHtml));
+                if (topBar) _setClass(topBar, 'has-alerts', Boolean(alertsHtml));
             }
 
         } else {
@@ -1949,6 +2034,8 @@ async function pollData() {
         dIndicator.classList.remove('active');
         dStatus.textContent = 'DISCONNECTED';
         dStatus.style.color = 'var(--red)';
+    } finally {
+        _pollInFlight = false;
     }
 }
 
@@ -1991,10 +2078,10 @@ function renderWatchlist(list) {
             : '';
         html += `
             <div class="watch-tag">
-                <button type="button" class="positions-ticker-btn" onclick="openChartModal('${safeTicker}')" title="Open ${safeTicker} chart">${safeTicker}</button>
+                <button type="button" class="positions-ticker-btn" data-chart-ticker="${safeTicker}" title="Open ${safeTicker} chart">${safeTicker}</button>
                 <span class="watch-tag-right">
                     <span class="watch-tag-quote">${pxHtml}${chgHtml}</span>
-                    <button type="button" class="delete-btn" onclick="deleteFromWatchlist(${index})" aria-label="Remove ${safeTicker}" title="Remove from watchlist">&times;</button>
+                    <button type="button" class="delete-btn" data-watch-delete-index="${index}" aria-label="Remove ${safeTicker}" title="Remove from watchlist">&times;</button>
                 </span>
             </div>
         `;
@@ -2064,23 +2151,6 @@ async function saveWatchlist(list) {
     }
 }
 
-// Toggle section visibility
-function toggleSection(id, header) {
-    const el = document.getElementById(id);
-    const chevron = header.querySelector('.chevron');
-    const card = header.closest('.sidebar-card');
-    
-    if (el.style.display === 'none') {
-        el.style.display = 'block';
-        if (chevron) chevron.style.transform = 'rotate(0deg)';
-        if (card) card.classList.remove('minimized');
-    } else {
-        el.style.display = 'none';
-        if (chevron) chevron.style.transform = 'rotate(-90deg)';
-        if (card) card.classList.add('minimized');
-    }
-}
-
 // Scout Logic
 const VERIFIED_SCOUT_SECTORS = [
     "Technology", "Healthcare", "Financials", "Energy", "Industrials", 
@@ -2118,8 +2188,7 @@ function renderScoutCategories(activeList) {
                     class="scout-toggle-btn${isActive ? ' active' : ''}"
                     aria-pressed="${isActive ? 'true' : 'false'}"
                     data-sector="${safeSector}"
-                    onclick="toggleScoutCategory('${safeSector}')" 
-                    style="padding: 4px 8px; border-radius: 4px; border: 1px solid; font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: all 0.2s; ${style}">
+                    style="padding: 4px 8px; border-radius: 4px; border: 1px solid; font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background-color 0.2s, border-color 0.2s, color 0.2s; ${style}">
                 ${safeSector}
             </button>
         `;
@@ -2225,7 +2294,6 @@ if (dAiScoutMaxRsiSelect) {
 // Global Exports
 window.deleteFromWatchlist = deleteFromWatchlist;
 window.toggleScoutCategory = toggleScoutCategory;
-window.toggleSection = toggleSection;
 window.setWorkspaceView = setWorkspaceView;
 window.runScout = runScout;
 
@@ -2295,7 +2363,7 @@ function _renderNewsAlertItem(ev, sev, evId, evTicker, evMsg) {
     const torque = Number.isFinite(Number(ev.torque_score)) ? ` title="Torque ${Number(ev.torque_score)}/10${ev.direction ? ` · ${_escAlertHtml(ev.direction)}` : ''}"` : '';
     const relN = Math.max(0, Math.floor(Number(ev.related_count) || 0));
     const related = relN ? `<span class="news-related-count" title="${relN} more headline${relN === 1 ? '' : 's'} about the same story were grouped here">+${relN} related</span>` : '';
-    return `<div class="alert-item ${sev} news-alert" data-event-id="${evId}" data-ticker="${evTicker}">${pill}<span${torque}>📰 ${evMsg}</span>${related}${link}<button type="button" class="alert-dismiss-btn" onclick="ackAlertEvent('${evId}')" title="Acknowledge alert">&times;</button></div>`;
+    return `<div class="alert-item ${sev} news-alert" data-event-id="${evId}" data-ticker="${evTicker}">${pill}<span${torque}>📰 ${evMsg}</span>${related}${link}<button type="button" class="alert-dismiss-btn" data-ack-event-id="${evId}" aria-label="Acknowledge alert" title="Acknowledge alert">&times;</button></div>`;
 }
 
 function renderNewsMonitorStatus(nm) {
@@ -2310,7 +2378,7 @@ function renderNewsMonitorStatus(nm) {
     if (toggleBtn) {
         toggleBtn.textContent = enabled ? 'ON' : 'OFF';
         toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-        toggleBtn.classList.toggle('active', enabled);
+        _setClass(toggleBtn, 'active', enabled);
     }
     if (intervalSel && cfg.interval_sec && document.activeElement !== intervalSel) intervalSel.value = String(cfg.interval_sec);
     if (statusText) {
@@ -2406,7 +2474,10 @@ function renderAlertRules(rules) {
     const list = Array.isArray(rules) ? rules : [];
     _alertRulesCache = list;
     const activeCount = list.filter((r) => r.enabled !== false).length;
-    if (countPill) countPill.textContent = String(activeCount);
+    if (countPill) {
+        countPill.textContent = String(activeCount);
+        countPill.title = `${activeCount} armed · ${list.length} total`;
+    }
     if (!container) return;
     if (!list.length) {
         container.innerHTML = '<span class="empty-msg">No active triggers armed.</span>';
@@ -2433,8 +2504,8 @@ function renderAlertRules(rules) {
                     <div class="alert-rule-sub">${metric} ${op} ${tgt}${r.trigger_count ? ` · fired ${r.trigger_count}x` : ''}</div>
                 </div>
                 <div class="alert-rule-actions">
-                    <button type="button" class="alert-mini-btn" onclick="toggleAlertRule('${id}')">${toggleLabel}</button>
-                    <button type="button" class="alert-mini-btn" onclick="deleteAlertRule('${id}')" title="Delete trigger">&times;</button>
+                    <button type="button" class="alert-mini-btn" data-rule-action="toggle" data-rule-id="${id}">${toggleLabel}</button>
+                    <button type="button" class="alert-mini-btn" data-rule-action="delete" data-rule-id="${id}" aria-label="Delete trigger" title="Delete trigger">&times;</button>
                 </div>
             </div>
         `;
@@ -2454,7 +2525,7 @@ function renderSentinelStatus(sentinel) {
     if (toggleBtn) {
         toggleBtn.textContent = enabled ? 'ON' : 'OFF';
         toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-        toggleBtn.classList.toggle('active', enabled);
+        _setClass(toggleBtn, 'active', enabled);
     }
     if (providerSel && sentinel.provider) providerSel.value = sentinel.provider;
     if (intervalSel && sentinel.interval_sec) intervalSel.value = String(sentinel.interval_sec);
@@ -2621,7 +2692,7 @@ function renderAlertTicker(container, alertsHtml, structureKey, dynamicUpdates) 
         container.appendChild(strip);
     }
     const bar = document.getElementById('top-alert-bar');
-    if (bar) bar.classList.toggle('has-alerts', items.length > 0);
+    if (bar) _setClass(bar, 'has-alerts', items.length > 0);
     _setNavBadge('alerts', items.length, `${items.length} active alert${items.length === 1 ? '' : 's'}`);
 }
 
@@ -2714,7 +2785,7 @@ function _buildSecBadgeHtml(sym) {
     const title = fdate
         ? `SEC 72h dilution filing (${form} filed ${fdate}) — opens EDGAR`
         : `SEC 72h dilution filing (${form}) — opens EDGAR`;
-    return `<a class="sec-dilution-badge" href="${_escAlertHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="${title}">⚠️ SEC ${form}</a>`;
+    return `<a class="sec-dilution-badge" href="${_escAlertHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="${title}">⚠️ SEC ${form}</a>`;
 }
 
 function _buildSecNlpBadgeHtml(sym) {
@@ -3629,7 +3700,7 @@ function _renderCommandStripPlanButtons(positions) {
     if (!actionsEl) return;
     const html = positions.filter((p) => p && !p._new).map((p) => {
         const sym = _escAlertHtml(p.ticker || '');
-        return `<button type="button" class="cmd-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open Execution &amp; Risk Ticket for ${sym}">⚡ ${sym} Plan</button>`;
+        return `<button type="button" class="cmd-plan-btn" data-plan-ticker="${sym}" title="Open Execution &amp; Risk Ticket for ${sym}">⚡ ${sym} Plan</button>`;
     }).join('');
     if (actionsEl._planButtonsHtml === html) return;
     actionsEl._planButtonsHtml = html;
@@ -3865,7 +3936,7 @@ function _syncPositionsSortUi() {
         if (!btn) return;
         const on = _posSort && _posSort.key === btn.dataset.posSort;
         th.setAttribute('aria-sort', on ? (_posSort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
-        btn.classList.toggle('is-sorted', Boolean(on));
+        _setClass(btn, 'is-sorted', Boolean(on));
         btn.dataset.dir = on ? _posSort.dir : '';
         btn.title = on && _posSort.dir === (btn.dataset.posSort === 'ticker' ? 'desc' : 'asc')
             ? 'Click to return to your own order'
@@ -4019,7 +4090,7 @@ function renderPositionsTable(positions) {
         const todayTxt = f.todayPct === null ? '—' : `${f.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(f.todayPct).toFixed(2)}%`;
         return `
             <tr draggable="${draggable}" data-ticker="${sym}"${rowAttrs}>
-                <td><button type="button" class="positions-ticker-btn" onclick="openChartModal('${sym}')" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
+                <td><button type="button" class="positions-ticker-btn" data-chart-ticker="${sym}" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
                 <td class="num">${f.shares === null ? '—' : f.shares.toLocaleString('en-US')}</td>
                 <td class="num">${_posMoney(f.price, '$')}${_priceBasisTag(p)}</td>
                 <td class="num">${_posTwoLine(_posMoney(f.wac, '€'), f.wacUsd === null ? '' : _posMoney(f.wacUsd, '$'))}</td>
@@ -4027,7 +4098,7 @@ function renderPositionsTable(positions) {
                 <td class="num ${_posCls(f.todayPct)}">${_posTwoLine(todayTxt, f.todayUsd === null ? '' : _posSigned(f.todayUsd, '$'))}</td>
                 <td class="num ${_posCls(f.pnl)}">${_posTwoLine(_posPnlText(f.pnl, '$', f.pnlPct), f.pnlEur === null ? '' : _posSigned(f.pnlEur, '€'))}</td>
                 <td class="num">${weight === null ? '—' : `${weight.toFixed(1)}%`}</td>
-                <td><button type="button" class="cmd-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open trade plan for ${sym}">Trade plan</button></td>
+                <td><button type="button" class="cmd-plan-btn" data-plan-ticker="${sym}" title="Open trade plan for ${sym}">Trade plan</button></td>
             </tr>`;
     }).join('');
 }
@@ -4091,7 +4162,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             const mandBadge = mand.length
                 ? ` <span class="quant-mandate-pill" title="${_escAlertHtml(mand.map(m => _stripRuleIds(m.detail || '')).filter(Boolean).join(' | '))}">${_escAlertHtml([...new Set(mand.map(m => _friendlyEnum(m.action) || 'Risk rule triggered'))].join(', '))}</span>`
                 : '';
-            const planBtn = `<button type="button" class="quant-plan-btn" onclick="openExecutionPlanModal('${sym}')" title="Open Execution &amp; Risk Ticket">📋 Plan</button>`;
+            const planBtn = `<button type="button" class="quant-plan-btn" data-plan-ticker="${sym}" title="Open Execution &amp; Risk Ticket">📋 Plan</button>`;
             if (!t25 && !t50) {
                 return `<div class="quant-tranche-row"><div class="quant-tranche-left"><strong class="quant-tranche-sym">${sym}</strong>${mandBadge}<span class="quant-tranche-metrics text-muted">awaiting live price</span></div>${planBtn}</div>`;
             }
@@ -4229,13 +4300,16 @@ function closeExecutionPlanModal() {
 }
 
 // Fills the buy-back section after the plan is drawn, so slow price downloads never hold the plan up.
+let _buybackReqId = 0;
 async function _loadBuybackCheck(sym) {
     const box = document.getElementById('buyback-check');
     if (!box) return;
+    const reqId = ++_buybackReqId;
     try {
         const res = await fetch(`${API_BASE}/analytics/buyback/${encodeURIComponent(sym)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        if (reqId !== _buybackReqId) return;
         const rows = (data.checks || []).map((c) => {
             const [icon, cls, word] = c.ok === true ? ['✓', 'text-green', 'Yes'] : (c.ok === false ? ['✗', 'text-red', 'No'] : ['—', 'text-muted', 'Unknown']);
             return `<tr><td><span class="${cls}">${icon} ${word}</span></td><td><strong>${_escAlertHtml(c.label)}</strong></td><td style="white-space:normal">${_escAlertHtml(c.detail)}</td></tr>`;
@@ -4249,6 +4323,7 @@ async function _loadBuybackCheck(sym) {
             <table class="exec-ticket-table"><tbody>${rows}</tbody></table>
             <div class="text-muted" style="margin-top:6px;font-size:0.82rem;">${data.as_of_et ? `5-minute prices from ${_escAlertHtml(data.as_of_et)} ET or later. ` : ''}Not a buy signal.</div>`;
     } catch (e) {
+        if (reqId !== _buybackReqId) return;
         box.textContent = 'Buy-back checklist unavailable. Trying again shortly.';
         const borrowBox = document.getElementById('borrow-cost');
         if (borrowBox && borrowBox.textContent === 'Loading...') borrowBox.textContent = 'Unavailable. Trying again shortly.';
@@ -4320,7 +4395,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         const stopPriceStr = stop.effective_stop_price != null ? `$${Number(stop.effective_stop_price).toFixed(2)}` : '—';
         const anchorStr = stop.anchor_price != null ? `$${Number(stop.anchor_price).toFixed(2)}` : '—';
         const armStopBtn = stop.effective_stop_price != null
-            ? `<button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', '<=', ${Number(stop.effective_stop_price)}, 'Trailing Stop')">🔔 Arm Stop (${stopPriceStr})</button>`
+            ? `<button type="button" class="exec-mini-btn arm" data-plan-action="arm" data-ticker="${pSym}" data-op="&lt;=" data-price="${Number(stop.effective_stop_price)}" data-label="Trailing Stop">🔔 Arm Stop (${stopPriceStr})</button>`
             : '';
 
         let peakHtml = '';
@@ -4349,8 +4424,8 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                 .join('');
             const peakBtns = frLim
                 ? `<div class="exec-actions-cell" style="margin-top:6px;">
-                        <button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', 'crosses_above', ${Number(frLim)}, 'Predicted Daily Peak Sell')">🔔 Arm Peak Sell ($${frLim})</button>
-                        <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${_escAlertHtml(copyPeakOrd)}', this)">📋 Copy Peak Limit</button>
+                        <button type="button" class="exec-mini-btn arm" data-plan-action="arm" data-ticker="${pSym}" data-op="crosses_above" data-price="${Number(frLim)}" data-label="Predicted Daily Peak Sell">🔔 Arm Peak Sell ($${frLim})</button>
+                        <button type="button" class="exec-mini-btn" data-plan-action="copy" data-order-text="${_escAlertHtml(copyPeakOrd)}">📋 Copy Peak Limit</button>
                    </div>`
                 : (peakZoneExceeded
                     ? '<div class="text-muted" style="margin-top:6px;font-size:0.82rem;">Price is already above today\'s predicted Peak Zone — use Trailing Stop, Scale-Out Targets, or Defensive Trim below.</div>'
@@ -4367,10 +4442,10 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     <div class="peak-stat-grid">
                         <div><span>Typical high of day</span><strong>${_escAlertHtml(prof.median_peak_time_et || '—')} ET</strong></div>
                         <div><span>Peak Window</span><strong>${_escAlertHtml(prof.peak_window_start_et || '—')}–${_escAlertHtml(prof.peak_window_end_et || '—')}</strong></div>
-                        <div><span>Days peaking before 10:30</span><strong>${prof.pct_peaking_before_1030 != null ? `${prof.pct_peaking_before_1030}%` : '—'}</strong></div>
+                        <div><span>Days peaking before 10:30</span><strong>${prof.pct_peaking_before_1030 != null ? `${_escAlertHtml(prof.pct_peaking_before_1030)}%` : '—'}</strong></div>
                         ${prof.morning_drop_p50_pct != null
-                            ? `<div title="From the high before 11:30 ET to the lowest price later that day: half of days drop at least this much, and 3 in 4 days at least ${prof.morning_drop_p25_pct}%. Selling and buying back costs about 1% in Nordea fees, more on small trades."><span>Usual drop after morning high</span><strong>${prof.morning_drop_p50_pct}%</strong></div>`
-                            : `<div><span>Avg drop after the high</span><strong>${prof.avg_fade_from_peak_pct != null ? `${prof.avg_fade_from_peak_pct}%` : '—'}</strong></div>`}
+                            ? `<div title="From the high before 11:30 ET to the lowest price later that day: half of days drop at least this much, and 3 in 4 days at least ${_escAlertHtml(prof.morning_drop_p25_pct)}%. Selling and buying back costs about 1% in Nordea fees, more on small trades."><span>Usual drop after morning high</span><strong>${_escAlertHtml(prof.morning_drop_p50_pct)}%</strong></div>`
+                            : `<div><span>Avg drop after the high</span><strong>${prof.avg_fade_from_peak_pct != null ? `${_escAlertHtml(prof.avg_fade_from_peak_pct)}%` : '—'}</strong></div>`}
                     </div>
                     <div class="exec-kv-row" style="margin-top:6px;">
                         <span>Peak Zone: <strong>${zoneTxt}</strong></span>
@@ -4405,13 +4480,13 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     : `$${Number(lvl.est_proceeds_usd).toFixed(0)}`;
                 return `
                     <tr>
-                        <td><strong>${_escAlertHtml(lvl.tier)}</strong> (${lvl.tranche_pct}%)</td>
-                        <td>${lvl.sell_shares} sh</td>
+                        <td><strong>${_escAlertHtml(lvl.tier)}</strong> (${_escAlertHtml(lvl.tranche_pct)}%)</td>
+                        <td>${_escAlertHtml(lvl.sell_shares)} sh</td>
                         <td>$${limF}</td>
                         <td>${proc}${afterFees(lvl.after_fees)}</td>
                         <td class="exec-actions-cell">
-                            <button type="button" class="exec-mini-btn arm" onclick="armQuickTriggerFromPlan('${pSym}', '>=', ${Number(lvl.limit_usd)}, '${_escAlertHtml(lvl.tier)} Fib Limit')">🔔 Arm</button>
-                            <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${ordTxt}', this)">📋 Copy</button>
+                            <button type="button" class="exec-mini-btn arm" data-plan-action="arm" data-ticker="${pSym}" data-op="&gt;=" data-price="${Number(lvl.limit_usd)}" data-label="${_escAlertHtml(lvl.tier)} Fib Limit">🔔 Arm</button>
+                            <button type="button" class="exec-mini-btn" data-plan-action="copy" data-order-text="${ordTxt}">📋 Copy</button>
                         </td>
                     </tr>`;
             }).join('')
@@ -4428,7 +4503,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     return `
                         <div class="exec-sweep-row">
                             <span><strong>${lbl}:</strong> ${t.sell_shares} sh @ $${sweepLim} <span class="text-muted" title="Limit set 0.50% below the current price so the trim fills quickly">(0.50% below price)</span>${afterFees((pos.trim_after_fees || {})[key])}</span>
-                            <button type="button" class="exec-mini-btn" onclick="copyExecutionOrderText('${_escAlertHtml(ordTxt)}', this)">📋 Copy Order</button>
+                            <button type="button" class="exec-mini-btn" data-plan-action="copy" data-order-text="${_escAlertHtml(ordTxt)}">📋 Copy Order</button>
                         </div>`;
                 }).join('')
             : `<div class="empty-msg">${awaitingLabel || 'Awaiting live price for sweep trims'}</div>`;
@@ -4666,6 +4741,9 @@ async function runScout(mode) {
             body: JSON.stringify({ mode, limit, max_rsi: maxRsi })
         });
         const data = await res.json();
+        if (!res.ok) {
+            throw new Error((data && (data.detail || data.message)) || `HTTP ${res.status}`);
+        }
         if (data.status === 'success') {
             if (data.engine === 'colab' && data.colab_job_id) {
                 if (statusEl) {
@@ -4688,14 +4766,16 @@ async function runScout(mode) {
                 pollData();
             }
         } else {
-            throw new Error(data.message);
+            throw new Error(data.detail || data.message || 'Scout request failed.');
         }
     } catch (e) {
         console.error('Scout Error:', e);
         showFeedback(btn, '❌ Failed', e.message || 'Scout request failed.', true, statusEl);
     } finally {
         btn.disabled = false;
-        btn.innerHTML = originalHtml;
+        if (btn.dataset.isFeedback !== 'true') {
+            btn.innerHTML = originalHtml;
+        }
     }
 }
 
@@ -5045,8 +5125,8 @@ function renderStockIdeasLink() {
     const meta = _lastQuantScoutMeta || {};
     const when = meta.generated_at_utc ? ` · ${_escAlertHtml(String(meta.generated_at_utc).replace('T', ' ').replace(/:\d{2}Z$/, ' UTC'))}` : '';
     el.hidden = false;
-    el.classList.toggle('is-stale', Boolean(meta.stale));
-    el.classList.toggle('is-fresh', !meta.stale);
+    _setClass(el, 'is-stale', Boolean(meta.stale));
+    _setClass(el, 'is-fresh', !meta.stale);
     el.innerHTML = `Stock Finder: ${n} stock idea${n === 1 ? '' : 's'} ready${when}${meta.stale ? ' (stale)' : ''} `
         + '<button type="button" class="colab-scout-results-btn" data-show-stock-ideas="1">Show in Opportunities →</button>';
 }
@@ -5313,10 +5393,6 @@ function openScoutRankingsModal(opts = {}) {
     }
 }
 
-function closeScoutRankingsModal() {
-    // Inline inside the Opportunities view; kept as a no-op for legacy callers.
-}
-
 async function promoteQuantScoutTicker(ticker, btnEl) {
     const sym = String(ticker || '').trim().toUpperCase();
     const statusEls = [
@@ -5393,16 +5469,16 @@ function renderColabProgressAndSetup(data) {
             pipeState === 'running' || pipeState === 'partial' || pipeState === 'failed'
             || (pipeState === 'succeeded' && pipe.trigger === 'manual')
         );
-        banner.classList.toggle('hidden', !showBanner);
-        banner.classList.toggle('is-failed', pipeState === 'failed');
-        banner.classList.toggle('is-partial', pipeState === 'partial');
+        _setClass(banner, 'hidden', !showBanner);
+        _setClass(banner, 'is-failed', pipeState === 'failed');
+        _setClass(banner, 'is-partial', pipeState === 'partial');
     }
     if (stepEl) stepEl.textContent = pipe.step_label || 'Ready';
     if (pctEl) pctEl.textContent = `${pct}%`;
     if (fillEl) {
         fillEl.style.width = `${pct}%`;
-        fillEl.classList.toggle('is-failed', pipeState === 'failed');
-        fillEl.classList.toggle('is-partial', pipeState === 'partial');
+        _setClass(fillEl, 'is-failed', pipeState === 'failed');
+        _setClass(fillEl, 'is-partial', pipeState === 'partial');
     }
     if (retryBtn) {
         retryBtn.style.display = isErrState ? 'inline-block' : 'none';
@@ -5516,7 +5592,7 @@ function _setColabJobStatus(statusEls, text, className) {
         if (className) {
             el.className = className;
         } else {
-            el.classList.toggle('active', Boolean(text));
+            _setClass(el, 'active', Boolean(text));
         }
     });
 }
@@ -5711,7 +5787,6 @@ if (dScoutModalTbody) {
 window.fetchColabMcpStatus = fetchColabMcpStatus;
 window.fetchQuantScoutCandidates = fetchQuantScoutCandidates;
 window.openScoutRankingsModal = openScoutRankingsModal;
-window.closeScoutRankingsModal = closeScoutRankingsModal;
 window.renderScoutRankingsModal = renderScoutRankingsModal;
 window.launchColabJob = launchColabJob;
 window.launchAllColabJobs = launchAllColabJobs;
@@ -6220,18 +6295,21 @@ if (!window._gemInspectorBound) {
     });
 }
 
+let _chartModalReqId = 0;
+
 async function openChartModal(symbol) {
     if (!dChartModalOverlay || !dChartContainer || typeof LightweightCharts === 'undefined') {
         console.warn('[Chart] Lightweight Charts library not loaded yet.');
         return;
     }
+    const reqId = ++_chartModalReqId;
     _renderChartInspector(symbol);
 
-    // Destroy any existing chart for this symbol before re-rendering
-    if (chartInstances[symbol]) {
-        try { chartInstances[symbol].chart.remove(); } catch (_) {}
-        delete chartInstances[symbol];
-    }
+    // Destroy any previously active chart instance before rendering a new symbol
+    Object.keys(chartInstances).forEach((k) => {
+        try { chartInstances[k].chart.remove(); } catch (_) {}
+        delete chartInstances[k];
+    });
 
     // Reset Fib state
     activeFibPriceLines = [];
@@ -6266,6 +6344,7 @@ async function openChartModal(symbol) {
     try {
         const res = await fetch(`${API_BASE}/intraday/${encodeURIComponent(symbol)}`);
         const data = await res.json();
+        if (reqId !== _chartModalReqId) return;
         const bars = data.bars || [];
         const warmupCloses = data.warmup_closes || [];
 

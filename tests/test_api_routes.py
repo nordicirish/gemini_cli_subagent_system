@@ -142,5 +142,117 @@ class TestLocalSessionSecurity(unittest.TestCase):
             ]
 
 
+class TestBatch2SafetyRegressions(unittest.TestCase):
+    def test_safe_yf_get_records_429_without_fallback_retry(self):
+        import fetch_stocks
+
+        resp_429 = MagicMock(status_code=429)
+        mock_throttle = MagicMock()
+        mock_throttle.cooling_down.return_value = False
+        with (
+            patch.object(fetch_stocks, "YAHOO_THROTTLE", mock_throttle),
+            patch.object(fetch_stocks.yf_data, "get", return_value=resp_429) as yf_get,
+            patch.object(fetch_stocks.session, "get") as sess_get,
+        ):
+            out = fetch_stocks.safe_yf_get("https://query1.finance.yahoo.com/v8/finance/chart/SPY", timeout=2)
+        self.assertEqual(out.status_code, 429)
+        yf_get.assert_called_once()
+        sess_get.assert_not_called()
+        mock_throttle.record_rate_limited.assert_called_once()
+
+    def test_scout_config_rejects_bool_and_preserves_existing_keys(self):
+        import json
+        import tempfile
+        import fetch_stocks
+
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        self.assertEqual(client.post("/api/scout_config", json={"scout_limit": True}).status_code, 422)
+        self.assertEqual(client.post("/api/scout_config", json={"scout_max_rsi": "abc"}).status_code, 422)
+        self.assertEqual(client.post("/api/scout_config", json=["bad"]).status_code, 422)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx_dir = os.path.join(tmp, "context")
+            os.makedirs(ctx_dir, exist_ok=True)
+            cfg_path = os.path.join(ctx_dir, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump({"GEMINI_API_KEY": "preserve-me", "SCOUT_LIMIT": 2, "SCOUT_MAX_RSI": 75}, fh)
+            orig_limit, orig_rsi = fetch_stocks.SCOUT_LIMIT, fetch_stocks.SCOUT_MAX_RSI
+            orig_cfg = dict(fetch_stocks.config)
+            try:
+                with patch.object(fetch_stocks, "BASE_DIR", tmp):
+                    res = client.post("/api/scout_config", json={"scout_limit": 4, "scout_max_rsi": 65})
+                self.assertEqual(res.status_code, 200)
+                with open(cfg_path, "r", encoding="utf-8") as fh:
+                    saved = json.load(fh)
+                self.assertEqual(saved["GEMINI_API_KEY"], "preserve-me")
+                self.assertEqual(saved["SCOUT_LIMIT"], 4)
+                self.assertEqual(saved["SCOUT_MAX_RSI"], 65)
+            finally:
+                fetch_stocks.SCOUT_LIMIT = orig_limit
+                fetch_stocks.SCOUT_MAX_RSI = orig_rsi
+                fetch_stocks.config = orig_cfg
+
+
+class TestBatch3And4Regressions(unittest.TestCase):
+    def test_watchlist_rejects_malformed_and_non_list_payloads_with_422(self):
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        service = MagicMock()
+        with patch("web_server.get_persistence_service", return_value=service):
+            self.assertEqual(client.post("/api/watchlist", content=b"{bad", headers={"Content-Type": "application/json"}).status_code, 422)
+            self.assertEqual(client.post("/api/watchlist", json="AAPL").status_code, 422)
+            self.assertEqual(client.post("/api/watchlist", json=123).status_code, 422)
+            self.assertEqual(client.post("/api/watchlist", json={"watchlist": "AAPL"}).status_code, 422)
+        service.save_watchlist.assert_not_called()
+
+    def test_ai_scout_and_sentinel_config_validate_inputs(self):
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        self.assertEqual(client.post("/api/ai_scout", json={"limit": True}).status_code, 422)
+        self.assertEqual(client.post("/api/ai_scout", json={"max_rsi": "nope"}).status_code, 422)
+        self.assertEqual(client.post("/api/ai_scout", json=["bad"]).status_code, 422)
+        self.assertEqual(client.post("/api/alert_sentinel/config", json=["bad"]).status_code, 422)
+
+    def test_macro_endpoint_blocks_agent_callers(self):
+        from tool_registry import execution_role_context
+
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        with execution_role_context("Python Engineer"):
+            res = client.post("/api/macro", json={"macro": ["^VIX", "SPY"]})
+        self.assertEqual(res.status_code, 403)
+
+    def test_backtester_action_extraction_uses_word_boundaries(self):
+        from decision_backtester import _extract_action_from_entry
+
+        self.assertEqual(_extract_action_from_entry({"action_proposed": "THRESHOLD WATCH"}), "HOLD")
+        self.assertEqual(_extract_action_from_entry({"action_proposed": "BUYBACK CHECK"}), "HOLD")
+        self.assertEqual(_extract_action_from_entry({"action_proposed": "TRIM POSITION"}), "TRIM")
+        self.assertEqual(_extract_action_from_entry({"action_proposed": "BUY ON DIP"}), "BUY")
+
+    def test_portfolio_risk_handles_zero_variance_without_nan(self):
+        import pandas as pd
+        from portfolio_risk import compute_portfolio_risk
+
+        dates = pd.date_range("2026-01-01", periods=60, freq="B", tz="UTC")
+        # Perfectly negatively correlated moves with equal weights -> zero portfolio variance
+        a_prices = [100.0 * (1.01 if i % 2 == 0 else 0.99) for i in range(60)]
+        b_prices = [100.0 * (0.99 if i % 2 == 0 else 1.01) for i in range(60)]
+        # Make exact opposite returns
+        a_ret = [0.01 if i % 2 == 0 else -0.01 for i in range(59)]
+        b_ret = [-r for r in a_ret]
+        a, b = [100.0], [100.0]
+        for ra, rb in zip(a_ret, b_ret):
+            a.append(a[-1] * (1.0 + ra))
+            b.append(b[-1] * (1.0 + rb))
+        hist = {
+            "AAA": pd.DataFrame({"Close": a}, index=dates),
+            "BBB": pd.DataFrame({"Close": b}, index=dates),
+        }
+        positions = [
+            {"ticker": "AAA", "valuation": {"market_value_usd": "1000"}},
+            {"ticker": "BBB", "valuation": {"market_value_usd": "1000"}},
+        ]
+        res = compute_portfolio_risk(positions, hist)
+        self.assertFalse(res["available"])
+
+
 if __name__ == "__main__":
     unittest.main()

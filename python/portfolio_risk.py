@@ -5,10 +5,14 @@ Read-only statistics over cached daily closes. Nothing here sizes orders, sets s
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Mapping, Optional
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+
+_NY_TZ = ZoneInfo("America/New_York")
 
 LOOKBACK_SESSIONS = 120
 MIN_SESSIONS = 40
@@ -19,8 +23,12 @@ def _daily_closes(hist: Any) -> Optional[pd.Series]:
         return None
     close = hist["Close"]
     close = close[close > 0]
-    # Cached histories can differ in time zone, so they meet on their dates.
-    close = pd.Series(close.to_numpy(dtype=float), index=[ts.date() for ts in close.index])
+    # Cached histories can differ in time zone, so they meet on their New York dates.
+    dates = [
+        ts.tz_convert(_NY_TZ).date() if getattr(ts, "tzinfo", None) is not None else ts.date()
+        for ts in close.index
+    ]
+    close = pd.Series(close.to_numpy(dtype=float), index=dates)
     return close[~close.index.duplicated(keep="last")].tail(LOOKBACK_SESSIONS + 1)
 
 
@@ -54,6 +62,8 @@ def compute_portfolio_risk(positions: Any, history_map: Mapping[str, Any]) -> Di
     weights = weights / weights.sum()
     cov = returns.cov().to_numpy()
     variance = float(weights @ cov @ weights)
+    if not math.isfinite(variance) or variance <= 0:
+        return {"available": False, "reason": "Portfolio variance is zero or non-finite.", "not_measured": not_measured}
     risk_shares = weights * (cov @ weights) / variance
     corr = returns.corr()
     pairs = sorted(
