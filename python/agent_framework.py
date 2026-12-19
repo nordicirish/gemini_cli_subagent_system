@@ -123,6 +123,7 @@ def build_subagent_prehydration_json(
     fx_snapshot: Any = None,
     sec_filings: Optional[Dict[str, Any]] = None,
     rates_credit_stress: Optional[Dict[str, Any]] = None,
+    sector_rotation: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build a compact JSON snapshot injected into council subagents to avoid Turn-1 data fetches."""
     compact_tickers: List[Dict[str, Any]] = []
@@ -159,6 +160,8 @@ def build_subagent_prehydration_json(
         snapshot["fx"] = fx_snapshot
     if isinstance(rates_credit_stress, dict) and rates_credit_stress:
         snapshot["rates_credit_stress"] = rates_credit_stress
+    if isinstance(sector_rotation, dict) and sector_rotation:
+        snapshot["sector_rotation"] = sector_rotation
     if isinstance(sec_filings, dict) and sec_filings:
         snapshot["cached_sec_filings"] = sec_filings
 

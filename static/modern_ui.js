@@ -1334,10 +1334,10 @@ const ModernChat = {
             if (['AVOID', 'REJECT'].includes(w)) return 'action-avoid';
             if (['LESSON'].includes(w)) return 'action-lesson';
             if (['TRIGGER'].includes(w)) return 'action-trigger';
-            if (['RULE_PROPOSAL'].includes(w)) return 'action-rule';
+            if (['RULE_PROPOSAL', 'ROTATION_TUNE'].includes(w)) return 'action-rule';
             return 'action-hold';
         };
-        const tokenRe = /^\s*\[?(BUY|ADD|EXECUTE|TRIM|SELL|HOLD|WATCH|WAIT|AVOID|REJECT|LESSON|TRIGGER|RULE_PROPOSAL)\]?(?=\s|$|:|—|-)/i;
+        const tokenRe = /^\s*\[?(BUY|ADD|EXECUTE|TRIM|SELL|HOLD|WATCH|WAIT|AVOID|REJECT|LESSON|TRIGGER|RULE_PROPOSAL|ROTATION_TUNE)\]?(?=\s|$|:|—|-)/i;
         const nonTickers = new Set([
             'USD', 'EUR', 'VWAP', 'RSI', 'ATR', 'MACD', 'GEX', 'HOD', 'LOD', 'SMA', 'EMA',
             'PCE', 'CPI', 'FOMC', 'NFP', 'GDP', 'SSR', 'RTH', 'EST', 'EDT', 'SEC', 'ETF',
@@ -1419,7 +1419,7 @@ const ModernChat = {
                 li.appendChild(btn);
             }
 
-            if (sym && priceMatch && action !== 'AVOID' && action !== 'REJECT') {
+            if (sym && priceMatch && action !== 'AVOID' && action !== 'REJECT' && action !== 'RULE_PROPOSAL' && action !== 'ROTATION_TUNE') {
                 const targetPrice = Number(String(priceMatch[1]).replace(/,/g, ''));
                 if (Number.isFinite(targetPrice) && targetPrice > 0) {
                     const isDownside = /\b(stop|support|below|breach|downside|trim|sell|floor|tripwire)\b/i.test(fullText);
@@ -2137,6 +2137,7 @@ const ModernChat = {
     _buildImprovementCard(p) {
         const isRule = p.kind === 'rule';
         const isTarget = p.kind === 'target';
+        const isRotTune = p.kind === 'rotation_tuning';
         const card = document.createElement('div');
         card.className = 'proposal-card improvement-card';
         card.dataset.improvementId = p.id;
@@ -2145,26 +2146,51 @@ const ModernChat = {
 
         const title = document.createElement('div');
         title.className = 'proposal-title';
-        title.textContent = isTarget ? `🎯 Suggested peak target change (${p.ticker}): not applied yet` : isRule
-            ? `🧠 Proposed rule ${p.action === 'MODIFY' ? 'change' : 'addition'}: not applied yet`
+        title.textContent = isRotTune ? '🧭 Suggested sector rotation threshold change: not applied yet'
+            : isTarget ? `🎯 Suggested peak target change (${p.ticker}): not applied yet`
+            : isRule ? `🧠 Proposed rule ${p.action === 'MODIFY' ? 'change' : 'addition'}: not applied yet`
             : `🧠 Proposed trade lesson${p.ticker && p.ticker !== 'PORTFOLIO' ? ` (${p.ticker})` : ''}: not saved yet`;
         card.appendChild(title);
 
         const meta = document.createElement('div');
         meta.className = 'proposal-meta';
-        meta.textContent = isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.' : isRule
-            ? `From ${p.source || 'the Review Engine'}. Applying ${p.current_text ? 'replaces the rule with the new text' : 'adds it as a new rule'} and pushes it to GitHub. Edit the text first if needed.`
+        meta.textContent = isRotTune ? `From ${p.source || 'the Review Engine'}. Applying updates local sector rotation sensitivity thresholds immediately.`
+            : isTarget ? 'From the daily target check. Applying changes only this stock\'s peak targets.'
+            : isRule ? `From ${p.source || 'the Review Engine'}. Applying ${p.current_text ? 'replaces the rule with the new text' : 'adds it as a new rule'} and pushes it to GitHub. Edit the text first if needed.`
             : `From ${p.source || 'an agent'}. Applying saves it to the trade lessons registry. Edit the text first if needed.`;
         card.appendChild(meta);
 
-        const text = document.createElement('textarea');
-        text.className = 'improvement-text';
-        text.rows = 3;
-        text.value = p.text || '';
-        text.readOnly = isTarget;
-        text.setAttribute('aria-label', isTarget ? 'Suggested change' : isRule ? 'Proposed rule text' : 'Proposed lesson text');
-        if (p.current_text) this._addRuleComparison(card, text, p);
-        else card.appendChild(text);
+        if (isRotTune && p.changes && typeof p.changes === 'object') {
+            const paramLabels = {
+                held_outflow_min_strength: 'Held outflow min strength',
+                early_inflow_min_strength: 'Early inflow min strength',
+                early_inflow_min_rvol: 'Early inflow min 5D rVol',
+                defensive_shift_min_index: 'Defensive shift min index',
+            };
+            const deltaBox = document.createElement('div');
+            deltaBox.className = 'rot-tune-delta-box';
+            const prev = p.previous_values && typeof p.previous_values === 'object' ? p.previous_values : {};
+            deltaBox.textContent = Object.keys(p.changes)
+                .map((k) => `${paramLabels[k] || k}: ${prev[k] !== undefined ? prev[k] : '—'} → ${p.changes[k]}`)
+                .join(' · ');
+            card.appendChild(deltaBox);
+        }
+
+        if (isRotTune) {
+            const summary = document.createElement('div');
+            summary.className = 'proposal-summary';
+            summary.textContent = p.text || '';
+            card.appendChild(summary);
+        } else {
+            const text = document.createElement('textarea');
+            text.className = 'improvement-text';
+            text.rows = 3;
+            text.value = p.text || '';
+            text.readOnly = isTarget;
+            text.setAttribute('aria-label', isTarget ? 'Suggested change' : isRule ? 'Proposed rule text' : 'Proposed lesson text');
+            if (p.current_text) this._addRuleComparison(card, text, p);
+            else card.appendChild(text);
+        }
 
         if (p.justification) {
             const just = document.createElement('div');
@@ -2178,7 +2204,7 @@ const ModernChat = {
         const applyBtn = document.createElement('button');
         applyBtn.type = 'button';
         applyBtn.className = 'glow-btn proposal-apply';
-        applyBtn.textContent = isTarget ? 'Apply new target' : isRule ? 'Apply and push' : 'Save lesson';
+        applyBtn.textContent = isRotTune ? 'Apply thresholds' : isTarget ? 'Apply new target' : isRule ? 'Apply and push' : 'Save lesson';
         const discardBtn = document.createElement('button');
         discardBtn.type = 'button';
         discardBtn.className = 'glow-btn outline proposal-discard';
@@ -2266,6 +2292,7 @@ const ModernChat = {
         const id = card.dataset.improvementId;
         const isRule = card.dataset.kind === 'rule';
         const isTarget = card.dataset.kind === 'target';
+        const isRotTune = card.dataset.kind === 'rotation_tuning';
         const status = card.querySelector('.proposal-status');
         const textEl = card.querySelector('.improvement-text');
         const controls = card.querySelectorAll('button, textarea');
@@ -2284,10 +2311,17 @@ const ModernChat = {
             if (res.ok && data.status === 'success') {
                 if (action === 'apply') {
                     if (isRule) this.loadRuleChanges(Boolean(before) && !before.diff);
+                    if (isRotTune && typeof window.fetchSectorRotation === 'function') window.fetchSectorRotation();
                     const p = data.proposal || {};
                     this._setImprovementCardState(card, 'applied',
-                        isTarget ? '✅ Peak target updated' : isRule ? `✅ Rule updated${p.amendment_id ? ` (${p.amendment_id})` : ''}` : '✅ Lesson saved',
-                        isTarget ? 'Used from the next price update.' : isRule ? 'Agents will use it from their next call.' : (p.duplicate ? 'This lesson was already in the registry.' : 'Added to the trade lessons registry.'));
+                        isRotTune ? '✅ Rotation thresholds updated'
+                            : isTarget ? '✅ Peak target updated'
+                            : isRule ? `✅ Rule updated${p.amendment_id ? ` (${p.amendment_id})` : ''}`
+                            : '✅ Lesson saved',
+                        isRotTune ? 'Active from the next sector scan.'
+                            : isTarget ? 'Used from the next price update.'
+                            : isRule ? 'Agents will use it from their next call.'
+                            : (p.duplicate ? 'This lesson was already in the registry.' : 'Added to the trade lessons registry.'));
                 } else {
                     this._setImprovementCardState(card, 'discarded', '✖ Proposal discarded', 'Nothing was written.');
                 }

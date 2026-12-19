@@ -93,13 +93,23 @@ VALID_TARGET_REFS: Set[str] = {"vwap", "hod", "fib_next", "fib_cap", "gamma_flip
 VALID_SEVERITIES: Set[str] = {"critical", "warning", "info"}
 VALID_SOURCES: Set[str] = {"manual", "council", "sentinel", "news_monitor"}
 # Sources allowed to inject non-rule events through record_external_event().
-EXTERNAL_EVENT_SOURCES: Set[str] = {"news_monitor", "chart_terminal", "target_tuner"}
+EXTERNAL_EVENT_SOURCES: Set[str] = {"news_monitor", "chart_terminal", "target_tuner", "sector_rotation"}
 VALID_NEWS_CATEGORIES: Set[str] = {"macro", "political", "sec_filing", "stock", "sector"}
 VALID_NEWS_DIRECTIONS: Set[str] = {"bullish", "bearish", "mixed", "macro_risk"}
+try:
+    from sector_rotation import ROTATION_SIGNAL_BUCKETS
+except ImportError:
+    try:
+        from python.sector_rotation import ROTATION_SIGNAL_BUCKETS
+    except ImportError:
+        ROTATION_SIGNAL_BUCKETS = ("held_outflow", "early_inflow", "defensive_shift")
+
+VALID_ROTATION_SIGNALS: Set[str] = set(ROTATION_SIGNAL_BUCKETS)
 
 MAX_RULES_PER_TICKER = 6
 MAX_TOTAL_RULES = 40
 MAX_EVENTS = 50
+MAX_SEEN_EXTERNAL_KEYS = 200
 DEFAULT_STATE_PATH = os.path.join("cache", "alert_triggers.json")
 
 
@@ -262,6 +272,7 @@ class AlertMonitor:
         self._events: List[Dict[str, Any]] = []
         self._mandate_cooldowns: Dict[str, float] = {}
         self._suppressed_mandates: Dict[str, Dict[str, Any]] = {}
+        self._seen_external_keys: Dict[str, str] = {}
         # (ticker, op, label) -> ts a cross was first seen inside the opening noise window. Keyed without
         # the target so a VWAP rule re-armed at a drifted level keeps its pending hold.
         self._pending_open_holds: Dict[Tuple[str, str, str], float] = {}
@@ -288,6 +299,7 @@ class AlertMonitor:
                 self._rules = []
                 self._events = []
                 self._suppressed_mandates = {}
+                self._seen_external_keys = {}
                 return
             try:
                 with open(self.state_path, "r", encoding="utf-8") as f:
@@ -313,10 +325,21 @@ class AlertMonitor:
                         }
                     else:
                         self._suppressed_mandates = {}
+                    raw_seen = data.get("seen_external_keys", {})
+                    if isinstance(raw_seen, dict):
+                        items = [
+                            (str(k), str(v))
+                            for k, v in raw_seen.items()
+                            if isinstance(k, str) and isinstance(v, str)
+                        ]
+                        self._seen_external_keys = dict(items[-MAX_SEEN_EXTERNAL_KEYS:])
+                    else:
+                        self._seen_external_keys = {}
             except Exception:
                 self._rules = []
                 self._events = []
                 self._suppressed_mandates = {}
+                self._seen_external_keys = {}
 
     def _persist(self) -> None:
         _atomic_write_json(
@@ -327,6 +350,7 @@ class AlertMonitor:
                 "rules": self._rules,
                 "events": self._events[:MAX_EVENTS],
                 "suppressed_mandates": self._suppressed_mandates,
+                "seen_external_keys": dict(list(self._seen_external_keys.items())[-MAX_SEEN_EXTERNAL_KEYS:]),
             },
         )
 
@@ -528,12 +552,14 @@ class AlertMonitor:
             if target_ev is None:
                 return False
 
+            target_source = str(target_ev.get("source") or "").strip().lower()
             target_ticker = str(target_ev.get("ticker") or "").strip().upper()
             changed = False
-            if target_ticker:
+            if target_source not in EXTERNAL_EVENT_SOURCES and target_ticker:
                 for ev in self._events:
+                    ev_source = str(ev.get("source") or "").strip().lower()
                     ev_ticker = str(ev.get("ticker") or "").strip().upper()
-                    if ev_ticker == target_ticker and not ev.get("acknowledged"):
+                    if ev_ticker == target_ticker and ev_source not in EXTERNAL_EVENT_SOURCES and not ev.get("acknowledged"):
                         ev["acknowledged"] = True
                         self._record_event_suppression(ev, reason="acknowledged", now_ts=now_ts)
                         changed = True
@@ -1017,10 +1043,38 @@ class AlertMonitor:
         for fld, cap in (("feed", 60), ("headline", 240)):
             if ex.get(fld):
                 event[fld] = " ".join(str(ex[fld]).split())[:cap]
+        px = _safe_float(ex.get("price"))
+        if px is not None and px > 0:
+            event["price"] = round(px, 4)
+        rot_sig = str(ex.get("rotation_signal") or "").strip().lower()
+        if rot_sig in VALID_ROTATION_SIGNALS:
+            event["rotation_signal"] = rot_sig
+        raw_snap = ex.get("rotation_snapshot")
+        if isinstance(raw_snap, dict):
+            snap_clean: Dict[str, Any] = {}
+            for s_key, s_cap in (("etf", 12), ("sector", 48), ("phase", 24), ("rs_5d_pct", 16), ("rvol_5d", 16), ("defensive_tilt_5d_pct", 16)):
+                val = raw_snap.get(s_key)
+                if val is not None and str(val).strip():
+                    snap_clean[s_key] = " ".join(str(val).split())[:s_cap]
+            for i_key in ("strength_score", "rotation_index"):
+                num = _safe_float(raw_snap.get(i_key))
+                if num is not None:
+                    snap_clean[i_key] = int(max(0, min(100, round(num))))
+            if isinstance(raw_snap.get("held_tickers"), list):
+                held_clean = [_normalize_ticker(t) for t in raw_snap["held_tickers"]]
+                held_clean = [t for t in held_clean if t][:6]
+                if held_clean:
+                    snap_clean["held_tickers"] = held_clean
+            if snap_clean:
+                event["rotation_snapshot"] = snap_clean
 
         with self._lock:
-            if any(ev.get("rule_id") == rule_id for ev in self._events):
+            if rule_id in self._seen_external_keys or any(ev.get("rule_id") == rule_id for ev in self._events):
                 return None
+            self._seen_external_keys[rule_id] = _ny_session_date(ts)
+            if len(self._seen_external_keys) > MAX_SEEN_EXTERNAL_KEYS:
+                oldest_key = next(iter(self._seen_external_keys))
+                del self._seen_external_keys[oldest_key]
             self._events.insert(0, event)
             self._events = self._events[:MAX_EVENTS]
             self._persist()

@@ -230,6 +230,87 @@ const API = {
         },
         reason: null,
     },
+    '/api/analytics/sector_rotation': {
+        available: true,
+        state: 'WATCH',
+        as_of_date: '2026-12-02',
+        gics_available: 11,
+        gics_total: 11,
+        rotation_index: 68,
+        intensity_label: 'STRONG',
+        spread_5d_pct: '4.80',
+        macro_tilt: 'DEFENSIVE_SHIFT',
+        defensive_tilt_5d_pct: '2.45',
+        benchmark: { symbol: 'SPY', price: '600.00', ret_1d_pct: '-0.20', ret_5d_pct: '-0.50', ret_20d_pct: '1.10', as_of_date: '2026-12-02' },
+        early_inflows: [
+            { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', phase: 'ROTATING_IN', strength_score: 48, flow_score: 48, rs_5d_pct: '1.60', rs_accel_pct: '1.10', rvol_5d: '1.18', held_tickers: [], watchlist_tickers: ['REGN'] },
+        ],
+        early_outflows: [
+            { etf: 'SMH', sector: 'Semiconductors', short_label: 'Semis', phase: 'ROTATING_OUT', strength_score: 64, flow_score: -64, rs_5d_pct: '-2.20', rs_accel_pct: '-2.80', rvol_5d: '1.45', held_tickers: ['NVDA'], watchlist_tickers: ['AMD'] },
+        ],
+        held_outflow_warnings: [],
+        held_inflow_tailwinds: [],
+        watchlist_inflow_leaders: [
+            { etf: 'XBI', sector: 'Biotech', phase: 'ROTATING_IN', strength_score: 72, rs_5d_pct: '2.60', tickers: ['REGN'] },
+        ],
+        thresholds: {
+            active: {
+                held_outflow_min_strength: 55,
+                early_inflow_min_strength: 65,
+                early_inflow_min_rvol: '1.20',
+                defensive_shift_min_index: 45,
+            },
+            labels: {
+                held_outflow_min_strength: 'Held outflow min strength',
+                early_inflow_min_strength: 'Early inflow min strength',
+                early_inflow_min_rvol: 'Early inflow min 5D rVol',
+                defensive_shift_min_index: 'Defensive shift min index',
+            },
+            custom_keys: ['held_outflow_min_strength'],
+            custom_count: 1,
+        },
+        alert_performance: {
+            total_logged: 6,
+            evaluated_count: 4,
+            pending_count: 2,
+            hit_rate_pct: 75.0,
+            false_alarm_rate_pct: 25.0,
+            avg_vs_spy_5d_pct: 1.85,
+            by_signal: {
+                held_outflow: { logged: 3, evaluated: 2, pending: 1, hits: 2, false_alarms: 0, hit_rate_pct: 100.0, false_alarm_rate_pct: 0.0, avg_vs_spy_5d_pct: -2.4, hit_avg_strength: 62, false_alarm_avg_strength: null },
+                early_inflow: { logged: 2, evaluated: 1, pending: 1, hits: 1, false_alarms: 0, hit_rate_pct: 100.0, false_alarm_rate_pct: 0.0, avg_vs_spy_5d_pct: 3.1, hit_avg_strength: 71, false_alarm_avg_strength: null },
+                defensive_shift: { logged: 1, evaluated: 1, pending: 0, hits: 0, false_alarms: 1, hit_rate_pct: 0.0, false_alarm_rate_pct: 100.0, avg_vs_spy_5d_pct: 1.2, hit_avg_strength: null, false_alarm_avg_strength: 47 },
+            },
+        },
+        pending_tuning_proposals: [
+            {
+                id: 'imp-rot-1',
+                kind: 'rotation_tuning',
+                source: 'Review Engine',
+                text: 'Raise defensive shift index threshold to cut false alarms.',
+                changes: { defensive_shift_min_index: 55 },
+                previous_values: { defensive_shift_min_index: 45 },
+                justification: 'Defensive shift had 1 false alarm at rotation_index 47.',
+            },
+        ],
+        sectors: [
+            { etf: 'XLK', sector: 'Technology', short_label: 'Tech', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.80', rs_5d_pct: '-1.90', rs_20d_pct: '2.10', rs_accel_pct: '-2.43', rvol_5d: '1.32', phase: 'ROTATING_OUT', strength_score: 58, flow_score: -58, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLC', sector: 'Communication Services', short_label: 'Comm Svcs', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.20', rs_5d_pct: '-0.70', rs_20d_pct: '1.20', rs_accel_pct: '-1.00', rvol_5d: '1.05', phase: 'ROTATING_OUT', strength_score: 41, flow_score: -41, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLY', sector: 'Consumer Discretionary', short_label: 'Cons Disc', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.40', rs_5d_pct: '-1.10', rs_20d_pct: '-1.60', rs_accel_pct: '-0.70', rvol_5d: '0.98', phase: 'LAGGING', strength_score: 36, flow_score: -36, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLF', sector: 'Financials', short_label: 'Financials', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.10', rs_5d_pct: '0.20', rs_20d_pct: '0.40', rs_accel_pct: '0.10', rvol_5d: '1.02', phase: 'NEUTRAL', strength_score: 12, flow_score: 12, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLI', sector: 'Industrials', short_label: 'Industrials', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.05', rs_5d_pct: '0.15', rs_20d_pct: '0.30', rs_accel_pct: '0.08', rvol_5d: '0.95', phase: 'NEUTRAL', strength_score: 10, flow_score: 10, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLE', sector: 'Energy', short_label: 'Energy', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.30', rs_5d_pct: '0.90', rs_20d_pct: '1.80', rs_accel_pct: '0.45', rvol_5d: '1.15', phase: 'LEADING', strength_score: 34, flow_score: 34, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLB', sector: 'Materials', short_label: 'Materials', group: 'cyclical', is_thematic: false, rs_1d_pct: '-0.10', rs_5d_pct: '-0.25', rs_20d_pct: '-0.20', rs_accel_pct: '-0.20', rvol_5d: '0.90', phase: 'NEUTRAL', strength_score: 8, flow_score: -8, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLV', sector: 'Healthcare', short_label: 'Healthcare', group: 'defensive', is_thematic: false, rs_1d_pct: '0.60', rs_5d_pct: '1.80', rs_20d_pct: '-0.50', rs_accel_pct: '1.93', rvol_5d: '1.28', phase: 'ROTATING_IN', strength_score: 54, flow_score: 54, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLP', sector: 'Consumer Staples', short_label: 'Staples', group: 'defensive', is_thematic: false, rs_1d_pct: '0.40', rs_5d_pct: '1.30', rs_20d_pct: '0.10', rs_accel_pct: '1.28', rvol_5d: '1.18', phase: 'ROTATING_IN', strength_score: 42, flow_score: 42, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLU', sector: 'Utilities', short_label: 'Utilities', group: 'defensive', is_thematic: false, rs_1d_pct: '0.50', rs_5d_pct: '1.60', rs_20d_pct: '2.20', rs_accel_pct: '1.05', rvol_5d: '1.22', phase: 'LEADING', strength_score: 48, flow_score: 48, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLRE', sector: 'Real Estate', short_label: 'Real Estate', group: 'defensive', is_thematic: false, rs_1d_pct: '0.20', rs_5d_pct: '0.70', rs_20d_pct: '-0.80', rs_accel_pct: '0.90', rvol_5d: '1.04', phase: 'ROTATING_IN', strength_score: 26, flow_score: 26, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'SMH', sector: 'Semiconductors', short_label: 'Semis', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-1.10', rs_5d_pct: '-2.20', rs_20d_pct: '2.40', rs_accel_pct: '-2.80', rvol_5d: '1.45', phase: 'ROTATING_OUT', strength_score: 64, flow_score: -64, held_tickers: ['NVDA'], watchlist_tickers: ['AMD'] },
+            { etf: 'IGV', sector: 'AI & Data', short_label: 'AI & Data', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-0.30', rs_5d_pct: '-0.90', rs_20d_pct: '1.60', rs_accel_pct: '-1.30', rvol_5d: '1.12', phase: 'ROTATING_OUT', strength_score: 38, flow_score: -38, held_tickers: [], watchlist_tickers: ['PLTR'] },
+            { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', group: 'offensive', is_thematic: true, parent_sector: 'Healthcare', rs_1d_pct: '1.20', rs_5d_pct: '2.60', rs_20d_pct: '0.20', rs_accel_pct: '2.55', rvol_5d: '1.38', phase: 'ROTATING_IN', strength_score: 72, flow_score: 72, held_tickers: [], watchlist_tickers: ['REGN'] },
+            { etf: 'ITA', sector: 'Aerospace & Defense', short_label: 'Defense', group: 'cyclical', is_thematic: true, parent_sector: 'Industrials', rs_1d_pct: '0.15', rs_5d_pct: '0.45', rs_20d_pct: '1.00', rs_accel_pct: '0.20', rvol_5d: '1.00', phase: 'NEUTRAL', strength_score: 18, flow_score: 18, held_tickers: [], watchlist_tickers: [] },
+        ],
+    },
     '/api/calibration/status': {
         loaded: true,
         schema_version: '1.0',
@@ -441,6 +522,19 @@ async function main() {
         if (pathOnly === '/api/watchlist' && method === 'POST') {
             watchlistPosts.push(JSON.parse(opts.body || '[]'));
             return { ok: true, status: 200, json: async () => ({ status: 'success' }) };
+        }
+        if (pathOnly === '/api/analytics/sector_rotation/refresh' && method === 'POST') {
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ ...API['/api/analytics/sector_rotation'], alerts: {} })) };
+        }
+        if (pathOnly === '/api/analytics/sector_rotation/thresholds/reset' && method === 'POST') {
+            const resetData = JSON.parse(JSON.stringify(API['/api/analytics/sector_rotation']));
+            resetData.thresholds.custom_keys = [];
+            resetData.thresholds.custom_count = 0;
+            resetData.thresholds.active.held_outflow_min_strength = 45;
+            return { ok: true, status: 200, json: async () => ({ status: 'success', ...resetData }) };
+        }
+        if (pathOnly === '/api/improvements/imp-rot-1/apply' && method === 'POST') {
+            return { ok: true, status: 200, json: async () => ({ status: 'success', proposal: { id: 'imp-rot-1', kind: 'rotation_tuning', status: 'applied' } }) };
         }
         if (pathOnly === '/api/scout_categories') {
             if (method === 'POST') {
@@ -2945,6 +3039,168 @@ async function main() {
         assert(/reverse its effect on holdings & cash/.test(delConfirmSeen), delConfirmSeen);
         assert.strictEqual(delSkippedOnCancel, true, 'cancelling confirm must not delete');
         assert.deepStrictEqual(delCalls, [`/api/trades/${edBuyId}?reverse_portfolio=true`]);
+    });
+
+    // Upgrade mock sector rotation snapshot to WARNING + held outflow to test brief/pill/KPI escalation
+    const rotWarnPayload = JSON.parse(JSON.stringify(API['/api/analytics/sector_rotation']));
+    rotWarnPayload.state = 'WARNING';
+    rotWarnPayload.early_inflows[0].strength_score = 72;
+    rotWarnPayload.early_inflows[0].flow_score = 72;
+    rotWarnPayload.early_inflows[0].rs_5d_pct = '2.60';
+    rotWarnPayload.early_inflows[0].rvol_5d = '1.38';
+    rotWarnPayload.held_outflow_warnings = [
+        { etf: 'SMH', sector: 'Semiconductors', phase: 'ROTATING_OUT', strength_score: 64, rs_5d_pct: '-2.20', rvol_5d: '1.45', tickers: ['NVDA'] },
+    ];
+    const origFetchForRot = window.fetch;
+    window.fetch = async (url, opts = {}) => {
+        if (String(url).split('?')[0] === '/api/analytics/sector_rotation') {
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(rotWarnPayload)) };
+        }
+        return origFetchForRot(url, opts);
+    };
+    await window.eval('fetchSectorRotation()');
+    window.fetch = origFetchForRot;
+
+    check('Sector Rotation: header pill, Today brief warning, Opportunities board, in-place sort, filter & Finder jump', () => {
+        const doc = window.document;
+        assert(calls.includes('GET /api/analytics/sector_rotation'), 'sector_rotation endpoint not polled');
+        const pill = doc.getElementById('sector-rotation-pill');
+        const container = doc.getElementById('sector-rotation-container');
+        assert(pill, 'sector-rotation-pill missing');
+        assert.strictEqual(pill.getAttribute('data-state'), 'WARNING');
+        assert.strictEqual(container.hidden, false, 'header pill container should be visible on WARNING');
+        assert(pill.classList.contains('sector-rot-warning'), 'expected sector-rot-warning class');
+        assert(pill.textContent.includes('1 held'), `unexpected pill text: ${pill.textContent}`);
+
+        // Header pill stays hidden on CALM and UNAVAILABLE
+        window.updateSectorRotationPill({ available: true, state: 'CALM', rotation_index: 20 });
+        assert.strictEqual(container.hidden, true, 'header pill container should hide on CALM');
+
+        // Fail-closed on bogus/unavailable state
+        window.updateSectorRotationPill({ available: true, state: 'BOGUS' });
+        assert.strictEqual(pill.getAttribute('data-state'), 'UNAVAILABLE', 'unknown rotation state must fail closed');
+        assert.strictEqual(container.hidden, true, 'header pill container should hide on UNAVAILABLE');
+        window.updateSectorRotationPill(rotWarnPayload);
+
+        // Today's brief includes sector outflow warning with delegated data attributes (no inline onclick)
+        const briefEl = doc.getElementById('action-brief-list');
+        const briefHtml = (briefEl || {}).innerHTML || '';
+        assert(briefHtml.includes('Sector outflow warning (Semiconductors)'), `missing brief warning: ${briefHtml}`);
+        assert(!briefHtml.includes('onclick='), `inline onclick must not appear in action brief: ${briefHtml}`);
+        assert(briefHtml.includes('data-brief-action="rotation"'), 'expected delegated data-brief-action="rotation"');
+
+        // Click pill jumps to #opportunities
+        pill.click();
+        assert(!doc.getElementById('view-opportunities').hidden, 'clicking rotation pill should open Opportunities');
+
+        // KPI strip & 7-column, 15-row table
+        assert(doc.getElementById('rot-kpi-strength-val').textContent.includes('68 / 100'));
+        assert(doc.getElementById('rot-kpi-tilt-val').textContent.includes('Defensive shift'));
+        assert(doc.getElementById('rot-kpi-exposure-val').textContent.includes('1 held warning'));
+        assert(!doc.getElementById('sector-rotation-ribbon'), 'redundant ribbon element should be removed');
+        assert.strictEqual(doc.querySelectorAll('#sector-rotation-table thead th').length, 7, 'expected 7 table columns');
+        const tbody = doc.getElementById('sector-rotation-tbody');
+        assert.strictEqual(tbody.querySelectorAll('tr[data-rot-sector]').length, 15, 'expected all 15 sector rows');
+        assert.strictEqual(tbody.querySelector('tr[data-rot-sector="Biotech"]').getAttribute('tabindex'), '-1', 'rows need tabindex=-1 for focus');
+
+        // Unavailable held sector shows in Exposure KPI
+        const staleStatus = JSON.parse(JSON.stringify(rotWarnPayload));
+        staleStatus.held_outflow_warnings = [];
+        staleStatus.unavailable_held_sectors = ['Semiconductors'];
+        window.renderSectorRotationPanel(staleStatus);
+        assert(doc.getElementById('rot-kpi-exposure-val').textContent.includes('stale'), 'expected stale held sector warning');
+        assert(doc.getElementById('rot-kpi-exposure-sub').textContent.includes('Semiconductors'), 'expected stale sector name');
+        window.renderSectorRotationPanel(rotWarnPayload);
+
+        // In-place sort preserves row identity and sets aria-sort only on active th
+        const origRow = tbody.querySelector('tr[data-rot-sector="Biotech"]');
+        const secSortBtn = doc.querySelector('#sector-rotation-table button[data-rot-sort="sector"]');
+        secSortBtn.click();
+        const sortedHeaders = [...doc.querySelectorAll('#sector-rotation-table thead th[aria-sort]')];
+        assert.strictEqual(sortedHeaders.length, 1, 'exactly one header should have aria-sort');
+        assert.strictEqual(sortedHeaders[0].getAttribute('aria-sort'), 'ascending');
+        assert.strictEqual(tbody.querySelector('tr[data-rot-sector="Biotech"]'), origRow, 'sort must move existing TR nodes in place');
+
+        // Filter pills
+        doc.querySelector('[data-rot-filter="themes"]').click();
+        assert.strictEqual(tbody.querySelectorAll('tr[data-rot-sector]').length, 4, 'Themes filter should show 4 ETFs');
+        doc.querySelector('[data-rot-filter="signals"]').click();
+        const sigRows = tbody.querySelectorAll('tr[data-rot-sector]').length;
+        assert(sigRows >= 4 && sigRows < 15, `In/Out filter should show only rotating rows, got ${sigRows}`);
+        doc.querySelector('[data-rot-filter="all"]').click();
+        assert.strictEqual(tbody.querySelectorAll('tr[data-rot-sector]').length, 15);
+
+        // Filter Finder pre-populates option before setting .value
+        window.filterFinderFromRotation('Biotech');
+        const scoutSel = doc.getElementById('scout-modal-sector-filter');
+        assert.strictEqual(scoutSel.value, 'Biotech', `expected Biotech selected in Stock Finder, got ${scoutSel.value}`);
+
+        // Tuning & 5D alert performance drawer
+        assert(doc.getElementById('rot-tuning-summary-perf').textContent.includes('75.0%'), 'missing 5D hit rate in drawer summary');
+        assert(doc.getElementById('rot-tuning-mode-badge').textContent.includes('Tuned (1)'), 'missing Tuned badge');
+        assert(doc.getElementById('rot-tuning-pending-badge').textContent.includes('1 tuning suggestion'), 'missing pending tuning badge');
+        assert.strictEqual(doc.querySelectorAll('#sector-rotation-perf-grid .rot-perf-card').length, 3, 'expected 3 alert performance bucket cards');
+        const customChip = doc.querySelector('.rot-threshold-chip.is-custom[data-rot-param="held_outflow_min_strength"]');
+        assert(customChip, 'custom threshold chip should be highlighted');
+        assert(customChip.textContent.includes('Held outflow min strength'), `expected human-readable label, got: ${customChip.textContent}`);
+        assert.strictEqual(doc.getElementById('sector-rotation-reset-thresholds-btn').disabled, false, 'reset button should be enabled when custom thresholds exist');
+    });
+
+    // Reset button error re-enables button
+    const errFetchOrig = window.fetch;
+    window.fetch = async (url, opts = {}) => {
+        if (String(url).split('?')[0] === '/api/analytics/sector_rotation/thresholds/reset') {
+            return { ok: false, status: 500, json: async () => ({ detail: 'boom' }) };
+        }
+        return errFetchOrig(url, opts);
+    };
+    const rotResetBtn = window.document.getElementById('sector-rotation-reset-thresholds-btn');
+    if (rotResetBtn) rotResetBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    const resetDisabledAfterErr = rotResetBtn ? rotResetBtn.disabled : true;
+    window.fetch = errFetchOrig;
+
+    // Reset thresholds button + AI Council rotation_tuning proposal card lifecycle
+    if (rotResetBtn) rotResetBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const badgeAfterReset = window.document.getElementById('rot-tuning-mode-badge').textContent.trim();
+    const rotApplyFetchOrig = window.fetch;
+    window.fetch = async (url, opts = {}) => {
+        if (String(url).split('?')[0] === '/api/analytics/sector_rotation') {
+            const afterData = JSON.parse(JSON.stringify(API['/api/analytics/sector_rotation']));
+            afterData.thresholds.custom_keys = [];
+            afterData.thresholds.custom_count = 0;
+            afterData.pending_tuning_proposals = [];
+            return { ok: true, status: 200, json: async () => afterData };
+        }
+        return rotApplyFetchOrig(url, opts);
+    };
+    window.chatUI.renderImprovementProposals(API['/api/analytics/sector_rotation'].pending_tuning_proposals);
+    const rotCard = window.document.querySelector('.improvement-card[data-improvement-id="imp-rot-1"]');
+    if (rotCard) rotCard.querySelector('.proposal-apply').click();
+    await new Promise((r) => setTimeout(r, 40));
+    window.fetch = rotApplyFetchOrig;
+
+    // ROTATION_TUNE bullet renders pill without spurious Arm button
+    const fakeList = window.document.createElement('ul');
+    const fakeLi = window.document.createElement('li');
+    fakeLi.textContent = '[ROTATION_TUNE] held_outflow_min_strength=60 — Raise NVDA sector threshold above $120.';
+    fakeList.appendChild(fakeLi);
+    window.chatUI._decorateRecommendationItems(fakeList);
+
+    check('Sector Rotation tuning: Reset error recovery, Defaults badge, plain summary card & ROTATION_TUNE pill without Arm', () => {
+        assert.strictEqual(resetDisabledAfterErr, false, 'reset button must re-enable after error');
+        assert(calls.includes('POST /api/analytics/sector_rotation/thresholds/reset'), 'reset thresholds endpoint not called');
+        assert.strictEqual(badgeAfterReset, 'Defaults');
+        assert.strictEqual(window.document.getElementById('rot-tuning-mode-badge').textContent.trim(), 'Defaults');
+        assert(rotCard, 'rotation_tuning approval card did not render');
+        assert(rotCard.querySelector('.proposal-summary'), 'expected plain .proposal-summary div');
+        assert(!rotCard.querySelector('textarea.improvement-text'), 'rotation_tuning card should not render read-only textarea');
+        assert(rotCard.textContent.includes('Defensive shift min index: 45 → 55'), `human-readable delta missing: ${rotCard.textContent}`);
+        assert.strictEqual(rotCard.dataset.state, 'applied', `expected applied state, got ${rotCard.dataset.state}`);
+        assert(calls.includes('POST /api/improvements/imp-rot-1/apply'), 'apply endpoint not called');
+        assert(fakeLi.querySelector('.action-pill.action-rule'), 'ROTATION_TUNE pill missing');
+        assert(!fakeLi.querySelector('.reco-action-btn.arm-trigger'), 'ROTATION_TUNE must not render spurious Arm button');
     });
 
     window.close();

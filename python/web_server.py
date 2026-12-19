@@ -89,6 +89,7 @@ except ImportError:
 
 import fx_rates
 import bond_stress
+import sector_rotation
 import broker_fees
 import borrow_fees
 import buyback_check
@@ -114,13 +115,16 @@ try:
         extract_agreement_score,
         extract_chat_recommendations,
         infer_alert_action,
+        summarize_rotation_alert_backtest,
     )
     from improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
         ImprovementStateError,
         ImprovementValidationError,
+        extract_rotation_tune_proposals,
         extract_rule_proposals,
+        is_agent_caller,
     )
     from macro_calendar import get_macro_calendar_status
     from peak_predictor import predict_daily_peak
@@ -139,13 +143,16 @@ except ImportError:
         extract_agreement_score,
         extract_chat_recommendations,
         infer_alert_action,
+        summarize_rotation_alert_backtest,
     )
     from python.improvement_proposals import (
         IMPROVEMENT_STORE,
         ImprovementNotFoundError,
         ImprovementStateError,
         ImprovementValidationError,
+        extract_rotation_tune_proposals,
         extract_rule_proposals,
+        is_agent_caller,
     )
     from python.macro_calendar import get_macro_calendar_status
     from python.peak_predictor import predict_daily_peak
@@ -749,6 +756,10 @@ def _log_alert_event(event: Dict[str, Any]) -> bool:
         votes["news_category"] = str(event.get("news_category"))
     if event.get("direction"):
         votes["direction"] = str(event.get("direction"))
+    if event.get("rotation_signal"):
+        votes["rotation_signal"] = str(event.get("rotation_signal"))
+    if isinstance(event.get("rotation_snapshot"), dict):
+        votes["rotation_snapshot"] = dict(event.get("rotation_snapshot"))
 
     try:
         get_persistence_service().append_decision_log({
@@ -1193,6 +1204,12 @@ def chat_endpoint(req: ChatRequest):
                 raw_meta = live_state.get("_meta", {})
                 fx_snapshot = fx_rates.fx_public(fx_rates.get_eurusd())
                 rates_credit_stress = bond_stress.safe_council_summary(log=framework.log)
+                held_for_rot, watched_for_rot = _current_held_and_watched_tickers(ssot_override=ssot)
+                sector_rotation_summary = sector_rotation.safe_council_summary(
+                    held_tickers=held_for_rot,
+                    watchlist_tickers=watched_for_rot,
+                    log=framework.log,
+                )
                 precomputed_analytics = None
                 try:
                     precomputed_analytics = ANALYTICS_ENGINE.evaluate(
@@ -1226,6 +1243,8 @@ def chat_endpoint(req: ChatRequest):
                     "fx": fx_snapshot,
                     # Advisory 10Y yield vs High Yield spread signal (FRED); UNAVAILABLE = unknown, not calm
                     "rates_credit_stress": rates_credit_stress,
+                    # Advisory sector rotation strength & early warnings (SPY + 15 ETFs); UNAVAILABLE = unknown
+                    "sector_rotation": sector_rotation_summary,
                     "tickers": slim_tickers,
                     "ssot": slim_ssot,
                     "precomputed_analytics": precomputed_analytics,
@@ -1270,6 +1289,7 @@ def chat_endpoint(req: ChatRequest):
                     live_state.get("status", "UNKNOWN"),
                     fx_snapshot=fx_snapshot,
                     rates_credit_stress=rates_credit_stress,
+                    sector_rotation=sector_rotation_summary,
                 )
                 framework.log(f"[System] DATA_PACKET injected: {len(slim_tickers)} tickers, {len(portfolio)} positions.")
             except Exception as enrichment_err:
@@ -2823,6 +2843,7 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
     except Exception:
         lessons = []
     lessons = list(lessons) if isinstance(lessons, list) else []
+    rot_th_meta = sector_rotation.get_thresholds_metadata()
     return {
         "data_quality": {
             "decision_log_rows": len(raw_log),
@@ -2836,6 +2857,14 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
         "backtest_entries": (bt.get("entries") or [])[-limit:],
         "alert_backtest_summary": {k: v for k, v in alert_bt.items() if k != "entries"},
         "alert_backtest_entries": (alert_bt.get("entries") or [])[-limit:],
+        "sector_rotation_tuning": {
+            "active_thresholds": rot_th_meta["active"],
+            "custom_keys": rot_th_meta["custom_keys"],
+            "parameter_bounds": sector_rotation.parameter_bounds_public(),
+            "alert_performance": summarize_rotation_alert_backtest(
+                raw_log, max_entries=max(limit, 50), alert_backtest=alert_bt
+            ),
+        },
         "trade_lessons_registry": {
             "count": len(lessons),
             "recent": [_lesson_text(x) for x in lessons[-15:]],
@@ -2855,13 +2884,58 @@ def _load_review_log_prompt() -> str:
     return _REVIEW_LOG_FALLBACK_PROMPT
 
 
-def _stage_review_rule_proposals(review_text: str, turn_id: str) -> List[Dict[str, Any]]:
-    """Stages each [RULE_PROPOSAL] line of a review as a pending owner-approval proposal."""
+_ROT_PARAM_TO_BUCKET = {
+    "held_outflow_min_strength": "held_outflow",
+    "early_inflow_min_strength": "early_inflow",
+    "early_inflow_min_rvol": "early_inflow",
+    "defensive_shift_min_index": "defensive_shift",
+}
+_ROT_MIN_EVAL_SAMPLE = 5
+
+
+def _stage_review_rule_proposals(
+    review_text: str,
+    turn_id: str,
+    rot_perf: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Stages [RULE_PROPOSAL] and [ROTATION_TUNE] lines of a review as owner-approval proposals."""
+    try:
+        parsed_rot = extract_rotation_tune_proposals(review_text)
+    except Exception as e:
+        framework.log(f"[System Warning] Rotation tuning extraction failed: {redact_secrets(str(e))}")
+        parsed_rot = []
+    by_sig = (rot_perf.get("by_signal") or {}) if isinstance(rot_perf, dict) else None
+    for item in parsed_rot:
+        if by_sig is not None:
+            under_sampled = [
+                f"{k} ({_ROT_PARAM_TO_BUCKET[k]}={int((by_sig.get(_ROT_PARAM_TO_BUCKET[k]) or {}).get('evaluated') or 0)})"
+                for k in (item.get("changes") or {})
+                if k in _ROT_PARAM_TO_BUCKET
+                and int((by_sig.get(_ROT_PARAM_TO_BUCKET[k]) or {}).get("evaluated") or 0) < _ROT_MIN_EVAL_SAMPLE
+            ]
+            if under_sampled:
+                framework.log(
+                    f"[System Warning] Skipped rotation tune proposal (need >= {_ROT_MIN_EVAL_SAMPLE} scored alerts): "
+                    f"{', '.join(under_sampled)}"
+                )
+                continue
+        try:
+            IMPROVEMENT_STORE.stage_rotation_tuning(
+                item["changes"],
+                item["text"],
+                justification=item.get("justification", ""),
+                turn_id=turn_id,
+            )
+        except ImprovementValidationError as ve:
+            framework.log(f"[System Warning] Skipped rotation tune proposal: {redact_secrets(str(ve))}")
+        except Exception as e:
+            framework.log(f"[System Warning] Could not stage rotation tune proposal: {redact_secrets(str(e))}")
+
     try:
         parsed = extract_rule_proposals(review_text)
     except Exception as e:
         framework.log(f"[System Warning] Rule proposal extraction failed: {redact_secrets(str(e))}")
-        return []
+        return IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
     if not parsed:
         return IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
 
@@ -2935,7 +3009,11 @@ def review_endpoint(req: ChatRequest):
             review_text = (review_text or "").strip() or (
                 "_[The Review Engine returned no text. Please try again or check system logs.]_"
             )
-            staged = _stage_review_rule_proposals(review_text, turn_id)
+            staged = _stage_review_rule_proposals(
+                review_text,
+                turn_id,
+                rot_perf=(evidence.get("sector_rotation_tuning") or {}).get("alert_performance"),
+            )
             evidence_line = (
                 f"> 🧾 **Evidence base:** {dq['scored_against_price_history']} decision(s) scored against price history, "
                 f"from {dq['per_ticker_decisions']} per-ticker decision(s) in {dq['decision_log_rows']} log rows "
@@ -3043,6 +3121,129 @@ def open_chart_terminal():
 def get_bond_stress_endpoint():
     """Read-only Rates + Credit Stress signal (10Y yield vs High Yield spread, FRED). Informational only."""
     return bond_stress.get_status()
+
+
+def _current_held_and_watched_tickers(ssot_override: Any = None):
+    """Read-only extractor for active held (shares > 0) and watched ticker lists."""
+    ssot_src = ssot_override
+    if not isinstance(ssot_src, collections.abc.Mapping):
+        try:
+            ssot_src = get_persistence_service().get_ssot_data()
+        except Exception:
+            ssot_src = {}
+    ms = ssot_src.get("mutable_state", ssot_src) if isinstance(ssot_src, collections.abc.Mapping) else {}
+    if not isinstance(ms, collections.abc.Mapping):
+        ms = {}
+    held: List[str] = []
+    for row in (ms.get("portfolio_snapshot") or []):
+        if not isinstance(row, collections.abc.Mapping):
+            continue
+        sym = str(row.get("ticker") or "").strip().upper()
+        if not sym:
+            continue
+        try:
+            shares = Decimal(str(row.get("shares") or "0"))
+        except Exception:
+            continue
+        if shares > Decimal("0") and sym not in held:
+            held.append(sym)
+    watched: List[str] = []
+    for raw in (ms.get("watched_tickers") or []):
+        sym = str(raw or "").strip().upper()
+        if sym and sym not in watched and sym not in held:
+            watched.append(sym)
+    return held, watched
+
+
+_rot_perf_cache_lock = threading.Lock()
+_rot_perf_cache: Optional[tuple[int, str, Dict[str, Any]]] = None
+
+
+def _enrich_sector_rotation_status(status: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach cached cache-only 5D alert performance breakdown and pending tuning cards."""
+    global _rot_perf_cache
+    try:
+        raw_log = get_persistence_service().get_decision_log()
+        decision_log = raw_log if isinstance(raw_log, list) else []
+    except Exception:
+        decision_log = []
+    latest_ts = ""
+    if decision_log:
+        last_row = decision_log[-1] if isinstance(decision_log[-1], dict) else {}
+        first_row = decision_log[0] if isinstance(decision_log[0], dict) else {}
+        latest_ts = f"{first_row.get('timestamp') or first_row.get('date') or ''}|{last_row.get('timestamp') or last_row.get('date') or ''}"
+    cache_key = (len(decision_log), latest_ts)
+    perf: Optional[Dict[str, Any]] = None
+    with _rot_perf_cache_lock:
+        if _rot_perf_cache is not None and _rot_perf_cache[0] == cache_key[0] and _rot_perf_cache[1] == cache_key[1]:
+            perf = _rot_perf_cache[2]
+    if perf is None:
+        try:
+            perf = summarize_rotation_alert_backtest(decision_log, cache_only=True)
+        except Exception:
+            perf = {
+                "total_logged": 0, "evaluated_count": 0, "pending_count": 0,
+                "hit_rate_pct": None, "false_alarm_rate_pct": None, "avg_vs_spy_5d_pct": None,
+                "by_signal": {}, "recent_entries": [],
+            }
+        with _rot_perf_cache_lock:
+            _rot_perf_cache = (cache_key[0], cache_key[1], perf)
+    try:
+        pending_rot = [
+            p for p in IMPROVEMENT_STORE.list(status="pending")
+            if p.get("kind") == "rotation_tuning"
+        ]
+    except Exception:
+        pending_rot = []
+    return {
+        **status,
+        "alert_performance": perf,
+        "pending_tuning_proposals": pending_rot,
+    }
+
+
+@app.get("/api/analytics/sector_rotation")
+def get_sector_rotation_endpoint():
+    """Read-only Sector Rotation strength & early-warning monitor (SPY + 11 GICS + 4 thematic ETFs)."""
+    held, watched = _current_held_and_watched_tickers()
+    return _enrich_sector_rotation_status(
+        sector_rotation.get_status(held_tickers=held, watchlist_tickers=watched)
+    )
+
+
+@app.post("/api/analytics/sector_rotation/refresh")
+def refresh_sector_rotation_endpoint():
+    """On-demand sector rotation refresh (30s cooldown against spam). Advisory only."""
+    held, watched = _current_held_and_watched_tickers()
+    sector_rotation.refresh(
+        force=False,
+        held_tickers=held,
+        watchlist_tickers=watched,
+        alert_sink=ALERT_MONITOR.record_external_event,
+        log=framework.log,
+    )
+    status = _enrich_sector_rotation_status(
+        sector_rotation.get_status(held_tickers=held, watchlist_tickers=watched)
+    )
+    return {**status, "alerts": ALERT_MONITOR.get_dashboard_payload()}
+
+
+@app.post("/api/analytics/sector_rotation/thresholds/reset")
+def reset_sector_rotation_thresholds_endpoint():
+    """Owner-triggered reset of sector-rotation alert thresholds back to factory defaults."""
+    if is_agent_caller():
+        raise PermissionError("Only the owner can reset sector rotation thresholds.")
+    sector_rotation.reset_thresholds(source="owner_dashboard_reset")
+    try:
+        IMPROVEMENT_STORE.discard_pending_rotation_tuning(reason="superseded")
+    except Exception as e:
+        framework.log(f"[System Warning] Could not clear pending rotation tuning proposals: {redact_secrets(str(e))}")
+    held, watched = _current_held_and_watched_tickers()
+    enriched = _enrich_sector_rotation_status(
+        sector_rotation.get_status(held_tickers=held, watchlist_tickers=watched)
+    )
+    framework.log("[System] Sector rotation thresholds reset to defaults by owner.")
+    return {"status": "success", **enriched}
 
 
 class QuantInvestigationRequest(BaseModel):
@@ -3395,6 +3596,16 @@ def main() -> int:
     # Rates + Credit Stress (FRED 10Y yield vs HY spread; refreshes every 6 hours, dashboard-only)
     bond_stress.start_background_refresher(log=framework.log)
 
+    # Register alert event logger BEFORE starting background feeds that emit alerts.
+    ALERT_MONITOR.set_event_logger(_log_alert_event)
+
+    # Sector Rotation & Early Warning (Yahoo daily ETF bars; refreshes every 15 min OPEN / 2h CLOSED, advisory-only)
+    sector_rotation.start_background_refresher(
+        portfolio_provider=_current_held_and_watched_tickers,
+        alert_sink=ALERT_MONITOR.record_external_event,
+        log=framework.log,
+    )
+
     # Alerts that fire in Quant Terminal join the dashboard's alert feed.
     chart_terminal.start_alert_feed(ALERT_MONITOR.record_external_event, log=framework.log)
 
@@ -3415,7 +3626,6 @@ def main() -> int:
     try:
         import fetch_stocks
         fetch_stocks.compile_master_document()
-        ALERT_MONITOR.set_event_logger(_log_alert_event)
         ALERT_SENTINEL.set_snapshot_provider(fetch_stocks.get_global_state_snapshot)
         ALERT_SENTINEL.set_log_callback(framework.log)
         ALERT_SENTINEL.start()

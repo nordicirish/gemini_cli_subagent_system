@@ -1,0 +1,629 @@
+"""
+Sector Rotation Strength & Early-Warning monitor (python/sector_rotation.py):
+Yahoo chart JSON parsing, strict Decimal validation, RTH volume pace normalization,
+fail-closed UNAVAILABLE handling, phase/tilt/strength classification, portfolio exposure
+cross-checks, idempotent alert emission, Council summary, and read-only/refresh HTTP routes.
+"""
+
+import datetime
+import json
+import os
+import sys
+import tempfile
+import unittest
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+import alert_monitor  # noqa: E402
+import sector_rotation as sr  # noqa: E402
+from sector_rotation import SectorRotationError  # noqa: E402
+
+NY_TZ = ZoneInfo("America/New_York")
+NOW_NY = datetime.datetime(2026, 12, 2, 16, 30, tzinfo=NY_TZ)  # Post-close Wed Dec 2
+LATEST_DATE = datetime.date(2026, 12, 2)
+
+
+def _trading_dates(count=25, end=LATEST_DATE):
+    dates = []
+    d = end
+    while len(dates) < count:
+        if d.weekday() < 5:
+            dates.append(d)
+        d -= datetime.timedelta(days=1)
+    dates.reverse()
+    return dates
+
+
+def _bars(start, mid, end, volumes=None, count=25, end_date=LATEST_DATE):
+    """Build bars going linearly start -> mid (first count-6) -> end (last 6)."""
+    dates = _trading_dates(count, end=end_date)
+    s, m, e = Decimal(str(start)), Decimal(str(mid)), Decimal(str(end))
+    cut = count - 6  # index of -6 (5 sessions prior to latest)
+    prices = []
+    for i in range(count):
+        if i <= cut:
+            frac = Decimal(i) / Decimal(max(1, cut))
+            px = (s + (m - s) * frac).quantize(Decimal("0.01"))
+        else:
+            frac = Decimal(i - cut) / Decimal(max(1, count - 1 - cut))
+            px = (m + (e - m) * frac).quantize(Decimal("0.01"))
+        prices.append(px)
+    if volumes is None:
+        vols = [Decimal("1000000")] * count
+    elif isinstance(volumes, (int, str, Decimal)):
+        vols = [Decimal(str(volumes))] * count
+    else:
+        vols = [Decimal(str(v)) for v in volumes]
+    return tuple(sr.DailyBar(d, p, v) for d, p, v in zip(dates, prices, vols))
+
+
+def _chart_json(symbol="XLK", bars=None):
+    bars = bars or _bars("100", "100", "102")
+    ts_list = [
+        int(datetime.datetime(b.date.year, b.date.month, b.date.day, 16, 0, tzinfo=NY_TZ).timestamp())
+        for b in bars
+    ]
+    return json.dumps({
+        "chart": {
+            "result": [{
+                "meta": {"symbol": symbol},
+                "timestamp": ts_list,
+                "indicators": {
+                    "quote": [{
+                        "close": [float(b.close) for b in bars],
+                        "volume": [int(b.volume) for b in bars],
+                    }]
+                },
+            }],
+            "error": None,
+        }
+    })
+
+
+class SectorRotationStateMixin:
+    def setUp(self):
+        super().setUp()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._settings_patch = patch.object(
+            sr, "SETTINGS_PATH", os.path.join(self._tmpdir.name, "sector_rotation_settings.json")
+        )
+        self._settings_patch.start()
+        self.addCleanup(self._settings_patch.stop)
+        self.addCleanup(self._tmpdir.cleanup)
+        self._saved = (
+            dict(sr._latest),
+            sr._last_error,
+            sr._last_attempt_mono,
+            sr._settings_cache,
+            sr._ext_sector_map_cache,
+        )
+        sr._latest.clear()
+        sr._last_error = None
+        sr._last_attempt_mono = 0.0
+        sr._settings_cache = None
+        sr._ext_sector_map_cache = None
+        sr.YAHOO_THROTTLE.reset()
+        clock = patch("sector_rotation._ny_now", return_value=NOW_NY)
+        clock.start()
+        self.addCleanup(clock.stop)
+        utc_clock = patch("sector_rotation._utc_now", return_value=NOW_NY.astimezone(datetime.timezone.utc))
+        utc_clock.start()
+        self.addCleanup(utc_clock.stop)
+
+    def tearDown(self):
+        sr._latest.clear()
+        sr._latest.update(self._saved[0])
+        sr._last_error = self._saved[1]
+        sr._last_attempt_mono = self._saved[2]
+        sr._settings_cache = self._saved[3]
+        sr._ext_sector_map_cache = self._saved[4]
+        sr.YAHOO_THROTTLE.reset()
+        super().tearDown()
+
+    def _load_universe(self, overrides=None, spy_bars=None, end_date=LATEST_DATE):
+        overrides = overrides or {}
+        sr._latest["SPY"] = sr.SeriesSnapshot(
+            "SPY", spy_bars or _bars("100", "100", "100", end_date=end_date), "2026-12-02T21:30:00Z"
+        )
+        for spec in sr.SECTOR_UNIVERSE:
+            if spec.etf in overrides and overrides[spec.etf] is None:
+                continue
+            b = overrides.get(spec.etf) or _bars("100", "100", "100", end_date=end_date)
+            sr._latest[spec.etf] = sr.SeriesSnapshot(spec.etf, b, "2026-12-02T21:30:00Z")
+
+
+class TestParseYahooChart(unittest.TestCase):
+    def test_parses_exact_decimals_and_deduplicates_same_ny_date(self):
+        ts1 = int(datetime.datetime(2026, 12, 1, 16, 0, tzinfo=NY_TZ).timestamp())
+        ts2 = int(datetime.datetime(2026, 12, 2, 10, 0, tzinfo=NY_TZ).timestamp())
+        ts3 = int(datetime.datetime(2026, 12, 2, 15, 59, tzinfo=NY_TZ).timestamp())
+        payload = json.dumps({
+            "chart": {
+                "result": [{
+                    "timestamp": [ts1, ts2, ts3, ts3 + 60],
+                    "indicators": {
+                        "quote": [{
+                            "close": [100.12, 101.00, 102.34, None],
+                            "volume": [500, 100, 900, None],
+                        }]
+                    },
+                }]
+            }
+        })
+        snap = sr.parse_yahoo_chart_json(payload, "XLK")
+        self.assertEqual(len(snap.bars), 2)
+        self.assertEqual(snap.bars[-1].close, Decimal("102.34"))
+        self.assertIsInstance(snap.bars[-1].close, Decimal)
+        self.assertEqual(snap.bars[-1].volume, Decimal("900"))
+
+    def test_parses_adjclose_high_low_and_skips_premarket_zero_vol_today(self):
+        ts1 = int(datetime.datetime(2026, 12, 1, 16, 0, tzinfo=NY_TZ).timestamp())
+        ts2 = int(datetime.datetime(2026, 12, 2, 9, 0, tzinfo=NY_TZ).timestamp())
+        payload = json.dumps({
+            "chart": {
+                "result": [{
+                    "timestamp": [ts1, ts2],
+                    "indicators": {
+                        "quote": [{
+                            "close": [100.00, 101.00],
+                            "high": [104.00, 101.00],
+                            "low": [98.00, 101.00],
+                            "volume": [1000, 0],
+                        }],
+                        "adjclose": [{"adjclose": [50.00, 50.50]}],
+                    },
+                }]
+            }
+        })
+        with patch("sector_rotation._ny_now", return_value=NOW_NY):
+            snap = sr.parse_yahoo_chart_json(payload, "XLK")
+        self.assertEqual(len(snap.bars), 1)
+        self.assertEqual(snap.bars[0].close, Decimal("50.00"))
+        self.assertEqual(snap.bars[0].high, Decimal("52.00"))
+        self.assertEqual(snap.bars[0].low, Decimal("49.00"))
+        sr._latest["XLK"] = snap
+        try:
+            df = sr.snapshot_as_dataframe("XLK")
+            self.assertEqual(float(df["High"].iloc[0]), 52.0)
+            self.assertEqual(float(df["Low"].iloc[0]), 49.0)
+        finally:
+            sr._latest.pop("XLK", None)
+
+    def test_rejects_malformed_negative_and_empty_payloads(self):
+        for bad in (
+            "",
+            "{not-json",
+            json.dumps({"chart": {"result": []}}),
+            json.dumps({"chart": {"result": [{"timestamp": [1700000000], "indicators": {"quote": [{"close": [-5], "volume": [10]}]}}]}}),
+            json.dumps({"chart": {"result": [{"timestamp": [1700000000], "indicators": {"quote": [{"close": [10], "volume": [-1]}]}}]}}),
+            json.dumps({"chart": {"result": [{"timestamp": [1700000000], "indicators": {"quote": [{"close": [None], "volume": [None]}]}}]}}),
+            json.dumps({"chart": {"result": [{"timestamp": [1700000000], "indicators": {"quote": [{"close": ["abc"], "volume": [10]}]}}]}}),
+        ):
+            with self.subTest(bad=bad[:40]), self.assertRaises(SectorRotationError):
+                sr.parse_yahoo_chart_json(bad, "XLK")
+
+
+class TestPhaseAndRvolMath(unittest.TestCase):
+    def test_classify_all_five_phases(self):
+        self.assertEqual(sr.classify_phase(Decimal("1.50"), Decimal("-1.00"), Decimal("1.75")), sr.PHASE_ROTATING_IN)
+        self.assertEqual(sr.classify_phase(Decimal("1.20"), Decimal("3.00"), Decimal("0.45")), sr.PHASE_LEADING)
+        self.assertEqual(sr.classify_phase(Decimal("0.10"), Decimal("0.20"), Decimal("0.05")), sr.PHASE_NEUTRAL)
+        self.assertEqual(sr.classify_phase(Decimal("-1.00"), Decimal("2.50"), Decimal("-1.62")), sr.PHASE_ROTATING_OUT)
+        self.assertEqual(sr.classify_phase(Decimal("-1.50"), Decimal("-3.00"), Decimal("-0.75")), sr.PHASE_LAGGING)
+
+    def test_rth_volume_pace_normalization(self):
+        early = datetime.datetime(2026, 12, 2, 9, 40, tzinfo=NY_TZ)  # floored to 30 min / 390
+        morning = datetime.datetime(2026, 12, 2, 10, 30, tzinfo=NY_TZ)  # 60 min elapsed / 390
+        afternoon = datetime.datetime(2026, 12, 2, 15, 0, tzinfo=NY_TZ)  # 330 min elapsed / 390
+        closed = datetime.datetime(2026, 12, 2, 17, 0, tzinfo=NY_TZ)
+        self.assertEqual(sr._rth_pace_fraction(LATEST_DATE, early), Decimal(30) / Decimal(390))
+        f_morn = sr._rth_pace_fraction(LATEST_DATE, morning)
+        f_aft = sr._rth_pace_fraction(LATEST_DATE, afternoon)
+        f_cls = sr._rth_pace_fraction(LATEST_DATE, closed)
+        self.assertLess(f_morn, f_aft)
+        self.assertEqual(f_cls, Decimal("1"))
+        # Prior day bar is never scaled
+        self.assertEqual(sr._rth_pace_fraction(datetime.date(2026, 12, 1), morning), Decimal("1"))
+
+    def test_compute_metrics_uses_snapshot_fetched_time_for_pace(self):
+        bars = _bars("100", "100", "101", volumes=[1000000] * 24 + [500000])
+        snap_morning = sr.SeriesSnapshot("XLK", bars, "2026-12-02T15:30:00Z")  # 10:30 ET
+        # Reading after close must still pace against the 10:30 ET snapshot timestamp
+        m = sr._compute_metrics(snap_morning, datetime.datetime(2026, 12, 2, 18, 0, tzinfo=NY_TZ))
+        self.assertGreater(m["rvol_1d"], Decimal("2.00"))
+
+
+class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
+    def test_unavailable_when_missing_or_insufficient_gics(self):
+        self.assertEqual(sr.get_status()["state"], sr.STATE_UNAVAILABLE)
+        self.assertFalse(sr.get_status()["available"])
+
+        overrides = {spec.etf: None for spec in sr.SECTOR_UNIVERSE[:5]}  # only 6 GICS left (<8)
+        self._load_universe(overrides=overrides)
+        status = sr.get_status()
+        self.assertEqual(status["state"], sr.STATE_UNAVAILABLE)
+        self.assertIn("only 6/11 GICS", status["reason"])
+
+    def test_stale_spy_and_future_bars_fail_closed(self):
+        self._load_universe(end_date=datetime.date(2026, 11, 15))
+        status = sr.get_status()
+        self.assertEqual(status["state"], sr.STATE_UNAVAILABLE)
+        self.assertIn("SPY", status["reason"])
+
+        future_bars = _bars("100", "100", "100", end_date=datetime.date(2026, 12, 10))
+        sr._latest["SPY"] = sr.SeriesSnapshot("SPY", future_bars, "2026-12-02T21:30:00Z")
+        status_future = sr.get_status()
+        self.assertEqual(status_future["state"], sr.STATE_UNAVAILABLE)
+        self.assertIn("future", status_future["reason"])
+
+    def test_mismatched_bar_date_excluded_and_reports_unavailable_held_sectors(self):
+        prev_day = datetime.date(2026, 12, 1)
+        self._load_universe(overrides={"SMH": _bars("100", "100", "98", end_date=prev_day)})
+        status = sr.get_status(held_tickers=["NVDA"])
+        self.assertTrue(status["available"])
+        etfs = {s["etf"] for s in status["sectors"]}
+        self.assertNotIn("SMH", etfs)
+        self.assertIn("Semiconductors", status["unavailable_held_sectors"])
+
+    def test_partial_refresh_skips_alert_emission(self):
+        self._load_universe()
+        emitted = []
+        calls = {"n": 0}
+
+        def fake_get(_url, timeout=5.0):
+            calls["n"] += 1
+            if calls["n"] == 3:
+                return SimpleNamespace(status_code=500, text="Server Error")
+            return SimpleNamespace(status_code=200, text=_chart_json())
+
+        with patch("sector_rotation._http_get", side_effect=fake_get), \
+             patch("sector_rotation.emit_alerts_if_needed", side_effect=lambda *a, **kw: emitted.append(1)):
+            ok = sr.refresh(force=True, alert_sink=lambda **kw: kw)
+        self.assertFalse(ok)
+        self.assertEqual(emitted, [])
+
+    def test_acknowledge_external_alert_does_not_suppress_analytics_mandate(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mon = alert_monitor.AlertMonitor(state_path=os.path.join(tmpdir, "alerts.json"))
+            mon.record_mandate_alerts(
+                [{"ticker": "NVDA", "valid_telemetry": True, "price": 120.0, "triggered_mandates": [{"rule_id": "ENH_16_E", "severity": "critical", "action": "TRIM", "detail": "Gamma breach"}]}],
+                now_ts=NOW_NY.timestamp(),
+            )
+            ext = mon.record_external_event(
+                source="sector_rotation",
+                dedupe_key="2026-12-02:held_outflow:NVDA",
+                severity="warning",
+                ticker="NVDA",
+                label="Sector Outflow",
+                message="Advisory warning.",
+                now_ts=NOW_NY.timestamp(),
+            )
+            self.assertIsNotNone(ext)
+            self.assertTrue(mon.acknowledge_event(ext["event_id"], now_ts=NOW_NY.timestamp()))
+            payload = mon.get_dashboard_payload()
+            mandate_evs = [e for e in payload["events"] if e.get("source") == "analytics"]
+            self.assertEqual(len(mandate_evs), 1)
+            self.assertFalse(mandate_evs[0]["acknowledged"])
+
+    def test_external_dedupe_survives_max_events_eviction(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mon = alert_monitor.AlertMonitor(state_path=os.path.join(tmpdir, "alerts.json"))
+            first = mon.record_external_event(
+                source="sector_rotation",
+                dedupe_key="2026-12-02:inflow:XBI",
+                severity="info",
+                ticker="XBI",
+                message="First inflow.",
+                now_ts=NOW_NY.timestamp(),
+            )
+            self.assertIsNotNone(first)
+            for i in range(alert_monitor.MAX_EVENTS + 5):
+                mon.record_external_event(
+                    source="news_monitor",
+                    dedupe_key=f"news-{i}",
+                    severity="info",
+                    ticker="",
+                    message=f"Filler {i}",
+                    now_ts=NOW_NY.timestamp(),
+                )
+            dup = mon.record_external_event(
+                source="sector_rotation",
+                dedupe_key="2026-12-02:inflow:XBI",
+                severity="info",
+                ticker="XBI",
+                message="Should stay deduped.",
+                now_ts=NOW_NY.timestamp(),
+            )
+            self.assertIsNone(dup)
+
+    def test_defensive_shift_and_held_outflow_trigger_warning(self):
+        high_vols = [1000000] * 20 + [1800000] * 5
+        overrides = {
+            # Offensive rotating out hard
+            "XLK": _bars("100", "103", "99", volumes=high_vols),
+            "XLC": _bars("100", "102", "99", volumes=high_vols),
+            "XLY": _bars("100", "102", "98.5", volumes=high_vols),
+            # Thematic Semis rotating out with held NVDA
+            "SMH": _bars("100", "104", "99", volumes=high_vols),
+            # Defensive rotating in strongly
+            "XLV": _bars("100", "99", "103", volumes=high_vols),
+            "XLP": _bars("100", "99", "102.5", volumes=high_vols),
+            "XLU": _bars("100", "99", "103.5", volumes=high_vols),
+            "XLRE": _bars("100", "99", "102", volumes=high_vols),
+            # Thematic Biotech rotating in strongly with watched REGN
+            "XBI": _bars("100", "98", "102", volumes=high_vols),
+        }
+        self._load_universe(overrides=overrides)
+        status = sr.get_status(held_tickers=["NVDA"], watchlist_tickers=["REGN"])
+        self.assertTrue(status["available"])
+        self.assertEqual(status["state"], sr.STATE_WARNING)
+        self.assertEqual(status["macro_tilt"], sr.TILT_DEFENSIVE_SHIFT)
+        self.assertGreaterEqual(status["rotation_index"], 45)
+        self.assertEqual(len(status["sectors"]), 15)
+        held_warn = {w["etf"]: w for w in status["held_outflow_warnings"]}
+        self.assertIn("SMH", held_warn)
+        self.assertEqual(held_warn["SMH"]["tickers"], ["NVDA"])
+        watch_in = {w["etf"]: w for w in status["watchlist_inflow_leaders"]}
+        self.assertIn("XBI", watch_in)
+        self.assertEqual(watch_in["XBI"]["tickers"], ["REGN"])
+
+        # Emits alerts through AlertMonitor and deduplicates by as_of_date (not wall-clock date)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mon = alert_monitor.AlertMonitor(state_path=os.path.join(tmpdir, "alert_triggers.json"))
+            count1 = sr.emit_alerts_if_needed(status, mon.record_external_event)
+            count2 = sr.emit_alerts_if_needed(status, mon.record_external_event)
+        self.assertGreaterEqual(count1, 2)  # defensive_shift + held_outflow:SMH (+ optional inflow)
+        self.assertEqual(count2, 0)
+
+    def test_council_summary_and_prehydration(self):
+        import agent_framework
+
+        self._load_universe()
+        status = sr.get_status()
+        summary = sr.council_summary(status=status)
+        self.assertTrue(summary["available"])
+        self.assertLess(len(json.dumps(summary, separators=(",", ":"))), 1400)
+        self.assertIn("Not a rules.md mandate", summary["note"])
+
+        raw = agent_framework.build_subagent_prehydration_json(
+            [{"ticker": "SPY", "price": 500}], {}, "OPEN", sector_rotation=summary
+        )
+        self.assertIn("sector_rotation", json.loads(raw))
+
+        logs = []
+        with patch("sector_rotation.get_status", side_effect=RuntimeError("boom")):
+            bad = sr.safe_council_summary(log=logs.append)
+        self.assertEqual(bad["state"], sr.STATE_UNAVAILABLE)
+        self.assertFalse(bad["available"])
+        self.assertTrue(logs)
+
+    def test_refresh_respects_rate_limit_cooldown_and_keeps_snapshot(self):
+        self._load_universe()
+        with patch("sector_rotation._http_get", return_value=SimpleNamespace(status_code=429, text="Too Many Requests")):
+            ok = sr.refresh(force=True)
+        self.assertFalse(ok)
+        self.assertTrue(sr.YAHOO_THROTTLE.cooling_down())
+        # Last good snapshot remains available
+        self.assertTrue(sr.get_status()["available"])
+        # Subsequent call skips HTTP while cooling down
+        with patch("sector_rotation._http_get") as mock_get:
+            self.assertFalse(sr.refresh(force=True))
+            mock_get.assert_not_called()
+
+    def test_routes_get_and_post_refresh(self):
+        from fastapi.testclient import TestClient
+        import web_server
+
+        self._load_universe()
+        client = TestClient(web_server.app)
+        res = client.get("/api/analytics/sector_rotation")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["available"])
+        self.assertEqual(len(body["sectors"]), 15)
+        self.assertEqual(client.post("/api/analytics/sector_rotation").status_code, 405)
+
+        with patch("sector_rotation._http_get", return_value=SimpleNamespace(status_code=200, text=_chart_json())):
+            r2 = client.post("/api/analytics/sector_rotation/refresh")
+        self.assertEqual(r2.status_code, 200)
+        self.assertIn("alerts", r2.json())
+        self.assertIn("alert_performance", r2.json())
+        self.assertIn("thresholds", r2.json())
+
+        # Threshold reset route restores defaults
+        sr.update_thresholds({"held_outflow_min_strength": 60}, source="test")
+        self.assertEqual(sr.get_thresholds()["held_outflow_min_strength"], 60)
+        r3 = client.post("/api/analytics/sector_rotation/thresholds/reset")
+        self.assertEqual(r3.status_code, 200)
+        self.assertEqual(r3.json()["thresholds"]["active"]["held_outflow_min_strength"], 45)
+
+
+class TestThresholdsAndBacktestTuning(SectorRotationStateMixin, unittest.TestCase):
+    def test_threshold_validation_persistence_owner_guard_and_reset(self):
+        self.assertEqual(len(sr.SECTOR_ROTATION_PARAM_SPECS), 4)
+        meta = sr.update_thresholds({"held_outflow_min_strength": 55, "early_inflow_min_rvol": "1.40"}, source="test")
+        self.assertEqual(meta["active"]["held_outflow_min_strength"], 55)
+        self.assertEqual(meta["active"]["early_inflow_min_rvol"], "1.40")
+        self.assertEqual(meta["custom_count"], 2)
+        self.assertIn("labels", meta)
+
+        for bad in (
+            {},
+            {"unknown_param": 10},
+            {"watch_min_rotation_index": 55},  # removed in 8->4 trim
+            {"held_outflow_min_strength": 10},
+            {"held_outflow_min_strength": True},
+            {"early_inflow_min_rvol": 1.5},  # float rejected
+            {"early_inflow_min_rvol": "9.99"},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sr.validate_threshold_updates(bad)
+
+        with patch("improvement_proposals.is_agent_caller", return_value=True):
+            with self.assertRaises(PermissionError):
+                sr.update_thresholds({"held_outflow_min_strength": 60})
+            with self.assertRaises(PermissionError):
+                sr.reset_thresholds()
+
+        reset_meta = sr.reset_thresholds()
+        self.assertEqual(reset_meta["custom_count"], 0)
+        self.assertEqual(reset_meta["active"]["held_outflow_min_strength"], 45)
+
+    def test_defensive_shift_does_not_fire_when_only_held_outflow_triggered_warning(self):
+        status = {
+            "available": True,
+            "as_of_date": "2026-12-02",
+            "state": sr.STATE_WARNING,
+            "macro_tilt": sr.TILT_DEFENSIVE_SHIFT,
+            "rotation_index": 30,  # below def_min_idx=45
+            "defensive_tilt_5d_pct": "2.10",
+            "thresholds": {"active": sr.default_thresholds()},
+            "sectors": [{"etf": "SMH", "sector": "Semiconductors", "group": "offensive", "is_thematic": True, "rs_5d_pct": "-2.5", "price": "200.00"}],
+            "held_outflow_warnings": [{"etf": "SMH", "sector": "Semiconductors", "phase": sr.PHASE_ROTATING_OUT, "strength_score": 55, "rs_5d_pct": "-2.5", "tickers": ["NVDA"]}],
+            "early_inflows": [],
+        }
+        emitted = []
+        sr.emit_alerts_if_needed(status, lambda **kw: emitted.append(kw) or kw)
+        sigs = [e["extra"]["rotation_signal"] for e in emitted]
+        self.assertEqual(sigs, ["held_outflow"])
+
+    def test_all_three_alerts_emit_scorable_tickers_snapshots_and_backtest_separately(self):
+        import pandas as pd
+        import decision_backtester as db
+        import web_server
+
+        high_vols = [1000000] * 20 + [1800000] * 5
+        overrides = {
+            "XLK": _bars("100", "103", "99", volumes=high_vols),
+            "XLC": _bars("100", "102", "99", volumes=high_vols),
+            "XLY": _bars("100", "102", "98.5", volumes=high_vols),
+            "SMH": _bars("100", "104", "99", volumes=high_vols),
+            "XLV": _bars("100", "99", "103", volumes=high_vols),
+            "XLP": _bars("100", "99", "102.5", volumes=high_vols),
+            "XLU": _bars("100", "99", "103.5", volumes=high_vols),
+            "XLRE": _bars("100", "99", "102", volumes=high_vols),
+            "XBI": _bars("100", "95", "99", volumes=high_vols),
+        }
+        self._load_universe(overrides=overrides)
+        status = sr.get_status(held_tickers=["NVDA"], watchlist_tickers=["REGN"])
+
+        recorded = []
+        mon = alert_monitor.AlertMonitor(state_path=os.path.join(self._tmpdir.name, "alerts.json"))
+        mon.set_event_logger(recorded.append)
+        with patch("alert_monitor.time.time", return_value=NOW_NY.timestamp()):
+            count = sr.emit_alerts_if_needed(status, mon.record_external_event)
+        self.assertEqual(count, 3)
+
+        by_sig = {ev.get("rotation_signal"): ev for ev in recorded}
+        self.assertEqual(set(by_sig.keys()), {"defensive_shift", "held_outflow", "early_inflow"})
+        self.assertTrue(by_sig["defensive_shift"]["ticker"] in {"XLK", "XLY", "XLC"})
+        # held_outflow emits on the ETF (SMH) while keeping held_tickers inside snapshot
+        self.assertEqual(by_sig["held_outflow"]["ticker"], "SMH")
+        self.assertEqual(by_sig["held_outflow"]["rotation_snapshot"]["held_tickers"], ["NVDA"])
+        self.assertEqual(by_sig["early_inflow"]["ticker"], "XBI")
+        for sig, ev in by_sig.items():
+            self.assertIn("rotation_snapshot", ev, f"missing snapshot for {sig}")
+            self.assertIn("strength_score", ev["rotation_snapshot"])
+            self.assertIn("rs_5d_pct", ev["rotation_snapshot"])
+
+        # Capture rows via web_server._log_alert_event into an in-memory decision_log
+        decision_log = []
+        fake_service = SimpleNamespace(append_decision_log=decision_log.append)
+        with patch.object(web_server, "get_persistence_service", return_value=fake_service), \
+             patch.object(web_server, "_live_spot_prices", return_value={"NVDA": 120.0}):
+            for ev in recorded:
+                self.assertTrue(web_server._log_alert_event(ev))
+        self.assertEqual(len(decision_log), 3)
+        for row in decision_log:
+            self.assertNotIn("thresholds_at_fire", row["votes"])
+            self.assertIn("rotation_snapshot", row["votes"])
+
+        # Backtest 5 full trading sessions forward against SPY (reusing precomputed alert_bt)
+        dates = pd.date_range("2026-12-02", periods=7, freq="B")
+        spy_df = pd.DataFrame({"Close": [100, 100, 100, 100, 100, 100, 100], "High": [101]*7, "Low": [99]*7}, index=dates)
+        xbi_df = pd.DataFrame({"Close": [102, 103, 104, 105, 106, 107.1, 108], "High": [108]*7, "Low": [101]*7}, index=dates)
+        smh_df = pd.DataFrame({"Close": [120, 119, 118, 117, 116, 115.2, 115], "High": [121]*7, "Low": [114]*7}, index=dates)
+        off_sym = by_sig["defensive_shift"]["ticker"]
+        off_px = float(by_sig["defensive_shift"]["price"])
+        off_df = pd.DataFrame({"Close": [off_px, off_px*1.01, off_px*1.02, off_px*1.02, off_px*1.03, off_px*1.03, off_px*1.04], "High": [off_px*1.05]*7, "Low": [off_px*0.99]*7}, index=dates)
+        hist_map = {"SPY": spy_df, "XBI": xbi_df, "SMH": smh_df, off_sym: off_df}
+
+        alert_bt = db.backtest_alert_log(decision_log, history_provider=lambda s: hist_map.get(s))
+        summary = db.summarize_rotation_alert_backtest(decision_log, alert_backtest=alert_bt)
+        self.assertEqual(summary["total_logged"], 3)
+        self.assertEqual(summary["evaluated_count"], 3)
+        self.assertEqual(summary["by_signal"]["held_outflow"]["hits"], 1)
+        self.assertEqual(summary["by_signal"]["early_inflow"]["hits"], 1)
+        self.assertEqual(summary["by_signal"]["defensive_shift"]["false_alarms"], 1)
+        self.assertIsNotNone(summary["by_signal"]["held_outflow"]["hit_avg_strength"])
+        self.assertIsNotNone(summary["by_signal"]["defensive_shift"]["false_alarm_avg_strength"])
+
+    def test_review_rotation_tune_strict_extraction_cap_stale_conflict_and_sample_gate(self):
+        import improvement_proposals as ip
+        import web_server
+
+        reply = (
+            "### 📝 Notes\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=70 — Outside section should be ignored.\n\n"
+            "### 🎯 Actionable Recommendations\n"
+            "```\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=75 — Inside fence should be ignored.\n"
+            "```\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=60, early_inflow_min_rvol=1.35 — "
+            "Raise outflow strength and inflow volume cutoffs. Justification: 5 of 6 false alarms fired low.\n"
+            "- [ROTATION_TUNE] defensive_shift_min_index=55 — Raise defensive shift index. Justification: noisy.\n"
+            "- [ROTATION_TUNE] early_inflow_min_strength=75 — Third valid line capped out.\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=60, trailing garbage — Malformed token ignored.\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=60, held_outflow_min_strength=65 — Duplicate key ignored.\n"
+            "- [ROTATION_TUNE] held_outflow_min_strength=999 — Out of bounds should be ignored.\n"
+            "- [ROTATION_TUNE] bogus_key=12 — Unknown key should be ignored.\n"
+        )
+        extracted = ip.extract_rotation_tune_proposals(reply)
+        self.assertEqual(len(extracted), 2)
+        self.assertEqual(extracted[0]["changes"], {"held_outflow_min_strength": 60, "early_inflow_min_rvol": "1.35"})
+        self.assertEqual(extracted[1]["changes"], {"defensive_shift_min_index": 55})
+
+        store = ip.ImprovementProposalStore(store_path=os.path.join(self._tmpdir.name, "imp.json"))
+        rec = store.stage_rotation_tuning(
+            extracted[0]["changes"], extracted[0]["text"], justification=extracted[0]["justification"]
+        )
+        self.assertEqual(rec["kind"], ip.KIND_ROTATION_TUNING)
+        self.assertEqual(rec["previous_values"]["held_outflow_min_strength"], 45)
+
+        # Overlapping key supersedes the previous pending card
+        rec2 = store.stage_rotation_tuning({"held_outflow_min_strength": 65}, "Newer outflow threshold.")
+        self.assertEqual(store.get(rec["id"])["status"], "superseded")
+
+        # Stale previous_values rejects apply()
+        sr.update_thresholds({"held_outflow_min_strength": 50}, source="manual_change")
+        with self.assertRaises(ip.ImprovementStateError):
+            store.apply(rec2["id"])
+        sr.reset_thresholds()
+
+        # Re-stage & verify agent blocked, owner succeeds
+        rec3 = store.stage_rotation_tuning(
+            {"held_outflow_min_strength": 60, "early_inflow_min_rvol": "1.35"}, "Raise thresholds."
+        )
+        with patch("improvement_proposals.is_agent_caller", return_value=True):
+            with self.assertRaises(PermissionError):
+                store.apply(rec3["id"])
+
+        applied = store.apply(rec3["id"])
+        self.assertEqual(applied["status"], ip.STATUS_APPLIED)
+        self.assertEqual(sr.get_thresholds()["held_outflow_min_strength"], 60)
+        self.assertEqual(sr.get_thresholds()["early_inflow_min_rvol"], "1.35")
+
+        # Server-side evaluated >= 5 sample gate skips under-sampled buckets
+        store2 = ip.ImprovementProposalStore(store_path=os.path.join(self._tmpdir.name, "imp2.json"))
+        low_perf = {"by_signal": {"held_outflow": {"evaluated": 4}, "early_inflow": {"evaluated": 5}}}
+        with patch.object(web_server, "IMPROVEMENT_STORE", store2):
+            staged = web_server._stage_review_rule_proposals(reply, "turn-test", rot_perf=low_perf)
+        self.assertEqual(staged, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -96,7 +96,7 @@ Open **`http://127.0.0.1:8000`** in your browser.
 
 Five client-side workspace views (vanilla JS view switching; every panel keeps its element IDs and keeps polling while hidden). Deep-linkable via `#portfolio`, `#opportunities`, `#alerts`, `#research`.
 
-1. **Today (default):** stationary alert bar (top 2 by severity + `+N more → Alerts`, hidden when empty), header **Macro** and **Bonds** (rates + credit stress) pills, macro cards, Portfolio Command Strip (Equity / P&L / Cash / risk guards / per-holding plans), plain-English **Today's Brief** with deep-link actions, and the **14-column market table** (`#data-table`):
+1. **Today (default):** stationary alert bar (top 2 by severity + `+N more → Alerts`, hidden when empty), header **Macro**, **Bonds** (rates + credit stress), and **Rotation** (sector rotation strength & early warning) pills, macro cards, Portfolio Command Strip (Equity / P&L / Cash / risk guards / per-holding plans), plain-English **Today's Brief** with deep-link actions, and the **14-column market table** (`#data-table`):
    - **Simple** (6 columns) / **Pro (14)** toggle with CSS column-group dividers, `? Metric guide` popover, All / Held / Watchlist / Strong Signals filters, live search (`/`), per-section sorting (incl. MACD, Target distance, Dealer (GEX)), compact density.
    - Honest data states: unscanned rows render `—` (never synthetic 0 / 50.0 / EUR cost as USD); `rVol` gated on `volume > 0`; backend `0.0` "no GEX" placeholder renders `—`.
    - Rows are keyboard-focusable; the 3s refresh skips identical markup and restores focus.

@@ -25,9 +25,28 @@ POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
 _NON_TICKER_LABELS = {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}
 
+try:
+    from yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
+except ImportError:
+    try:
+        from python.yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
+    except ImportError:
+        YAHOO_THROTTLE = None
+        def is_rate_limit_error(_exc: Any) -> bool:
+            return False
+
+try:
+    from sector_rotation import ROTATION_SIGNAL_BUCKETS
+except ImportError:
+    try:
+        from python.sector_rotation import ROTATION_SIGNAL_BUCKETS
+    except ImportError:
+        ROTATION_SIGNAL_BUCKETS = ("held_outflow", "early_inflow", "defensive_shift")
+
 _HIST_CACHE_LOCK = threading.RLock()
 _BACKTEST_HIST_CACHE: Dict[str, tuple[float, Any]] = {}
 _BACKTEST_HIST_TTL_SEC = 21600  # 6 hours
+_BACKTEST_NEG_TTL_SEC = 300  # 5 minutes for failed/empty lookups
 
 
 def _safe_float(val: Any) -> Optional[float]:
@@ -40,7 +59,7 @@ def _safe_float(val: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
-def _default_history_provider(ticker: str) -> Any:
+def _lookup_cached_history(ticker: str) -> Any:
     sym = str(ticker or "").strip().upper()
     if not sym or sym in _NON_TICKER_LABELS:
         return None
@@ -57,12 +76,27 @@ def _default_history_provider(ticker: str) -> Any:
                 return cached_df
         except Exception:
             pass
+    return None
+
+
+def _default_history_provider(ticker: str) -> Any:
+    sym = str(ticker or "").strip().upper()
+    if not sym or sym in _NON_TICKER_LABELS:
+        return None
+    cached_df = _lookup_cached_history(sym)
+    if cached_df is not None:
+        return cached_df
 
     now = time.time()
     with _HIST_CACHE_LOCK:
         hit = _BACKTEST_HIST_CACHE.get(sym)
-        if hit and (now - hit[0]) < _BACKTEST_HIST_TTL_SEC:
-            return hit[1]
+        if hit:
+            ttl = _BACKTEST_HIST_TTL_SEC if hit[1] is not None else _BACKTEST_NEG_TTL_SEC
+            if (now - hit[0]) < ttl:
+                return hit[1]
+
+    if YAHOO_THROTTLE is not None and YAHOO_THROTTLE.cooling_down():
+        return None
 
     try:
         import yfinance as yf
@@ -71,7 +105,13 @@ def _default_history_provider(ticker: str) -> Any:
             with _HIST_CACHE_LOCK:
                 _BACKTEST_HIST_CACHE[sym] = (now, df)
             return df
-    except Exception:
+        with _HIST_CACHE_LOCK:
+            _BACKTEST_HIST_CACHE[sym] = (now, None)
+    except Exception as exc:
+        if YAHOO_THROTTLE is not None and is_rate_limit_error(exc):
+            YAHOO_THROTTLE.record_rate_limited(f"backtester:{sym}")
+        with _HIST_CACHE_LOCK:
+            _BACKTEST_HIST_CACHE[sym] = (now, None)
         return None
     return None
 
@@ -350,6 +390,22 @@ def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
         return None
 
 
+def _parse_entry_date_ny(raw_date: Any) -> Optional[datetime]:
+    """Parse timestamp into America/New_York naive datetime so UTC evening alerts map to NY session date."""
+    if not raw_date:
+        return None
+    s = str(raw_date).strip()
+    if len(s) == 10:
+        return _parse_entry_date(s)
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            return dt.astimezone(_NY_TZ).replace(tzinfo=None)
+        return dt
+    except Exception:
+        return _parse_entry_date(s)
+
+
 def _entry_timestamp(entry: Dict[str, Any]) -> Any:
     return entry.get("date") or entry.get("timestamp") or entry.get("timestamp_utc")
 
@@ -594,6 +650,18 @@ def _alert_rule_group_key(entry: Dict[str, Any]) -> str:
     if alert_source == "news_monitor":
         cat = str(votes.get("news_category") or votes.get("op") or "general").strip().lower()
         return f"news_monitor:{cat}"
+    if alert_source == "sector_rotation":
+        sig = str(votes.get("rotation_signal") or "").strip().lower()
+        if sig not in ROTATION_SIGNAL_BUCKETS:
+            if ":held_outflow:" in rule_id:
+                sig = "held_outflow"
+            elif ":inflow:" in rule_id or ":early_inflow:" in rule_id:
+                sig = "early_inflow"
+            elif ":defensive_shift" in rule_id:
+                sig = "defensive_shift"
+            else:
+                sig = "general"
+        return f"sector_rotation:{sig}"
     metric = str(votes.get("metric") or "price").strip().lower()
     op = str(votes.get("op") or "").strip().lower()
     return f"{alert_source}:{metric} {op}".strip()
@@ -611,7 +679,7 @@ def backtest_alert_log(
     """
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
     alert_entries = [e for e in _flatten_decision_entries(raw_list) if _is_alert_decision_entry(e)]
-    alert_entries.sort(key=lambda e: _parse_entry_date(_entry_timestamp(e)) or datetime.min)
+    alert_entries.sort(key=lambda e: _parse_entry_date_ny(_entry_timestamp(e)) or datetime.min)
 
     kept: List[Dict[str, Any]] = []
     seen: set = set()
@@ -620,7 +688,7 @@ def backtest_alert_log(
         ticker = _extract_ticker_from_entry(e)
         if not ticker:
             continue
-        dt = _parse_entry_date(_entry_timestamp(e))
+        dt = _parse_entry_date_ny(_entry_timestamp(e))
         rule_key = _alert_rule_group_key(e)
         dedupe_key = (dt.strftime("%Y-%m-%d") if dt else "", ticker, rule_key)
         if dedupe_key in seen:
@@ -653,7 +721,7 @@ def backtest_alert_log(
             continue
         df, bar_dates = bars
 
-        target_dt = _parse_entry_date(_entry_timestamp(item))
+        target_dt = _parse_entry_date_ny(_entry_timestamp(item))
         decision_date = target_dt.date() if target_dt is not None else bar_dates[0]
         start_pos = next((i for i, d in enumerate(bar_dates) if d >= decision_date), None)
         if start_pos is None or start_pos + HOLDING_SESSIONS >= len(df):
@@ -661,11 +729,13 @@ def backtest_alert_log(
             continue
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
+        is_rot_alert = str(votes.get("alert_source") or "").strip().lower() == "sector_rotation"
         logged_price = _safe_float(
             item.get("price") or item.get("entry_price") or votes.get("price")
         )
         entry_close = _safe_float(df.iloc[start_pos]["Close"])
-        has_logged_price = bool(logged_price and logged_price > 0)
+        # Daily-bar sector rotation alerts score close-to-close aligned with SPY.
+        has_logged_price = (not is_rot_alert) and bool(logged_price and logged_price > 0)
         entry_price = logged_price if has_logged_price else entry_close
         if not entry_price or entry_price <= 0:
             continue
@@ -697,7 +767,7 @@ def backtest_alert_log(
         hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
         rule_key = _alert_rule_group_key(item)
 
-        evaluated.append({
+        entry_out: Dict[str, Any] = {
             "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
             "ticker": ticker,
             "rule": rule_key,
@@ -714,7 +784,10 @@ def backtest_alert_log(
             "max_adverse_pct": mae,
             "hit": hit,
             "false_alarm": not hit,
-        })
+        }
+        if isinstance(votes.get("rotation_snapshot"), dict):
+            entry_out["rotation_snapshot"] = dict(votes["rotation_snapshot"])
+        evaluated.append(entry_out)
 
         b = by_rule.setdefault(
             rule_key,
@@ -777,4 +850,168 @@ def backtest_alert_log(
         "avg_mfe_pct": round(sum(e["max_favorable_pct"] for e in evaluated) / n, 2) if n else None,
         "by_rule": dict(by_rule_items),
         "entries": evaluated,
+    }
+
+
+def summarize_rotation_alert_backtest(
+    decision_log: List[Dict[str, Any]],
+    history_provider: Optional[Callable[[str], Any]] = None,
+    max_entries: int = 50,
+    *,
+    alert_backtest: Optional[Dict[str, Any]] = None,
+    cache_only: bool = False,
+) -> Dict[str, Any]:
+    """Summarize 5D forward-return accuracy across the three sector-rotation alert buckets.
+
+    Returns immediately without hitting market-data providers when no sector_rotation rows exist.
+    Reuses ``alert_backtest`` when supplied; when ``cache_only=True`` never triggers live network fetches.
+    """
+    raw_list = list(decision_log) if isinstance(decision_log, list) else []
+    rot_entries = [
+        e for e in _flatten_decision_entries(raw_list)
+        if _is_alert_decision_entry(e)
+        and str((e.get("votes") if isinstance(e.get("votes"), dict) else {}).get("alert_source") or "").strip().lower() == "sector_rotation"
+    ]
+
+    empty_buckets = {
+        sig: {
+            "rule_key": f"sector_rotation:{sig}",
+            "logged": 0,
+            "evaluated": 0,
+            "pending": 0,
+            "hits": 0,
+            "false_alarms": 0,
+            "hit_rate_pct": None,
+            "false_alarm_rate_pct": None,
+            "avg_vs_spy_5d_pct": None,
+            "hit_avg_strength": None,
+            "false_alarm_avg_strength": None,
+            "hit_avg_rvol_5d": None,
+            "false_alarm_avg_rvol_5d": None,
+        }
+        for sig in ROTATION_SIGNAL_BUCKETS
+    }
+    if not rot_entries:
+        return {
+            "total_logged": 0,
+            "evaluated_count": 0,
+            "pending_count": 0,
+            "hit_rate_pct": None,
+            "false_alarm_rate_pct": None,
+            "avg_vs_spy_5d_pct": None,
+            "by_signal": empty_buckets,
+            "recent_entries": [],
+        }
+
+    # Count deduplicated logged rows per signal so pending count matches backtest_alert_log dedupe rules.
+    logged_by_sig: Dict[str, int] = {sig: 0 for sig in ROTATION_SIGNAL_BUCKETS}
+    seen_dedupe: set = set()
+    for e in rot_entries:
+        ticker = _extract_ticker_from_entry(e)
+        if not ticker:
+            continue
+        dt = _parse_entry_date_ny(_entry_timestamp(e))
+        rk = _alert_rule_group_key(e)
+        dk = (dt.strftime("%Y-%m-%d") if dt else "", ticker, rk)
+        if dk in seen_dedupe:
+            continue
+        seen_dedupe.add(dk)
+        sig = rk.split(":", 1)[1] if ":" in rk else ""
+        if sig in logged_by_sig:
+            logged_by_sig[sig] += 1
+
+    if isinstance(alert_backtest, dict):
+        eval_entries = [
+            it for it in (alert_backtest.get("entries") or [])
+            if isinstance(it, dict) and str(it.get("rule") or "").startswith("sector_rotation:")
+        ]
+        by_rule = {
+            k: v for k, v in (alert_backtest.get("by_rule") or {}).items()
+            if str(k).startswith("sector_rotation:")
+        }
+    else:
+        def _wrapped_provider(symbol: str) -> Any:
+            if history_provider is not None:
+                res = history_provider(symbol)
+                if res is not None and not getattr(res, "empty", True):
+                    return res
+            else:
+                cached_df = _lookup_cached_history(symbol)
+                if cached_df is not None:
+                    return cached_df
+            try:
+                try:
+                    from sector_rotation import snapshot_as_dataframe
+                except ImportError:
+                    from python.sector_rotation import snapshot_as_dataframe
+                df = snapshot_as_dataframe(symbol)
+                if df is not None and not getattr(df, "empty", True):
+                    return df
+            except Exception:
+                pass
+            if history_provider is not None or cache_only:
+                return None
+            return _default_history_provider(symbol)
+
+        bt = backtest_alert_log(rot_entries, history_provider=_wrapped_provider, max_entries=max_entries)
+        by_rule = bt.get("by_rule") or {}
+        eval_entries = bt.get("entries") or []
+
+    def _avg_snap(items: List[Dict[str, Any]], key: str) -> Optional[float]:
+        vals = []
+        for it in items:
+            snap = it.get("rotation_snapshot")
+            if isinstance(snap, dict):
+                v = _safe_float(snap.get(key))
+                if v is not None:
+                    vals.append(v)
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    by_signal: Dict[str, Dict[str, Any]] = {}
+    total_eval = 0
+    total_hits = 0
+    vs_spy_vals: List[float] = []
+    for sig in ROTATION_SIGNAL_BUCKETS:
+        rk = f"sector_rotation:{sig}"
+        stats = by_rule.get(rk) or {}
+        sig_entries = [it for it in eval_entries if it.get("rule") == rk]
+        hits_list = [it for it in sig_entries if it.get("hit")]
+        fa_list = [it for it in sig_entries if not it.get("hit")]
+        eval_cnt = int(stats.get("count") or len(sig_entries))
+        logged_cnt = logged_by_sig[sig]
+        hits_cnt = int(stats.get("hits") or len(hits_list))
+        fa_cnt = int(stats.get("false_alarms") or len(fa_list))
+        total_eval += eval_cnt
+        total_hits += hits_cnt
+        for it in sig_entries:
+            v = _safe_float(it.get("vs_spy_5d_pct"))
+            if v is not None:
+                vs_spy_vals.append(v)
+        by_signal[sig] = {
+            "rule_key": rk,
+            "logged": logged_cnt,
+            "evaluated": eval_cnt,
+            "pending": max(0, logged_cnt - eval_cnt),
+            "hits": hits_cnt,
+            "false_alarms": fa_cnt,
+            "hit_rate_pct": stats.get("hit_rate_pct") if stats else (round((hits_cnt / eval_cnt) * 100.0, 1) if eval_cnt else None),
+            "false_alarm_rate_pct": stats.get("false_alarm_rate_pct") if stats else (round((fa_cnt / eval_cnt) * 100.0, 1) if eval_cnt else None),
+            "avg_vs_spy_5d_pct": stats.get("avg_vs_spy_5d_pct"),
+            "hit_avg_strength": _avg_snap(hits_list, "strength_score"),
+            "false_alarm_avg_strength": _avg_snap(fa_list, "strength_score"),
+            "hit_avg_rvol_5d": _avg_snap(hits_list, "rvol_5d"),
+            "false_alarm_avg_rvol_5d": _avg_snap(fa_list, "rvol_5d"),
+        }
+
+    overall_hit = round((total_hits / total_eval) * 100.0, 1) if total_eval else None
+    total_logged = sum(logged_by_sig.values())
+    return {
+        "total_logged": total_logged,
+        "evaluated_count": total_eval,
+        "pending_count": max(0, total_logged - total_eval),
+        "hit_rate_pct": overall_hit,
+        "false_alarm_rate_pct": round(100.0 - overall_hit, 1) if overall_hit is not None else None,
+        "avg_vs_spy_5d_pct": round(sum(vs_spy_vals) / len(vs_spy_vals), 2) if vs_spy_vals else None,
+        "by_signal": by_signal,
+        "recent_entries": eval_entries[-10:],
     }

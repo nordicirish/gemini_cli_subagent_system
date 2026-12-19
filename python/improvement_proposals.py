@@ -34,6 +34,7 @@ except ImportError:
 KIND_LESSON = "lesson"
 KIND_RULE = "rule"
 KIND_TARGET = "target"
+KIND_ROTATION_TUNING = "rotation_tuning"
 STATUS_PENDING = "pending"
 STATUS_APPLIED = "applied"
 STATUS_DISCARDED = "discarded"
@@ -45,11 +46,15 @@ NEW_RULES_HEADING = "## Execution Protocols"
 MAX_TEXT_CHARS = 2000
 MAX_RULE_CHARS = 8000
 MAX_STORED_RECORDS = 200
+MAX_ROTATION_TUNE_PER_TURN = 2
 DEFAULT_STORE_PATH = os.path.join("context", "improvement_proposals.json")
 DEFAULT_RULES_PATH = os.path.join("gem_trading_rules", "rules.md")
 REWRITE_PROMPT_PATH = os.path.join("prompts", "rule_rewrite_prompt.txt")
 
 _RULE_ID_RE = re.compile(r"^(?:MANDATE|ENH|L)[-_ ]?[A-Z0-9_]+$|^[A-Z][A-Z0-9_\-]{2,40}$")
+_ROT_RECO_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s.*actionable recommendations?", re.IGNORECASE)
+_ROT_SECTION_END_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s|---+\s*$|<details)")
+_ROT_PAIR_RE = re.compile(r"^([a-z][a-z0-9_]{2,48})\s*=\s*(-?\d+(?:\.\d+)?)$")
 
 
 class ImprovementNotFoundError(KeyError):
@@ -133,6 +138,95 @@ def extract_rule_proposals(response_text: str) -> List[Dict[str, str]]:
         parsed = parse_rule_proposal_line(line)
         if parsed:
             found.append(parsed)
+    return found
+
+
+def _load_sector_rotation_module():
+    try:
+        import sector_rotation
+        return sector_rotation
+    except ImportError:
+        from python import sector_rotation
+        return sector_rotation
+
+
+def parse_rotation_tune_line(line_text: str) -> Optional[Dict[str, Any]]:
+    """Parses '[ROTATION_TUNE] key=val[, key2=val2] — summary. Justification: ...' fail-closed."""
+    text = str(line_text or "").replace("**", "").replace("`", "").strip()
+    text = re.sub(r"^\s*(?:[*\-+]|\d+[.)])\s+", "", text)
+    m = re.match(r"^\[?ROTATION_TUNE\]?[\s:]*", text, re.IGNORECASE)
+    if not m:
+        return None
+    body = text[m.end():].strip()
+    if not body:
+        return None
+
+    justification = ""
+    jm = re.search(r"\b(?:Justification|Evidence)\s*:\s*", body, re.IGNORECASE)
+    if jm:
+        justification = body[jm.end():].strip()
+        body = body[:jm.start()].strip().rstrip(".;,— -")
+
+    sep = re.search(r"\s+[—–]\s+|\s+--\s+|\s+-\s+", body)
+    if sep:
+        assign_part = body[:sep.start()].strip()
+        summary_text = body[sep.end():].strip().strip('"“”').strip()
+    else:
+        assign_part = body
+        summary_text = ""
+
+    raw_pairs: Dict[str, str] = {}
+    tokens = [tok.strip() for tok in assign_part.split(",")]
+    if not tokens or any(not tok for tok in tokens):
+        return None
+    for tok in tokens:
+        pm = _ROT_PAIR_RE.match(tok)
+        if not pm:
+            return None
+        key = pm.group(1)
+        if key in raw_pairs:
+            return None
+        raw_pairs[key] = pm.group(2)
+    if not raw_pairs:
+        return None
+
+    try:
+        validated = _load_sector_rotation_module().validate_threshold_updates(raw_pairs)
+    except ValueError:
+        return None
+
+    if not summary_text:
+        summary_text = "Update sector rotation thresholds: " + ", ".join(f"{k}={v}" for k, v in validated.items())
+    return {"changes": validated, "text": summary_text, "justification": justification}
+
+
+def extract_rotation_tune_proposals(response_text: str) -> List[Dict[str, Any]]:
+    """Extracts up to MAX_ROTATION_TUNE_PER_TURN valid [ROTATION_TUNE] bullets from Actionable Recommendations."""
+    found: List[Dict[str, Any]] = []
+    in_section = False
+    in_fence = False
+    for line in str(response_text or "").splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if _ROT_RECO_HEADING_RE.match(line):
+            in_section = True
+            continue
+        if not in_section:
+            continue
+        if _ROT_SECTION_END_RE.match(line):
+            in_section = False
+            continue
+        if "ROTATION_TUNE" not in line.upper():
+            continue
+        parsed = parse_rotation_tune_line(line)
+        if parsed:
+            found.append(parsed)
+            if len(found) >= MAX_ROTATION_TUNE_PER_TURN:
+                break
     return found
 
 
@@ -373,6 +467,59 @@ class ImprovementProposalStore:
         rec = self._base_record(KIND_TARGET, text, "the daily target check", None)
         return self._stage({**rec, "ticker": ticker, "scale": scale})
 
+    def stage_rotation_tuning(
+        self,
+        changes: Dict[str, Any],
+        text: str,
+        justification: str = "",
+        source: str = "Review Engine",
+        turn_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Stages validated sector-rotation threshold updates as an owner-approval card."""
+        sr = _load_sector_rotation_module()
+        try:
+            validated = sr.validate_threshold_updates(changes)
+        except ValueError as exc:
+            raise ImprovementValidationError(str(exc)) from exc
+        current = sr.get_thresholds()
+        effective = {k: v for k, v in validated.items() if str(current.get(k)) != str(v)}
+        if not effective:
+            raise ImprovementValidationError("Proposed thresholds already match active settings.")
+        prev_vals = {k: current.get(k) for k in effective}
+        key_set = set(effective.keys())
+
+        def _fn(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+            for existing in items:
+                if existing.get("status") == STATUS_PENDING and existing.get("kind") == KIND_ROTATION_TUNING:
+                    if existing.get("changes") == effective:
+                        return dict(existing)
+                    if set((existing.get("changes") or {}).keys()) & key_set:
+                        existing["status"] = "superseded"
+                        existing["resolved_at"] = _utc_now_iso()
+            rec = self._base_record(KIND_ROTATION_TUNING, text, source, turn_id)
+            rec["changes"] = dict(effective)
+            rec["previous_values"] = prev_vals
+            rec["justification"] = str(justification or "").strip()[:MAX_TEXT_CHARS]
+            items.append(rec)
+            return dict(rec)
+
+        return self._mutate(_fn)
+
+    def discard_pending_rotation_tuning(self, reason: str = "superseded") -> int:
+        """Marks all pending sector-rotation tuning proposals as resolved (e.g. after owner reset)."""
+        now_iso = _utc_now_iso()
+
+        def _fn(items: List[Dict[str, Any]]) -> int:
+            count = 0
+            for existing in items:
+                if existing.get("status") == STATUS_PENDING and existing.get("kind") == KIND_ROTATION_TUNING:
+                    existing["status"] = reason
+                    existing["resolved_at"] = now_iso
+                    count += 1
+            return count
+
+        return int(self._mutate(_fn) or 0)
+
     # --- queries ---------------------------------------------------------------------
 
     def get(self, proposal_id: str) -> Dict[str, Any]:
@@ -428,6 +575,18 @@ class ImprovementProposalStore:
             elif record["kind"] == KIND_TARGET:
                 target_tuner.set_scale(record["ticker"], record["scale"])
                 extra = {}
+            elif record["kind"] == KIND_ROTATION_TUNING:
+                sr = _load_sector_rotation_module()
+                changes = record.get("changes") or {}
+                prev_expected = record.get("previous_values") if isinstance(record.get("previous_values"), dict) else {}
+                current_active = sr.get_thresholds()
+                for k in changes:
+                    if k in prev_expected and str(current_active.get(k)) != str(prev_expected.get(k)):
+                        raise ImprovementStateError(
+                            f"Sector rotation threshold '{k}' changed since this proposal was written. Run Review Log again."
+                        )
+                meta = sr.update_thresholds(changes, source="owner_approved_review")
+                extra = {"applied_changes": dict(changes), "active_thresholds": meta["active"]}
             else:
                 raise ImprovementValidationError(f"Unknown proposal kind: {record.get('kind')}")
             return self._resolve(proposal_id, STATUS_APPLIED, extra)

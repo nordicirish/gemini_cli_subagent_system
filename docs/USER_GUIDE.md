@@ -14,7 +14,7 @@ The dashboard has five views. Switch with the tabs under the header or press **`
 |---|---|
 | **Today** (`1`) | Market overview cards, your portfolio summary, **Today's Brief**, and the live stock table |
 | **Portfolio** (`2`) | Positions with value & P&L, holdings/cash editor, watchlist, portfolio health & trim plan |
-| **Opportunities** (`3`) | Stock Finder (500+ stocks) and Sector Themes |
+| **Opportunities** (`3`) | **Sector rotation & early warning** (with 5D alert hit-rate & tunable thresholds), Stock Finder (500+ stocks), and Sector Themes |
 | **Alerts** (`4`) | Every active alert, your price/indicator triggers, and automatic trigger tuning |
 | **Research** (`5`) | Google Colab cloud research and strategy evidence |
 
