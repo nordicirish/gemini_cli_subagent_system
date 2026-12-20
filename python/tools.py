@@ -487,7 +487,7 @@ WEB_SEARCH_QUERY_MAX_CHARS = 300
 # Search results are untrusted web text handed back to the Council: capped to keep them a summary.
 WEB_SEARCH_RESULT_MAX_CHARS = 8000
 # New (uncached) searches one Council turn may start, so a misled model cannot leak small facts over many queries.
-WEB_SEARCH_MAX_PER_TURN = 12
+WEB_SEARCH_MAX_PER_TURN = 20  # a full News Scan needs ~13-15 (live run 2026-12-21)
 _WEB_SEARCH_TURN_KEY = "_web_searches_started"
 
 
