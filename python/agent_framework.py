@@ -1328,6 +1328,92 @@ def describe_data_packet(packet: Any) -> Dict[str, int]:
     return sizes
 
 
+# Optional DATA_PACKET sections removed WHOLE, in this order (Owner decision 2026-12-20), when a prompt would
+# exceed the stdin cap: the packet is never cut mid-JSON while one of these can go instead. Prices, positions,
+# SSoT, the rest of precomputed_analytics and the rules are never shed here.
+DATA_PACKET_SHED_ORDER: Tuple[str, ...] = (
+    "precomputed_analytics.colab_sec_nlp",
+    "precomputed_analytics.colab_vol_surface",
+    "trade_lessons",  # oldest lesson first, one at a time
+    "intraday_1m_structure",
+)
+DATA_PACKET_OMITTED_NOTE = (
+    "These DATA_PACKET sections were left out so the packet fits the model's input limit. They are absent, "
+    "not empty or neutral: do not infer values for them; fetch them with a tool if the analysis needs them."
+)
+_DATA_PACKET_END = "\n```\n[END_DATA_PACKET]"
+_packet_shed_lock = threading.Lock()
+_packet_shed_events: List[Dict[str, Any]] = []
+
+
+def drain_data_packet_shed_events() -> List[Dict[str, Any]]:
+    """Returns and clears the record of DATA_PACKET sections shed since the last call (for the chat notice)."""
+    with _packet_shed_lock:
+        events = list(_packet_shed_events)
+        _packet_shed_events.clear()
+    return events
+
+
+def _record_packet_shed(omitted: List[str], fitted: bool) -> None:
+    with _packet_shed_lock:
+        _packet_shed_events.append({"omitted_sections": list(omitted), "fitted": fitted})
+        del _packet_shed_events[:-20]
+
+
+def _shed_data_packet_sections(prompt: str, fits: Callable[[str], bool]) -> Tuple[str, List[str]]:
+    """
+    Removes whole optional DATA_PACKET sections (DATA_PACKET_SHED_ORDER) from the current request's packet
+    until fits(prompt) is true, and names them in a leading `_omitted_sections` entry so the model knows.
+    Returns (prompt, omitted); the prompt is unchanged when there is no parseable packet or nothing to shed.
+    """
+    end = prompt.rfind(_DATA_PACKET_END)
+    start = prompt.rfind("```json\n", 0, end) if end != -1 else -1
+    if start == -1:
+        return prompt, []
+    try:
+        packet = json.loads(prompt[start + len("```json\n"):end])
+    except (ValueError, RecursionError):
+        return prompt, []
+    if not isinstance(packet, dict):
+        return prompt, []
+
+    omitted: List[str] = []
+    lessons_total = len(packet["trade_lessons"]) if isinstance(packet.get("trade_lessons"), list) else 0
+
+    def _labels() -> List[str]:
+        dropped = lessons_total - len(packet.get("trade_lessons") or []) if lessons_total else 0
+        return [f"trade_lessons (oldest {dropped} of {lessons_total})" if x == "trade_lessons" else x for x in omitted]
+
+    def _render() -> str:
+        body = {"_omitted_sections": {"sections": _labels(), "note": DATA_PACKET_OMITTED_NOTE}}
+        body.update((k, v) for k, v in packet.items() if k != "_omitted_sections")
+        rendered = json.dumps(body, separators=(",", ":"), default=str)
+        return prompt[:start] + "```json\n" + rendered + prompt[end:]
+
+    candidate = prompt
+    for path in DATA_PACKET_SHED_ORDER:
+        if path == "trade_lessons":
+            lessons = packet.get("trade_lessons")
+            while isinstance(lessons, list) and lessons:
+                lessons.pop(0)
+                if "trade_lessons" not in omitted:
+                    omitted.append("trade_lessons")
+                candidate = _render()
+                if fits(candidate):
+                    return candidate, _labels()
+            continue
+        parent_key, _, child_key = path.partition(".")
+        holder = packet.get(parent_key) if child_key else packet
+        key = child_key or parent_key
+        if isinstance(holder, dict) and key in holder:
+            del holder[key]
+            omitted.append(path)
+            candidate = _render()
+            if fits(candidate):
+                return candidate, _labels()
+    return candidate, _labels()
+
+
 def _build_bounded_prompt(
     analytical_output_instruction: str,
     system_instruction: str,
@@ -1368,6 +1454,26 @@ def _build_bounded_prompt_unlogged(
 
     if len(full_prompt.encode("utf-8")) <= max_bytes:
         return full_prompt
+
+    # Over the cap: shed whole optional DATA_PACKET sections first, so the packet is never cut mid-JSON
+    # while something optional can go instead; the clipping below is the last resort.
+    overflow = len(full_prompt.encode("utf-8")) - max_bytes
+    prompt_target = len(prompt.encode("utf-8")) - overflow
+    shed_prompt, omitted = _shed_data_packet_sections(prompt, lambda p: len(p.encode("utf-8")) <= prompt_target)
+    if omitted:
+        fitted = len(shed_prompt.encode("utf-8")) <= prompt_target
+        _record_packet_shed(omitted, fitted)
+        llm_logger.error(
+            "[PromptBudget] DATA_PACKET over the %d-byte stdin cap: omitted whole sections %s (%s).",
+            max_bytes, ", ".join(omitted), "now fits" if fitted else "still over, clipping follows",
+        )
+        prompt = shed_prompt
+        full_prompt = (
+            f"{analytical_output_instruction}\n\nSystem Instructions:\n{system_instruction}\n\nTask / User Prompt:\n{prompt}\n"
+            if system_instruction else f"{analytical_output_instruction}\n\nTask / User Prompt:\n{prompt}\n"
+        )
+        if len(full_prompt.encode("utf-8")) <= max_bytes:
+            return full_prompt
 
     # If no system instruction, still strictly enforce max_bytes while preserving [USER_QUERY] tail.
     if not system_instruction:

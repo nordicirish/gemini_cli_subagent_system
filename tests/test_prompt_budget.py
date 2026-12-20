@@ -103,6 +103,120 @@ class TestS3CoreRulesReservation(unittest.TestCase):
         self.assertEqual(b["rules_mode"], "compacted")
 
 
+def _packet_prompt(packet, query="[USER_QUERY]: review my portfolio"):
+    return ("\n[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n```json\n" + json.dumps(packet, separators=(",", ":"))
+            + "\n```\n[END_DATA_PACKET]\n" + query)
+
+
+def _packet_of(prompt):
+    end = prompt.rfind("\n```\n[END_DATA_PACKET]")
+    start = prompt.rfind("```json\n", 0, end)
+    return json.loads(prompt[start + len("```json\n"):end])
+
+
+class TestDataPacketShedding(unittest.TestCase):
+    """Over the stdin cap, whole optional DATA_PACKET sections go (in a fixed order) before any mid-JSON clip."""
+
+    def setUp(self):
+        af.drain_data_packet_shed_events()
+        self.si = _sys_instruction()
+        self.packet = {
+            "market_status": "OPEN",
+            "tickers": [{"ticker": f"T{i}", "price": 100.25 + i, "rsi": 51.5} for i in range(40)],
+            "ssot": {"cash": "1000.00"},
+            "precomputed_analytics": {
+                "positions": [{"ticker": f"T{i}", "risk": "ok"} for i in range(10)],
+                "colab_sec_nlp": {"blob": "S" * 3_000},
+                "colab_vol_surface": {"blob": "V" * 2_000},
+                "regime": {"label": "RISK_ON"},
+            },
+            "trade_lessons": [{"id": i, "lesson": "L" * 400} for i in range(5)],
+            "decision_log": [{"id": 1}],
+        }
+        self.prompt = _packet_prompt(self.packet)
+        self.full = len(af._build_bounded_prompt_unlogged(AOI, self.si, self.prompt, 10**9).encode("utf-8"))
+
+    def _build(self, max_bytes):
+        with patch.object(af.llm_logger, "error") as err:
+            final = af._build_bounded_prompt_unlogged(AOI, self.si, self.prompt, max_bytes)
+        return final, err
+
+    def test_fits_untouched_when_under_cap(self):
+        final, err = self._build(self.full)
+        self.assertNotIn("_omitted_sections", final)
+        self.assertEqual(af.drain_data_packet_shed_events(), [])
+        err.assert_not_called()
+
+    def test_drops_first_section_whole_and_says_so(self):
+        final, err = self._build(self.full - 1_000)
+        self.assertLessEqual(len(final.encode("utf-8")), self.full - 1_000)
+        packet = _packet_of(final)  # still valid JSON: nothing cut mid-packet
+        self.assertEqual(packet["_omitted_sections"]["sections"], ["precomputed_analytics.colab_sec_nlp"])
+        self.assertIn("absent", packet["_omitted_sections"]["note"])
+        self.assertEqual(list(packet)[0], "_omitted_sections")
+        self.assertNotIn("colab_sec_nlp", packet["precomputed_analytics"])
+        for key in ("tickers", "ssot", "decision_log", "trade_lessons", "market_status"):
+            self.assertEqual(packet[key], self.packet[key])
+        self.assertEqual(packet["precomputed_analytics"]["colab_vol_surface"], self.packet["precomputed_analytics"]["colab_vol_surface"])
+        self.assertNotIn("TRUNCATED", final)
+        self.assertIn(self.si.split(af._KB_MARKER)[1].strip()[:3000], final)  # rules kept whole
+        self.assertTrue(final.rstrip().endswith("[USER_QUERY]: review my portfolio"))
+        self.assertEqual(af.drain_data_packet_shed_events(),
+                         [{"omitted_sections": ["precomputed_analytics.colab_sec_nlp"], "fitted": True}])
+        self.assertIn("omitted whole sections", err.call_args[0][0])
+
+    def test_sheds_in_order_and_drops_oldest_lessons_first(self):
+        final, _ = self._build(self.full - 6_000)
+        packet = _packet_of(final)
+        sections = packet["_omitted_sections"]["sections"]
+        self.assertEqual(sections[:2], ["precomputed_analytics.colab_sec_nlp", "precomputed_analytics.colab_vol_surface"])
+        self.assertRegex(sections[2], r"^trade_lessons \(oldest \d of 5\)$")
+        kept = [x["id"] for x in packet["trade_lessons"]]
+        self.assertTrue(kept and kept == list(range(5 - len(kept), 5)), kept)  # newest kept
+        self.assertEqual(packet["tickers"], self.packet["tickers"])
+        self.assertEqual(packet["precomputed_analytics"]["positions"], self.packet["precomputed_analytics"]["positions"])
+
+    def test_clipping_remains_last_resort_and_is_flagged(self):
+        final, _ = self._build(self.full - 20_000)
+        self.assertLessEqual(len(final.encode("utf-8")), self.full - 20_000)
+        events = af.drain_data_packet_shed_events()
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0]["fitted"])
+        self.assertEqual(events[0]["omitted_sections"],
+                         ["precomputed_analytics.colab_sec_nlp", "precomputed_analytics.colab_vol_surface",
+                          "trade_lessons (oldest 5 of 5)"])
+        self.assertTrue(final.rstrip().endswith("[USER_QUERY]: review my portfolio"))
+
+    def test_prompt_without_packet_is_left_to_clipping(self):
+        prompt = "no packet here " * 50
+        self.assertEqual(af._shed_data_packet_sections(prompt, lambda p: False), (prompt, []))
+        bad = "```json\n{not json\n```\n[END_DATA_PACKET]\nq"
+        self.assertEqual(af._shed_data_packet_sections(bad, lambda p: False), (bad, []))
+
+    def test_only_the_current_packet_is_shed(self):
+        old_block = "earlier ```json\n{\"x\":1}\n``` text\n"
+        prompt = old_block + _packet_prompt(self.packet)
+        out, omitted = af._shed_data_packet_sections(prompt, lambda p: '"colab_sec_nlp":{' not in p)
+        self.assertTrue(out.startswith(old_block))
+        self.assertEqual(omitted, ["precomputed_analytics.colab_sec_nlp"])
+
+
+class TestShedChatWarning(unittest.TestCase):
+    def test_warning_names_sections_and_keeps_model_warning(self):
+        import web_server
+        self.assertIsNone(web_server._data_packet_shed_warning([], None))
+        self.assertEqual(web_server._data_packet_shed_warning([], "model note"), "model note")
+        msg = web_server._data_packet_shed_warning(
+            [{"omitted_sections": ["precomputed_analytics.colab_sec_nlp"], "fitted": True},
+             {"omitted_sections": ["precomputed_analytics.colab_sec_nlp", "trade_lessons (oldest 2 of 10)"], "fitted": False}],
+            "model note",
+        )
+        self.assertIn("precomputed_analytics.colab_sec_nlp, trade_lessons (oldest 2 of 10)", msg)
+        self.assertEqual(msg.count("colab_sec_nlp"), 1)
+        self.assertIn("part of the remaining data was also cut", msg)
+        self.assertTrue(msg.endswith("model note"))
+
+
 class TestDescribeDataPacket(unittest.TestCase):
     def test_sizes_sections_and_analytics_subkeys(self):
         packet = {"tickers": [{"ticker": "SPY", "price": 600.5}], "precomputed_analytics": {"positions": [{"t": "A"}], "regime": {}}}

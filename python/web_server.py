@@ -410,6 +410,25 @@ def check_cancelled():
         active_evt = _active_turn_event
         return bool(cancel_event.is_set() or (active_evt is not None and active_evt.is_set()))
 
+def _data_packet_shed_warning(events: Any, base_warning: Optional[str] = None) -> Optional[str]:
+    """Chat notice naming the DATA_PACKET sections left out this turn to fit the model's input limit."""
+    sections: List[str] = []
+    clipped = False
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        for name in ev.get("omitted_sections") or []:
+            if str(name) not in sections:
+                sections.append(str(name))
+        clipped = clipped or not ev.get("fitted", True)
+    if not sections:
+        return base_warning
+    msg = f"Live data was too large for the model's input limit, so these sections were left out this turn: {', '.join(sections)}."
+    if clipped:
+        msg += " It was still too large, so part of the remaining data was also cut."
+    return f"{msg} {base_warning}" if base_warning else msg
+
+
 def load_data_packet_injection_prompt(data_packet_json: str) -> str:
     prompt_path = "prompts/data_packet_injection_prompt.txt"
     template = ""
@@ -1316,6 +1335,7 @@ def chat_endpoint(req: ChatRequest):
                 _active_turn_id = turn_id
                 _active_turn_event = turn_event
                 activated = True
+            agent_framework.drain_data_packet_shed_events()  # start this turn with a clean record
 
             # Tag proposals staged by agent update_ssot tool calls during this turn
             PROPOSAL_STORE.current_turn_id = turn_id
@@ -1603,7 +1623,8 @@ def chat_endpoint(req: ChatRequest):
 
             global active_model_warning
             active_model_warning = check_model_validity(ORCHESTRATOR_MODEL)
-            
+            turn_warning = _data_packet_shed_warning(agent_framework.drain_data_packet_shed_events(), active_model_warning)
+
             # Log diagnostics to console/queue
             usage_lock = getattr(framework, "_usage_lock", None)
             if usage_lock is not None:
@@ -1622,7 +1643,7 @@ def chat_endpoint(req: ChatRequest):
                 "model": ORCHESTRATOR_MODEL,
                 "active_model": ORCHESTRATOR_MODEL,
                 "fallback_occurred": fallback_occurred,
-                "warning": active_model_warning,
+                "warning": turn_warning,
                 "turn_id": turn_id,
                 "proposals": PROPOSAL_STORE.list(status="pending", turn_id=turn_id),
                 "improvement_proposals": IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id),
