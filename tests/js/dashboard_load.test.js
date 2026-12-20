@@ -3146,10 +3146,10 @@ async function main() {
         const vb = rrgSvg.getAttribute('viewBox').split(' ');
         assert.strictEqual(rrgSvg.getAttribute('width'), vb[2], 'svg width must equal viewBox width (no scaling)');
         assert.strictEqual(rrgSvg.getAttribute('height'), vb[3], 'svg height must equal viewBox height (no scaling)');
-        // Default view: short arrow per sector; full 10-session trail lives in a hidden .rrg-trail group
+        // Default view: dots only; the full 10-session trail lives in a hidden .rrg-trail group
         const energyG = rrgSvg.querySelector('g.rrg-series[data-rot-rrg-sector="Energy"]');
-        assert(energyG.querySelector('polyline.rrg-stub'), 'each sector draws a short direction stub');
-        assert(energyG.querySelector('polygon.rrg-arrow'), 'stub ends in an arrowhead');
+        assert.strictEqual(rrgSvg.querySelectorAll('.rrg-stub, .rrg-arrow').length, 0, 'no lines outside the hover/toggle trail');
+        assert.strictEqual(energyG.querySelectorAll(':scope > polyline').length, 0, 'tail polyline must sit inside .rrg-trail');
         assert(energyG.querySelector('g.rrg-trail polyline.rrg-tail'), 'full trail is kept for hover / toggle');
         const trailsToggle = doc.getElementById('sector-rotation-map-trails');
         const mapHost = doc.getElementById('sector-rotation-map');

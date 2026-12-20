@@ -3319,7 +3319,6 @@ function _rotNumOrNaN(v) {
     return Number(v);
 }
 
-const ROT_MAP_STUB_SESSIONS = 3; // default arrow: position N sessions ago -> now
 const ROT_MAP_TRAILS_KEY = 'gem_rot_map_trails';
 let _rotMapLastItems = [];
 let _rotMapRenderedWidth = 0;
@@ -3421,31 +3420,12 @@ function renderSectorRotationMap(items) {
         const dots = tail.slice(0, -1).map(([x, y], i) => `<circle class="rrg-tail-dot" cx="${f(sx(x))}" cy="${f(sy(y))}" r="1.6" style="opacity: ${(0.25 + (0.6 * i) / Math.max(1, tail.length - 1)).toFixed(2)};" />`).join('');
         const trail = (line || dots) ? `<g class="rrg-trail">${line}${dots}</g>` : '';
         const r = held ? 6 : 5;
-        // Short direction arrow: from ROT_MAP_STUB_SESSIONS sessions ago to now, arrowhead just outside the dot.
-        const stubPts = tail.slice(-(ROT_MAP_STUB_SESSIONS + 1)).map(([x, y]) => [sx(x), sy(y)]);
-        let stub = '';
-        if (stubPts.length > 1) {
-            const [ax, ay] = stubPts[0];
-            let [px, py] = stubPts[stubPts.length - 2];
-            if (Math.hypot(hx - px, hy - py) < 1) [px, py] = [ax, ay];
-            const len = Math.hypot(hx - px, hy - py);
-            stub = `<polyline class="rrg-stub" points="${stubPts.map(([x, y]) => `${f(x)},${f(y)}`).join(' ')}" />`;
-            if (len >= 1) {
-                const ux = (hx - px) / len;
-                const uy = (hy - py) / len;
-                const tipX = hx + ux * (r + 7);
-                const tipY = hy + uy * (r + 7);
-                const baseX = hx + ux * (r + 1);
-                const baseY = hy + uy * (r + 1);
-                stub += `<polygon class="rrg-arrow" points="${f(tipX)},${f(tipY)} ${f(baseX - uy * 4)},${f(baseY + ux * 4)} ${f(baseX + uy * 4)},${f(baseY - ux * 4)}" />`;
-            }
-        }
         const df = _rotDisplayFlow(item);
         const mom = _rotIntOrNull(item.momentum_scaled);
         const aria = _escAlertHtml(`${secRaw}: ${qm.label}, flow ${_fmtSignedInt(df.value)}, momentum ${_fmtSignedInt(mom)}${held ? ', held' : ''}. Click to find in table.`);
         const lp = labelPos.get(p);
         return `<g class="rrg-series ${qm.cls}${held ? ' is-held' : ''}" data-rot-rrg-sector="${sec}" tabindex="0" role="button" aria-label="${aria}">`
-            + `<title>${aria}</title>${trail}${stub}`
+            + `<title>${aria}</title>${trail}`
             + `<circle class="rrg-head" cx="${f(hx)}" cy="${f(hy)}" r="${r}" />`
             + (Math.abs(lp.y - (hy + 4)) > 0.5 ? `<line class="rrg-leader" x1="${f(hx)}" y1="${f(hy)}" x2="${f(lp.x)}" y2="${f(lp.y - 4)}" />` : '')
             + `<text class="rrg-label" x="${f(lp.x)}" y="${f(lp.y)}" text-anchor="${lp.anchor}">${label}</text></g>`;

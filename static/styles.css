@@ -5623,18 +5623,6 @@ th[aria-sort="descending"] .rot-sort-arrow::after {
 .rrg-series:focus-visible .rrg-trail,
 .rot-map-wrap.show-trails .rrg-trail { display: inline; }
 .rrg-chart:has(.rrg-series:hover, .rrg-series:focus-visible) .rrg-series:not(:hover):not(:focus-visible) { opacity: 0.25; }
-.rrg-stub { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
-.rot-map-wrap.show-trails .rrg-stub { opacity: 0; }
-.rrg-series.rrg-leading .rrg-stub { stroke: #56d364; }
-.rrg-series.rrg-weakening .rrg-stub { stroke: #e3b341; }
-.rrg-series.rrg-lagging .rrg-stub { stroke: #ff7b72; }
-.rrg-series.rrg-improving .rrg-stub { stroke: #79c0ff; }
-.rrg-series.rrg-neutral .rrg-stub { stroke: #8b949e; }
-.rrg-series.rrg-leading .rrg-arrow { fill: #56d364; }
-.rrg-series.rrg-weakening .rrg-arrow { fill: #e3b341; }
-.rrg-series.rrg-lagging .rrg-arrow { fill: #ff7b72; }
-.rrg-series.rrg-improving .rrg-arrow { fill: #79c0ff; }
-.rrg-series.rrg-neutral .rrg-arrow { fill: #8b949e; }
 .rrg-quad { stroke: none; }
 .rrg-quad.rrg-leading { fill: rgba(63, 185, 80, 0.07); }
 .rrg-quad.rrg-weakening { fill: rgba(210, 153, 34, 0.07); }
