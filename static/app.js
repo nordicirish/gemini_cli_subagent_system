@@ -3319,6 +3319,7 @@ function _rotNumOrNaN(v) {
     return Number(v);
 }
 
+const ROT_MAP_ARROW_SESSIONS = 3; // arrowhead points along the net move over the last N sessions
 const ROT_MAP_TRAILS_KEY = 'gem_rot_map_trails';
 let _rotMapLastItems = [];
 let _rotMapRenderedWidth = 0;
@@ -3380,29 +3381,77 @@ function renderSectorRotationMap(items) {
         + `<text class="rrg-tick" x="${pad.l - 4}" y="${H - pad.b}" text-anchor="end">${(100 - spanY).toFixed(1)}</text>`
         + `<text class="rrg-tick" transform="translate(12 ${f(cy)}) rotate(-90)" text-anchor="middle">Momentum</text>`;
 
-    // Greedy label placement: nudge a label down/up in 13px steps while it overlaps an already placed one.
+    // Per-sector geometry: dot radius and a direction arrowhead (net move over ROT_MAP_ARROW_SESSIONS).
+    pts.forEach((p) => {
+        const head = p.tail[p.tail.length - 1];
+        p.hx = sx(head[0]);
+        p.hy = sy(head[1]);
+        p.r = Array.isArray(p.item.held_tickers) && p.item.held_tickers.length > 0 ? 6 : 5;
+        p.arrow = null;
+        const from = p.tail[Math.max(0, p.tail.length - 1 - ROT_MAP_ARROW_SESSIONS)];
+        const dx = p.hx - sx(from[0]);
+        const dy = p.hy - sy(from[1]);
+        const len = Math.hypot(dx, dy);
+        if (p.tail.length > 1 && len >= 1) {
+            const ux = dx / len;
+            const uy = dy / len;
+            const tip = [p.hx + ux * (p.r + 8), p.hy + uy * (p.r + 8)];
+            const base = [p.hx + ux * (p.r + 2), p.hy + uy * (p.r + 2)];
+            p.arrow = { ux, uy, tip, base, mid: [(tip[0] + base[0]) / 2, (tip[1] + base[1]) / 2] };
+        }
+    });
+
+    // Label placement: try spots around each dot (right, left, above, below, diagonals), then nudged spots
+    // with a leader line; reject any spot that overlaps a placed label, any dot or arrowhead, a quadrant
+    // title, or the plot edge. Most crowded sectors are placed first.
+    const LH = 13;
+    const boxOf = (x, y, w, anchor) => ({ x0: anchor === 'end' ? x - w : x, x1: anchor === 'end' ? x : x + w, y0: y - 10, y1: y + 3 });
+    const overlap = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    const obstacles = [];
+    pts.forEach((p) => {
+        obstacles.push({ x0: p.hx - p.r - 1, x1: p.hx + p.r + 1, y0: p.hy - p.r - 1, y1: p.hy + p.r + 1 });
+        if (p.arrow) {
+            const [mx, my] = p.arrow.mid;
+            obstacles.push({ x0: mx - 5, x1: mx + 5, y0: my - 5, y1: my + 5 });
+        }
+    });
+    quads.forEach((q) => obstacles.push(boxOf(q.lx, q.ly, q.label.length * 8 + 4, q.anchor)));
     const placed = [];
     const labelPos = new Map();
+    const crowd = (p) => pts.filter((o) => o !== p && Math.hypot(o.hx - p.hx, o.hy - p.hy) < 60).length;
     [...pts]
-        .sort((a, b) => sy(a.tail[a.tail.length - 1][1]) - sy(b.tail[b.tail.length - 1][1]))
+        .sort((a, b) => crowd(b) - crowd(a) || a.hy - b.hy)
         .forEach((p) => {
-            const head = p.tail[p.tail.length - 1];
-            const hx = sx(head[0]);
-            const hy = sy(head[1]);
             const text = String(p.item.short_label || p.item.etf || p.item.sector || '');
             const w = text.length * 7 + 4;
-            const right = hx <= W - pad.r - 90;
-            const x0 = right ? hx + 8 : hx - 8 - w;
-            let y = hy + 4;
-            const hits = (yy) => placed.some((b) => x0 < b.x1 && x0 + w > b.x0 && Math.abs(yy - b.y) < 13);
-            for (let i = 1; i <= 6 && hits(y); i += 1) {
-                const down = hy + 4 + 13 * i;
-                const up = hy + 4 - 13 * i;
-                if (!hits(down) && down < H - pad.b) { y = down; break; }
-                if (!hits(up) && up > pad.t + 10) { y = up; break; }
+            const { hx, hy, r } = p;
+            const side = r + 4;
+            const cands = [
+                { x: hx + side, y: hy + 4, anchor: 'start' },
+                { x: hx - side, y: hy + 4, anchor: 'end' },
+                { x: hx + 2, y: hy - r - 4, anchor: 'start' },
+                { x: hx + 2, y: hy + r + 13, anchor: 'start' },
+                { x: hx - 2, y: hy - r - 4, anchor: 'end' },
+                { x: hx - 2, y: hy + r + 13, anchor: 'end' },
+            ];
+            for (let i = 2; i <= 6; i += 1) {
+                ['start', 'end'].forEach((anchor) => {
+                    const x = anchor === 'start' ? hx + side + 4 : hx - side - 4;
+                    cands.push({ x, y: hy + 4 + LH * i, anchor, leader: true });
+                    cands.push({ x, y: hy + 4 - LH * i, anchor, leader: true });
+                });
             }
-            placed.push({ x0, x1: x0 + w, y });
-            labelPos.set(p, { x: right ? hx + 8 : hx - 8, y, anchor: right ? 'start' : 'end' });
+            const fits = (c) => {
+                const b = boxOf(c.x, c.y, w, c.anchor);
+                if (b.x0 < pad.l + 2 || b.x1 > W - pad.r - 2 || b.y0 < pad.t || b.y1 > H - pad.b) return false;
+                return !placed.some((o) => overlap(b, o)) && !obstacles.some((o) => overlap(b, o));
+            };
+            const pick = cands.find(fits) || cands.find((c) => {
+                const b = boxOf(c.x, c.y, w, c.anchor);
+                return b.x0 >= pad.l + 2 && b.x1 <= W - pad.r - 2 && !placed.some((o) => overlap(b, o));
+            }) || cands[0];
+            placed.push(boxOf(pick.x, pick.y, w, pick.anchor));
+            labelPos.set(p, pick);
         });
 
     const series = pts.map((p) => {
@@ -3413,21 +3462,19 @@ function renderSectorRotationMap(items) {
         const sec = _escAlertHtml(secRaw);
         const label = _escAlertHtml(String(item.short_label || item.etf || secRaw));
         const held = Array.isArray(item.held_tickers) && item.held_tickers.length > 0;
-        const head = tail[tail.length - 1];
-        const hx = sx(head[0]);
-        const hy = sy(head[1]);
+        const { hx, hy, r, arrow } = p;
         const line = tail.length > 1 ? `<polyline class="rrg-tail" points="${tail.map(([x, y]) => `${f(sx(x))},${f(sy(y))}`).join(' ')}" />` : '';
         const dots = tail.slice(0, -1).map(([x, y], i) => `<circle class="rrg-tail-dot" cx="${f(sx(x))}" cy="${f(sy(y))}" r="1.6" style="opacity: ${(0.25 + (0.6 * i) / Math.max(1, tail.length - 1)).toFixed(2)};" />`).join('');
         const trail = (line || dots) ? `<g class="rrg-trail">${line}${dots}</g>` : '';
-        const r = held ? 6 : 5;
         const df = _rotDisplayFlow(item);
         const mom = _rotIntOrNull(item.momentum_scaled);
         const aria = _escAlertHtml(`${secRaw}: ${qm.label}, flow ${_fmtSignedInt(df.value)}, momentum ${_fmtSignedInt(mom)}${held ? ', held' : ''}. Click to find in table.`);
         const lp = labelPos.get(p);
         return `<g class="rrg-series ${qm.cls}${held ? ' is-held' : ''}" data-rot-rrg-sector="${sec}" tabindex="0" role="button" aria-label="${aria}">`
             + `<title>${aria}</title>${trail}`
+            + (arrow ? `<polygon class="rrg-arrow" points="${f(arrow.tip[0])},${f(arrow.tip[1])} ${f(arrow.base[0] - arrow.uy * 4)},${f(arrow.base[1] + arrow.ux * 4)} ${f(arrow.base[0] + arrow.uy * 4)},${f(arrow.base[1] - arrow.ux * 4)}" />` : '')
             + `<circle class="rrg-head" cx="${f(hx)}" cy="${f(hy)}" r="${r}" />`
-            + (Math.abs(lp.y - (hy + 4)) > 0.5 ? `<line class="rrg-leader" x1="${f(hx)}" y1="${f(hy)}" x2="${f(lp.x)}" y2="${f(lp.y - 4)}" />` : '')
+            + (lp.leader ? `<line class="rrg-leader" x1="${f(hx)}" y1="${f(hy)}" x2="${f(lp.anchor === 'start' ? lp.x - 2 : lp.x + 2)}" y2="${f(lp.y - 4)}" />` : '')
             + `<text class="rrg-label" x="${f(lp.x)}" y="${f(lp.y)}" text-anchor="${lp.anchor}">${label}</text></g>`;
     }).join('');
 

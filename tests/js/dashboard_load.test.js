@@ -3146,10 +3146,20 @@ async function main() {
         const vb = rrgSvg.getAttribute('viewBox').split(' ');
         assert.strictEqual(rrgSvg.getAttribute('width'), vb[2], 'svg width must equal viewBox width (no scaling)');
         assert.strictEqual(rrgSvg.getAttribute('height'), vb[3], 'svg height must equal viewBox height (no scaling)');
-        // Default view: dots only; the full 10-session trail lives in a hidden .rrg-trail group
+        // Default view: dot + direction arrowhead, no lines; the full 10-session trail lives in a hidden .rrg-trail group
         const energyG = rrgSvg.querySelector('g.rrg-series[data-rot-rrg-sector="Energy"]');
-        assert.strictEqual(rrgSvg.querySelectorAll('.rrg-stub, .rrg-arrow').length, 0, 'no lines outside the hover/toggle trail');
+        assert(energyG.querySelector(':scope > polygon.rrg-arrow'), 'each moving sector shows a direction arrowhead');
+        assert.strictEqual(rrgSvg.querySelectorAll('.rrg-stub').length, 0, 'no stub lines');
         assert.strictEqual(energyG.querySelectorAll(':scope > polyline').length, 0, 'tail polyline must sit inside .rrg-trail');
+        // Labels never overlap each other
+        const lbox = [...rrgSvg.querySelectorAll('text.rrg-label')].map((t) => {
+            const x = Number(t.getAttribute('x')); const y = Number(t.getAttribute('y'));
+            const w = t.textContent.length * 7 + 4;
+            return { x0: t.getAttribute('text-anchor') === 'end' ? x - w : x, x1: t.getAttribute('text-anchor') === 'end' ? x : x + w, y0: y - 10, y1: y + 3 };
+        });
+        lbox.forEach((a, i) => lbox.slice(i + 1).forEach((b) => {
+            assert(!(a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0), 'map labels must not overlap');
+        }));
         assert(energyG.querySelector('g.rrg-trail polyline.rrg-tail'), 'full trail is kept for hover / toggle');
         const trailsToggle = doc.getElementById('sector-rotation-map-trails');
         const mapHost = doc.getElementById('sector-rotation-map');
