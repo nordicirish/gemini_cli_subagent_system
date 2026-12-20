@@ -3320,6 +3320,8 @@ function _rotNumOrNaN(v) {
 }
 
 const ROT_MAP_ARROW_SESSIONS = 3; // arrowhead points along the net move over the last N sessions
+const ROT_MAP_ARROW_LEN = 11; // arrowhead length (px)
+const ROT_MAP_ARROW_HALF = 6; // arrowhead half-width (px)
 const ROT_MAP_TRAILS_KEY = 'gem_rot_map_trails';
 let _rotMapLastItems = [];
 let _rotMapRenderedWidth = 0;
@@ -3395,7 +3397,7 @@ function renderSectorRotationMap(items) {
         if (p.tail.length > 1 && len >= 1) {
             const ux = dx / len;
             const uy = dy / len;
-            const tip = [p.hx + ux * (p.r + 8), p.hy + uy * (p.r + 8)];
+            const tip = [p.hx + ux * (p.r + ROT_MAP_ARROW_LEN + 2), p.hy + uy * (p.r + ROT_MAP_ARROW_LEN + 2)];
             const base = [p.hx + ux * (p.r + 2), p.hy + uy * (p.r + 2)];
             p.arrow = { ux, uy, tip, base, mid: [(tip[0] + base[0]) / 2, (tip[1] + base[1]) / 2] };
         }
@@ -3412,7 +3414,8 @@ function renderSectorRotationMap(items) {
         obstacles.push({ x0: p.hx - p.r - 1, x1: p.hx + p.r + 1, y0: p.hy - p.r - 1, y1: p.hy + p.r + 1 });
         if (p.arrow) {
             const [mx, my] = p.arrow.mid;
-            obstacles.push({ x0: mx - 5, x1: mx + 5, y0: my - 5, y1: my + 5 });
+            const ah = ROT_MAP_ARROW_LEN / 2 + 1;
+            obstacles.push({ x0: mx - ah, x1: mx + ah, y0: my - ah, y1: my + ah });
         }
     });
     quads.forEach((q) => obstacles.push(boxOf(q.lx, q.ly, q.label.length * 8 + 4, q.anchor)));
@@ -3472,7 +3475,7 @@ function renderSectorRotationMap(items) {
         const lp = labelPos.get(p);
         return `<g class="rrg-series ${qm.cls}${held ? ' is-held' : ''}" data-rot-rrg-sector="${sec}" tabindex="0" role="button" aria-label="${aria}">`
             + `<title>${aria}</title>${trail}`
-            + (arrow ? `<polygon class="rrg-arrow" points="${f(arrow.tip[0])},${f(arrow.tip[1])} ${f(arrow.base[0] - arrow.uy * 4)},${f(arrow.base[1] + arrow.ux * 4)} ${f(arrow.base[0] + arrow.uy * 4)},${f(arrow.base[1] - arrow.ux * 4)}" />` : '')
+            + (arrow ? `<polygon class="rrg-arrow" points="${f(arrow.tip[0])},${f(arrow.tip[1])} ${f(arrow.base[0] - arrow.uy * ROT_MAP_ARROW_HALF)},${f(arrow.base[1] + arrow.ux * ROT_MAP_ARROW_HALF)} ${f(arrow.base[0] + arrow.uy * ROT_MAP_ARROW_HALF)},${f(arrow.base[1] - arrow.ux * ROT_MAP_ARROW_HALF)}" />` : '')
             + `<circle class="rrg-head" cx="${f(hx)}" cy="${f(hy)}" r="${r}" />`
             + (lp.leader ? `<line class="rrg-leader" x1="${f(hx)}" y1="${f(hy)}" x2="${f(lp.anchor === 'start' ? lp.x - 2 : lp.x + 2)}" y2="${f(lp.y - 4)}" />` : '')
             + `<text class="rrg-label" x="${f(lp.x)}" y="${f(lp.y)}" text-anchor="${lp.anchor}">${label}</text></g>`;

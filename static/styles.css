@@ -5631,6 +5631,7 @@ th[aria-sort="descending"] .rot-sort-arrow::after {
 .rrg-quad-label { font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.75; }
 .rrg-axis { stroke: rgba(255, 255, 255, 0.28); stroke-width: 1; stroke-dasharray: 3 3; }
 .rrg-tick { font-size: var(--text-xs); fill: var(--text-muted); }
+.rrg-arrow { stroke: var(--bg-secondary, #161b22); stroke-width: 1; stroke-linejoin: round; }
 .rrg-series.rrg-leading .rrg-arrow { fill: #56d364; }
 .rrg-series.rrg-weakening .rrg-arrow { fill: #e3b341; }
 .rrg-series.rrg-lagging .rrg-arrow { fill: #ff7b72; }
