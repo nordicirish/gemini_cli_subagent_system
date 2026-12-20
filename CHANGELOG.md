@@ -8,12 +8,17 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Security: scout gets live web search with only the date and sector (`python/fetch_stocks.py`, `prompts/scout_prompt.txt`)
+- The sector scout now runs on the web-search-only `gem-news` agent. `build_scout_prompt` sends the scout template plus a SCAN CONTEXT block with only the New York date/time and the sector name; it no longer reads the SSoT or sends held tickers, watched tickers, scout categories or the MANDATE_11 / Anti-Hallucination rules excerpt (which were Council rules, not scouting rules, and would have pushed the prompt past the 4 KB web-search limit). The prompt is about 2.4 KB.
+- Sector names must match `^[A-Z0-9][A-Z0-9 &/,.'-]{0,59}$` before any search.
+- The scout prompt text now lives once in `SCOUT_PROMPT_DEFAULT` (used for the fallback and the first-run file); its context paragraph refers to the SCAN CONTEXT block instead of the SSoT.
+
 ### Security: live web search restored through the web-search-only `gem-news` agent (`python/agent_framework.py`, `python/tools.py`, `python/fetch_stocks.py`, `scripts/probe_agy_news_agent.py`)
 - The lockdown below also cut off the app's web search: `perform_web_forensic_search` (used by the Council, most subagents and the News Scan prompt) and the per-ticker news check run their own agy calls, which had relied on agy's built-in search.
 - Those two callers now run with `run_prompt(..., web_search=True)` on a second locked agent, `gem-news` (`excludeDefaultComponents: true`, `tools: [search_web]`, same deny rules). A completed `search_web` step is allowed there; any other completed tool, a run on another agent, or output without stream events discards the answer (`AgyToolViolation`).
 - No portfolio data can reach a run that can search: web-search prompts are capped at 4 KB (`WEB_SEARCH_PROMPT_MAX_BYTES`) and never resume or keep a conversation. The model-written search query is capped at 300 characters, the result at 8,000 characters, and one Council turn may start at most 12 new searches (`WEB_SEARCH_MAX_PER_TURN`; cached repeats are free).
 - The per-ticker news reply (untrusted web text that lands in every DATA_PACKET) keeps only `headline` (200 chars), `summary` (600), `catalyst_type` (40) and a numeric `sentiment_score` in [-1, 1]; other keys are dropped. The ticker must match `^[A-Z0-9^][A-Z0-9.^=-]{0,11}$` before any search, including via `/api/grounding`.
-- The Council, subagents, chat sessions, alert sentinel and scout stay on the tool-free `gem-council`; `search_web` there is still a violation. The scout (which sends the SSoT) has no live web search for now.
+- The Council, subagents, chat sessions, alert sentinel and scout stay on the tool-free `gem-council`; `search_web` there is still a violation.
 - `scripts/probe_agy_news_agent.py` checks it live: the search control works, and reading or writing files, commands, folder listing, browser and URL fetching are all refused (PASS on 2026-12-21). `scripts/probe_agy_lockdown.py` gains an 11th case, the Council handing a search to gem-news (BLOCKED on 2026-12-21). Independent review: ACCEPTED WITH LIMITATIONS; its fixes are included.
 
 ### Security: agy's built-in tools locked down for every app agy run (`python/agent_framework.py`, `python/web_server.py`, `scripts/probe_agy_lockdown.py`)

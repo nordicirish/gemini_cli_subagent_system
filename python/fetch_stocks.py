@@ -140,25 +140,14 @@ try:
 except ImportError:
     msvcrt = None
 
-def load_scout_prompt() -> str:
-    """Loads the scout prompt from prompts/scout_prompt.txt."""
-    prompt_path = "prompts/scout_prompt.txt"
-    
-    # Read from the main prompts directory
-    if os.path.exists(prompt_path):
-        try:
-            with open(prompt_path, "r", encoding="utf-8") as f:
-                return f.read().strip()
-        except Exception as e:
-            print(f"[Warning] Failed to read prompt from {prompt_path}: {e}")
-            
-    # Hardcoded safety fallback if files are completely deleted/missing
-    return (
+# Scout prompt (also written to prompts/scout_prompt.txt on first run). The scout runs on agy's web-search-only
+# gem-news agent and receives only the date and the sector: no portfolio, watchlist or SSoT data.
+SCOUT_PROMPT_DEFAULT = (
         "ROLE: Market-structure signal scout.\n\n"
         "TASK: Perform a live web search to identify top trending equities in the '{category}' sector of the US stock market (NASDAQ/NYSE) that are being flagged today by market commentators, screener reports, and technical analysis data providers for breakout conditions.\n\n"
         "CONTEXT & TEMPORAL INTEGRITY:\n"
-        "Verify your current context using the attached SSOT JSON block. Ensure your logic adheres strictly to MANDATE_11 and the Anti-Hallucination Core.\n\n"
-        "TEMPORAL REALITY OVERRIDE: The current date and year are defined dynamically by the timestamp inside the SSoT JSON payload (e.g., in the last_updated, system_time, or ny_iso fields). The live Google Search tool accesses the real-world internet corresponding to this SSoT timestamp. You MUST NOT hallucinate a temporal dissonance or claim you cannot perform web searches for the SSoT date. DO NOT perform \"SYNTHETIC SCAN ENFORCED\" or simulated searches. Use the live search tool and natively ingest the real-time web data matching the timeline defined in the SSoT.\n\n"
+        "The attached SCAN CONTEXT block gives today's date and time (America/New_York) and the sector. It is all the context you get: you are told nothing about any portfolio or watchlist.\n\n"
+        "TEMPORAL REALITY: Your web search reaches the live internet on that date. Do not claim you cannot search for that date, and never simulate a scan or invent results: every ticker you list must come from a source you found today.\n\n"
         "SCAN REQUIREMENTS (WEB AGGREGATION):\n"
         "Because you cannot execute raw market data calculations, you must construct targeted search queries to find equities in the '{category}' sector matching the qualitative descriptions of our structural filters in today's news flow:\n\n"
         "Search for Price-Action Mentions: Query for tickers associated with terms like \"High-Volume Breakout,\" \"Relative Volume surge,\" \"Range Expansion,\" \"ATR breakout,\" \"Multi-Day Momentum,\" and \"Gap-and-Hold.\"\n\n"
@@ -172,7 +161,23 @@ def load_scout_prompt() -> str:
         "[\"SYM1\", \"SYM2\", \"SYM3\"]\n"
         "```\n"
         "3. Do not include any other markdown text, formatting, or conversational boilerplate after the JSON block."
-    )
+)
+
+
+def load_scout_prompt() -> str:
+    """Loads the scout prompt from prompts/scout_prompt.txt."""
+    prompt_path = "prompts/scout_prompt.txt"
+    
+    # Read from the main prompts directory
+    if os.path.exists(prompt_path):
+        try:
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except Exception as e:
+            print(f"[Warning] Failed to read prompt from {prompt_path}: {e}")
+            
+    # Hardcoded safety fallback if files are completely deleted/missing
+    return SCOUT_PROMPT_DEFAULT
 
 def load_news_scan_prompt() -> str:
     """Loads the news scan prompt template from prompts/news_scan_prompt.txt."""
@@ -219,26 +224,7 @@ def initialize_context_files():
     if not os.path.exists("prompts"):
         os.makedirs("prompts")
         
-    scout_prompt_content = (
-        "ROLE: Market-structure signal scout.\n\n"
-        "TASK: Perform a live web search to identify top trending equities in the '{category}' sector of the US stock market (NASDAQ/NYSE) that are being flagged today by market commentators, screener reports, and technical analysis data providers for breakout conditions.\n\n"
-        "CONTEXT & TEMPORAL INTEGRITY:\n"
-        "Verify your current context using the attached SSOT JSON block. Ensure your logic adheres strictly to MANDATE_11 and the Anti-Hallucination Core.\n\n"
-        "TEMPORAL REALITY OVERRIDE: The current date and year are defined dynamically by the timestamp inside the SSoT JSON payload (e.g., in the last_updated, system_time, or ny_iso fields). The live Google Search tool accesses the real-world internet corresponding to this SSoT timestamp. You MUST NOT hallucinate a temporal dissonance or claim you cannot perform web searches for the SSoT date. DO NOT perform \"SYNTHETIC SCAN ENFORCED\" or simulated searches. Use the live search tool and natively ingest the real-time web data matching the timeline defined in the SSoT.\n\n"
-        "SCAN REQUIREMENTS (WEB AGGREGATION):\n"
-        "Because you cannot execute raw market data calculations, you must construct targeted search queries to find equities in the '{category}' sector matching the qualitative descriptions of our structural filters in today's news flow:\n\n"
-        "Search for Price-Action Mentions: Query for tickers associated with terms like \"High-Volume Breakout,\" \"Relative Volume surge,\" \"Range Expansion,\" \"ATR breakout,\" \"Multi-Day Momentum,\" and \"Gap-and-Hold.\"\n\n"
-        "Search for Structural Momentum Mentions: Look for analysis citing stocks trading \"above the 20 EMA and 50 EMA,\" displaying \"RSI in the momentum zone,\" \"MACD histogram rising,\" or experiencing \"positive volume delta / institutional accumulation.\"\n\n"
-        "Liquidity Context: Cross-reference the mentions to classify the breakout type (e.g., low-float momentum, mid-cap trend, or large-cap continuation).\n\n"
-        "RESTRICTION: Do not give investment advice, price targets, or buy/sell language. Focus strictly on pattern recognition, market-structure signals, and aggregating the technical data found in your search.\n\n"
-        "OUTPUT FORMAT:\n"
-        "1. Your final output MUST begin with a strict markdown summary explaining the qualitative logic behind your top picks based on the technical reports you aggregated.\n"
-        "2. Follow the summary immediately with a valid JSON list of their uppercase ticker symbols enclosed inside standard json code fences. For example:\n"
-        "```json\n"
-        "[\"SYM1\", \"SYM2\", \"SYM3\"]\n"
-        "```\n"
-        "3. Do not include any other markdown text, formatting, or conversational boilerplate after the JSON block."
-    )
+    scout_prompt_content = SCOUT_PROMPT_DEFAULT
     
     market_snapshot_content = (
         "SYSTEM DIRECTIVE: ROUTINE TURN EXECUTION\n\n"
@@ -536,103 +522,36 @@ def _epoch_to_utc_iso8601(raw_ts: Any) -> Optional[str]:
             return None
     return None
 
-def _read_scout_rules_text() -> str:
-    """rules_reference.md followed by core rules.md.
+_SCOUT_CATEGORY_RE = re.compile(r"^[A-Z0-9][A-Z0-9 &/,.'-]{0,59}$")
 
-    Reference first keeps the scout extraction identical to the pre-split file: MANDATE_11 and the first
-    "Anti Hallucination Core" match (inside Behavioral Guardrails) both live in the reference.
-    """
-    parts = []
-    for path in ("gem_trading_rules/rules_reference.md", "gem_trading_rules/rules.md"):
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as fh:
-                parts.append(fh.read())
-    return "\n".join(parts)
+
+def build_scout_prompt(category: str) -> str:
+    """The scout's whole prompt: the template plus a SCAN CONTEXT block holding only the New York date/time
+    and the sector. Nothing from the SSoT, portfolio, watchlist or rules goes to this web-search run."""
+    category_clean = " ".join(str(category or "").split()).upper()
+    if not _SCOUT_CATEGORY_RE.match(category_clean):
+        raise ValueError(f"Invalid scout sector name: {category_clean[:40]!r}")
+    scan_context = json.dumps(
+        {"date_time_new_york": datetime.now(ZoneInfo("America/New_York")).isoformat(timespec="minutes"),
+         "sector": category_clean},
+        separators=(",", ":"),
+    )
+    template = load_scout_prompt().replace("{category}", category_clean)
+    return f"{template}\n\n### SCAN CONTEXT:\n```json\n{scan_context}\n```"
 
 
 def _execute_scout_discovery_raw(category: str, cancel_check: Optional[Callable[[], bool]] = None) -> list:
     """
     Executes a dynamic scout discovery query via Antigravity Agent.
     Executed by background worker threads; does not touch coordinator state directly.
+
+    Runs on the web-search-only gem-news agent with build_scout_prompt (date and sector only).
     """
-    category_clean = category.strip().upper()
+    category_clean = " ".join(str(category or "").split()).upper()
+    prompt = build_scout_prompt(category_clean)
     from agent_framework import AntigravityAgentRunner
     runner = AntigravityAgentRunner()
-
-    scout_prompt = load_scout_prompt()
-    prompt = scout_prompt.replace("{category}", category_clean)
-
-    ssot_content = "{}"
-    try:
-        service = get_persistence_service()
-        ssot_data = service.get_ssot_data()
-        if ssot_data:
-            ms = ssot_data.get("mutable_state") if isinstance(ssot_data.get("mutable_state"), dict) else ssot_data
-            raw_portfolio = ms.get("portfolio_snapshot") or ssot_data.get("portfolio_snapshot") or []
-            held_tickers = [
-                str(p.get("ticker")).strip().upper()
-                for p in raw_portfolio
-                if isinstance(p, dict) and p.get("ticker")
-            ]
-            watched = ms.get("watched_tickers") or ssot_data.get("watched_tickers") or []
-            scouts = ms.get("scout_categories") or ssot_data.get("scout_categories") or []
-            slim_scout_ssot = {
-                "system_time": datetime.now(ZoneInfo("America/New_York")).isoformat(),
-                "held_tickers": held_tickers,
-                "watched_tickers": list(watched),
-                "scout_categories": list(scouts),
-            }
-            ssot_content = json.dumps(slim_scout_ssot, separators=(",", ":"))
-    except Exception as e:
-        print(f"[Warning] Failed to load SSoT for scout prompt via persistence service: {e}")
-
-    rules_content = ""
-    try:
-        rules_text = _read_scout_rules_text()
-        if rules_text:
-            subset = []
-            m11_start = rules_text.find("MANDATE_11_RESEARCH_SYNC")
-            if m11_start == -1:
-                m11_start = rules_text.find("MANDATE_11")
-            if m11_start != -1:
-                line_start = rules_text.rfind("\n", 0, m11_start)
-                if line_start == -1: line_start = 0
-                next_header = len(rules_text)
-                for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
-                    pos = rules_text.find(pattern, m11_start)
-                    if pos != -1 and pos < next_header:
-                        next_header = pos
-                subset.append(rules_text[line_start:next_header].strip())
-
-            anti_start = rules_text.lower().find("anti hallucination core")
-            if anti_start == -1:
-                anti_start = rules_text.lower().find("anti-hallucination core")
-            if anti_start != -1:
-                line_start = rules_text.rfind("\n", 0, anti_start)
-                if line_start == -1: line_start = 0
-                next_header = len(rules_text)
-                for pattern in ["<a name=", "\n- **[MANDATE_", "\n## ", "\n### "]:
-                    pos = rules_text.lower().find(pattern, anti_start)
-                    if pos != -1 and pos < next_header:
-                        next_header = pos
-                subset.append(rules_text[line_start:next_header].strip())
-
-            if subset:
-                rules_content = "\n\n".join(subset)
-            else:
-                rules_content = "\n".join(rules_text.splitlines()[:200])
-    except Exception as e:
-        print(f"[Warning] Failed to load rules for scout prompt: {e}")
-
-    prompt = (
-        f"{prompt}\n\n"
-        f"### ATTACHED SSOT JSON BLOCK:\n"
-        f"```json\n{ssot_content}\n```\n\n"
-        f"### RELEVANT SYSTEM RULES & MANDATES (rules.md):\n"
-        f"```markdown\n{rules_content}\n```"
-    )
-
-    response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check)
+    response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check, web_search=True)
     text = response.text.strip()
     match = re.search(r"\[\s*\"[A-Z0-9^=-]{1,10}\"(?:\s*,\s*\"[A-Z0-9^=-]{1,10}\")*\s*\]", text, re.IGNORECASE)
     if match:
