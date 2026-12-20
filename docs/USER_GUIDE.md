@@ -111,6 +111,12 @@ If any detail on a recorded buy or sell needs correcting (shares, fill price, fe
 
 ## 6. Finding New Stocks (**Opportunities**)
 
+**Sector rotation board** (top of Opportunities) shows where money is moving between 15 sector ETFs, compared with the S&P 500 (SPY). It is advisory only.
+- **Market rotation** card: how much money is moving between sectors (0–100), **where it is heading** (e.g. `→ toward Defensives`, or `led by Energy` when there is no clear group), and a **▲/▼ 5D** chip showing whether rotation is speeding up or calming down compared with 5 trading days ago.
+- **Flow** column: a signed score from −100 to +100. **Plus (green, bar to the right)** means money is rotating **into** the sector; **minus (red, bar to the left)** means it is rotating **out**. The table sorts by Flow, so the strongest inflows are at the top and the strongest outflows at the bottom.
+- **Trend 5D** column: a small line of the Flow score over the last 10 trading days, plus how much it changed over 5 days (**▲** rising, **▼** falling, **▶** flat). `+40 ▲ +25` means inflow is building; `+40 ▼ −30` means it is fading. A dash means there is not enough history yet.
+- The **Sector** column in **Portfolio → Positions** uses the same signed Flow score and 5D trend for each holding's sector; click it to jump to that sector on the board.
+
 1. **Stock Finder (500+):** screens 500+ individual stocks (no indices, VIX products or macro ETFs) for strong momentum and low correlation to what you already hold. Click **📊 Top 20+ Table** for the full ranked list with sector filter and search, and **+ Watch** to add a pick to your watchlist.
 2. **Sector Themes:** choose sectors (e.g. Semiconductors, Biotech), set max RSI and max picks, then **🔭 Scout New Sectors**.
 

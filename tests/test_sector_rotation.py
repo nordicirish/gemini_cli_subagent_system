@@ -392,6 +392,87 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         self.assertGreaterEqual(count1, 2)  # defensive_shift + held_outflow:SMH (+ optional inflow)
         self.assertEqual(count2, 0)
 
+    def test_flow_history_nulls_when_bars_are_short(self):
+        # 25 bars support offsets 1..4 only (MIN_BARS = 21): older history and 5D deltas are None.
+        self._load_universe(overrides={"XLK": _bars("100", "103", "99")})
+        status = sr.get_status()
+        self.assertTrue(status["available"])
+        self.assertIsNone(status["rotation_index_prev_5d"])
+        self.assertIsNone(status["rotation_index_delta_5d"])
+        xlk = next(s for s in status["sectors"] if s["etf"] == "XLK")
+        hist = xlk["flow_history"]
+        self.assertEqual(len(hist), sr.FLOW_HISTORY_SESSIONS)
+        self.assertEqual(hist[-1], xlk["flow_score"])
+        self.assertTrue(all(v is None for v in hist[:5]))
+        self.assertTrue(all(isinstance(v, int) for v in hist[5:]))
+        self.assertIsNone(xlk["flow_delta_5d"])
+        self.assertEqual(xlk["flow_delta_1d"], xlk["flow_score"] - hist[-2])
+        self.assertNotIn("_prev_5d", xlk)
+        json.dumps(status)  # JSON-safe
+
+    def test_flow_history_matches_status_recomputed_on_truncated_bars(self):
+        high_vols = [1000000] * 29 + [1800000] * 6
+        overrides = {
+            "XLK": _bars("100", "106", "99", volumes=high_vols, count=35),
+            "XLC": _bars("100", "104", "99", count=35),
+            "XLV": _bars("100", "97", "103", volumes=high_vols, count=35),
+            "XLU": _bars("100", "98", "103.5", count=35),
+            "XLE": _bars("100", "101", "104", count=35),
+            "SMH": _bars("100", "108", "98", volumes=high_vols, count=35),
+        }
+        filler = {s.etf: _bars("100", "100", "100", count=35) for s in sr.SECTOR_UNIVERSE if s.etf not in overrides}
+        spy = _bars("100", "101", "100.5", count=35)
+        self._load_universe(overrides={**filler, **overrides}, spy_bars=spy)
+        now_status = sr.get_status()
+        self.assertTrue(now_status["available"])
+        for row in now_status["sectors"]:
+            self.assertTrue(all(isinstance(v, int) for v in row["flow_history"]), row["etf"])
+        self.assertIsInstance(now_status["rotation_index_prev_5d"], int)
+        self.assertEqual(
+            now_status["rotation_index_delta_5d"],
+            now_status["rotation_index"] - now_status["rotation_index_prev_5d"],
+        )
+
+        # Recompute status on bars as they stood 5 sessions ago: must equal the back-calculated values.
+        full = dict(sr._latest)
+        for sym, snap in full.items():
+            sr._latest[sym] = sr.SeriesSnapshot(sym, snap.bars[:-5], snap.fetched_at_utc)
+        past_date = sr._latest["SPY"].bars[-1].date
+        past_now = datetime.datetime(past_date.year, past_date.month, past_date.day, 16, 30, tzinfo=NY_TZ)
+        past_status = sr.get_status(now_ny=past_now)
+        self.assertTrue(past_status["available"])
+        self.assertEqual(past_status["rotation_index"], now_status["rotation_index_prev_5d"])
+        past_by_etf = {r["etf"]: r for r in past_status["sectors"]}
+        moved = 0
+        for row in now_status["sectors"]:
+            past_flow = past_by_etf[row["etf"]]["flow_score"]
+            self.assertEqual(row["flow_history"][-6], past_flow, row["etf"])
+            self.assertEqual(row["flow_delta_5d"], row["flow_score"] - past_flow, row["etf"])
+            if row["flow_delta_5d"] != 0:
+                moved += 1
+        self.assertGreater(moved, 0, "fixture should produce non-trivial trend deltas")
+        smh = next(r for r in now_status["sectors"] if r["etf"] == "SMH")
+        self.assertLess(smh["flow_score"], 0)
+        self.assertLess(smh["flow_delta_5d"], 0)
+
+    def test_flow_history_requires_spy_date_alignment(self):
+        # A sector bar series missing one session diverges from SPY at every offset that straddles the gap.
+        bars = list(_bars("100", "103", "99", count=35))
+        del bars[-3]
+        bars.insert(0, sr.DailyBar(bars[0].date - datetime.timedelta(days=7), bars[0].close, bars[0].volume))
+        filler = {s.etf: _bars("100", "100", "100", count=35) for s in sr.SECTOR_UNIVERSE}
+        filler["XLK"] = tuple(bars)
+        self._load_universe(overrides=filler, spy_bars=_bars("100", "100", "100", count=35))
+        status = sr.get_status()
+        xlk = next(s for s in status["sectors"] if s["etf"] == "XLK")
+        hist = xlk["flow_history"]
+        # Gap sits between offsets 1 and 2: offset 1 still shares SPY's date; every offset >= 2 is misaligned -> None.
+        self.assertIsInstance(hist[-1], int)
+        self.assertIsInstance(hist[-2], int)
+        self.assertTrue(all(v is None for v in hist[:-2]), hist)
+        self.assertEqual(xlk["flow_delta_1d"], hist[-1] - hist[-2])
+        self.assertIsNone(xlk["flow_delta_5d"])
+
     def test_council_summary_and_prehydration(self):
         import agent_framework
 
@@ -659,6 +740,11 @@ class TestThresholdsAndBacktestTuning(SectorRotationStateMixin, unittest.TestCas
         self.assertTrue(ts["UMAC"]["available"])
         self.assertIsInstance(ts["UMAC"]["strength_score"], int)
         self.assertIsInstance(ts["UMAC"]["flow_score"], int)
+        ita_row = next(r for r in status["sectors"] if r["etf"] == "ITA")
+        self.assertIn("flow_delta_5d", ts["UMAC"])
+        self.assertEqual(ts["UMAC"]["flow_delta_5d"], ita_row["flow_delta_5d"])
+        self.assertIn("flow_delta_5d", ts["ZZZZ"])
+        self.assertIsNone(ts["ZZZZ"]["flow_delta_5d"])
         self.assertEqual(ts["REGN"]["sector"], "Biotech")
         self.assertEqual(ts["REGN"]["etf"], "XBI")
         self.assertEqual(ts["FRVO"]["sector"], "Utilities")

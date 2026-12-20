@@ -52,6 +52,8 @@ LOOKBACK_MED = 20
 MIN_BARS = 21  # obs[-1] vs obs[-2], obs[-6], obs[-21]; prior 20 sessions obs[-21:-1] for avg volume
 MAX_OBS_AGE_DAYS = 6
 MIN_AVAILABLE_GICS = 8
+FLOW_HISTORY_SESSIONS = 10  # flow_history length per sector (oldest first; last entry == today's flow_score)
+FLOW_DELTA_SESSIONS = 5  # flow_delta_5d / rotation_index_delta_5d lookback
 REFRESH_INTERVAL_SECONDS = 15 * 60
 CLOSED_REFRESH_INTERVAL_SECONDS = 2 * 60 * 60
 RETRY_INTERVAL_SECONDS = 3 * 60
@@ -861,6 +863,63 @@ def _mean_decimal(values: Sequence[Decimal]) -> Optional[Decimal]:
     return sum(values, _ZERO) / Decimal(len(values))
 
 
+def _truncate_snapshot(snap: SeriesSnapshot, offset: int) -> Optional[SeriesSnapshot]:
+    """Snapshot as it stood `offset` sessions ago (None when too few bars remain)."""
+    if offset <= 0:
+        return snap
+    if len(snap.bars) - offset < MIN_BARS:
+        return None
+    return SeriesSnapshot(symbol=snap.symbol, bars=snap.bars[:-offset], fetched_at_utc=snap.fetched_at_utc)
+
+
+def _relative_reading(m: Mapping[str, Any], spy_m: Mapping[str, Any]) -> Dict[str, Any]:
+    """Relative-strength reading of one sector's metrics vs SPY metrics for the same session."""
+    rs_1d = _q2(m["ret_1d_pct"] - spy_m["ret_1d_pct"])
+    rs_5d = _q2(m["ret_5d_pct"] - spy_m["ret_5d_pct"])
+    rs_20d = _q2(m["ret_20d_pct"] - spy_m["ret_20d_pct"])
+    rs_accel = _q2(rs_5d - (rs_20d / Decimal("4")))
+    phase = classify_phase(
+        rs_5d,
+        rs_20d,
+        rs_accel,
+        rotating_in_min_rs_5d=ROTATING_IN_MIN_RS_5D,
+        rotating_out_max_rs_5d=ROTATING_OUT_MAX_RS_5D,
+    )
+    strength, flow_score, conviction = compute_strength(rs_1d, rs_5d, rs_accel, m["rvol_5d"], phase)
+    return {
+        "rs_1d": rs_1d,
+        "rs_5d": rs_5d,
+        "rs_20d": rs_20d,
+        "rs_accel": rs_accel,
+        "phase": phase,
+        "strength": strength,
+        "flow_score": flow_score,
+        "conviction": conviction,
+        "rvol_5d": m["rvol_5d"],
+    }
+
+
+def _rotation_index_from(readings: Sequence[Tuple[Decimal, Optional[Decimal]]]) -> Tuple[int, Decimal]:
+    """Market-wide dispersion index (0..100) and top-3 vs bottom-3 5D spread from GICS (rs_5d, rvol_5d)."""
+    by_rs = sorted(readings, key=lambda r: r[0], reverse=True)
+    top3 = by_rs[:3]
+    bot3 = by_rs[-3:]
+    top3_avg = _mean_decimal([r[0] for r in top3]) or _ZERO
+    bot3_avg = _mean_decimal([r[0] for r in bot3]) or _ZERO
+    spread_5d = max(_ZERO, _q2(top3_avg - bot3_avg))
+    mover_rvols = [r[1] for r in (top3 + bot3) if r[1] is not None]
+    mover_rvol_mean = _mean_decimal(mover_rvols)
+    if mover_rvol_mean is None:
+        mkt_vol_mult = Decimal("1.00")
+    else:
+        raw_mkt_mult = Decimal("0.80") + (mover_rvol_mean - Decimal("0.80")) * Decimal("0.75")
+        mkt_vol_mult = min(Decimal("1.25"), max(Decimal("0.80"), raw_mkt_mult))
+    rotation_index = int(
+        min(_HUNDRED, max(_ZERO, (spread_5d * Decimal("12.5") * mkt_vol_mult).quantize(_ONE_INT, rounding=ROUND_HALF_UP)))
+    )
+    return rotation_index, spread_5d
+
+
 def get_status(
     held_tickers: Sequence[str] = (),
     watchlist_tickers: Sequence[str] = (),
@@ -900,6 +959,8 @@ def get_status(
             "gics_available": 0,
             "gics_total": len(_GICS_SPECS),
             "rotation_index": None,
+            "rotation_index_prev_5d": None,
+            "rotation_index_delta_5d": None,
             "intensity_label": None,
             "spread_5d_pct": None,
             "macro_tilt": None,
@@ -918,6 +979,17 @@ def get_status(
 
     spy_m = _compute_metrics(spy_snap, cur_ny)
     spy_latest_date = spy_snap.bars[-1].date
+
+    # SPY metrics as they stood 1..N-1 sessions ago (display-only flow history / trend deltas).
+    spy_prior: Dict[int, Tuple[datetime.date, Dict[str, Any]]] = {}
+    for offset in range(1, FLOW_HISTORY_SESSIONS):
+        t_spy = _truncate_snapshot(spy_snap, offset)
+        if t_spy is None:
+            break
+        try:
+            spy_prior[offset] = (t_spy.bars[-1].date, _compute_metrics(t_spy, cur_ny))
+        except SectorRotationError:
+            break
 
     # Normalize & deduplicate held / watched lists; resolve each ticker once.
     ext_map = _load_external_sector_map()
@@ -963,18 +1035,29 @@ def get_status(
         m = _compute_metrics(snap, cur_ny)
         if m["fetched_at_utc"] > latest_fetched_utc:
             latest_fetched_utc = m["fetched_at_utc"]
-        rs_1d = _q2(m["ret_1d_pct"] - spy_m["ret_1d_pct"])
-        rs_5d = _q2(m["ret_5d_pct"] - spy_m["ret_5d_pct"])
-        rs_20d = _q2(m["ret_20d_pct"] - spy_m["ret_20d_pct"])
-        rs_accel = _q2(rs_5d - (rs_20d / Decimal("4")))
-        phase = classify_phase(
-            rs_5d,
-            rs_20d,
-            rs_accel,
-            rotating_in_min_rs_5d=ROTATING_IN_MIN_RS_5D,
-            rotating_out_max_rs_5d=ROTATING_OUT_MAX_RS_5D,
-        )
-        strength, flow_score, conviction = compute_strength(rs_1d, rs_5d, rs_accel, m["rvol_5d"], phase)
+        cur = _relative_reading(m, spy_m)
+        rs_1d, rs_5d, rs_20d, rs_accel = cur["rs_1d"], cur["rs_5d"], cur["rs_20d"], cur["rs_accel"]
+        phase = cur["phase"]
+        strength, flow_score, conviction = cur["strength"], cur["flow_score"], cur["conviction"]
+
+        # Past readings on the same bars (strict SPY date alignment per offset; None when unavailable).
+        prior_readings: Dict[int, Optional[Dict[str, Any]]] = {}
+        for offset in range(1, FLOW_HISTORY_SESSIONS):
+            reading: Optional[Dict[str, Any]] = None
+            t_snap = _truncate_snapshot(snap, offset)
+            spy_entry = spy_prior.get(offset)
+            if t_snap is not None and spy_entry is not None and t_snap.bars[-1].date == spy_entry[0]:
+                try:
+                    reading = _relative_reading(_compute_metrics(t_snap, cur_ny), spy_entry[1])
+                except SectorRotationError:
+                    reading = None
+            prior_readings[offset] = reading
+        flow_history: List[Optional[int]] = [
+            (prior_readings[o]["flow_score"] if prior_readings.get(o) else None)
+            for o in range(FLOW_HISTORY_SESSIONS - 1, 0, -1)
+        ] + [flow_score]
+        prev_1d = prior_readings.get(1)
+        prev_5d = prior_readings.get(FLOW_DELTA_SESSIONS)
 
         matched_held = sorted(
             sym for sym in held_clean if ticker_sector_by_sym.get(sym) == spec.sector
@@ -1004,11 +1087,15 @@ def get_status(
             "strength_score": strength,
             "flow_score": flow_score,
             "conviction": conviction,
+            "flow_history": flow_history,
+            "flow_delta_1d": (flow_score - prev_1d["flow_score"]) if prev_1d else None,
+            "flow_delta_5d": (flow_score - prev_5d["flow_score"]) if prev_5d else None,
             "held_tickers": matched_held,
             "watchlist_tickers": matched_watch,
             "as_of_date": m["latest_date"],
             "_rs_5d": rs_5d,
             "_rvol_5d": m["rvol_5d"],
+            "_prev_5d": prev_5d,
         }
         rows.append(rec)
         if not spec.is_thematic:
@@ -1028,6 +1115,8 @@ def get_status(
             "gics_available": len(raw_gics),
             "gics_total": len(_GICS_SPECS),
             "rotation_index": None,
+            "rotation_index_prev_5d": None,
+            "rotation_index_delta_5d": None,
             "intensity_label": None,
             "spread_5d_pct": None,
             "macro_tilt": None,
@@ -1057,6 +1146,7 @@ def get_status(
                         "phase": None,
                         "strength_score": None,
                         "flow_score": None,
+                        "flow_delta_5d": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
                         "available": False,
@@ -1069,6 +1159,7 @@ def get_status(
                         "phase": None,
                         "strength_score": None,
                         "flow_score": None,
+                        "flow_delta_5d": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
                         "available": False,
@@ -1079,23 +1170,11 @@ def get_status(
         }
 
     # Market-wide dispersion strictly across the 11 GICS sector ETFs (no double-counting thematics).
-    gics_by_rs = sorted(raw_gics, key=lambda r: r["_rs_5d"], reverse=True)
-    top3 = gics_by_rs[:3]
-    bot3 = gics_by_rs[-3:]
-    top3_avg = _mean_decimal([r["_rs_5d"] for r in top3]) or _ZERO
-    bot3_avg = _mean_decimal([r["_rs_5d"] for r in bot3]) or _ZERO
-    spread_5d = max(_ZERO, _q2(top3_avg - bot3_avg))
-
-    mover_rvols = [r["_rvol_5d"] for r in (top3 + bot3) if r["_rvol_5d"] is not None]
-    mover_rvol_mean = _mean_decimal(mover_rvols)
-    if mover_rvol_mean is None:
-        mkt_vol_mult = Decimal("1.00")
-    else:
-        raw_mkt_mult = Decimal("0.80") + (mover_rvol_mean - Decimal("0.80")) * Decimal("0.75")
-        mkt_vol_mult = min(Decimal("1.25"), max(Decimal("0.80"), raw_mkt_mult))
-    rotation_index = int(
-        min(_HUNDRED, max(_ZERO, (spread_5d * Decimal("12.5") * mkt_vol_mult).quantize(_ONE_INT, rounding=ROUND_HALF_UP)))
-    )
+    rotation_index, spread_5d = _rotation_index_from([(r["_rs_5d"], r["_rvol_5d"]) for r in raw_gics])
+    prior_gics = [r["_prev_5d"] for r in raw_gics if r["_prev_5d"] is not None]
+    rotation_index_prev_5d: Optional[int] = None
+    if len(prior_gics) >= MIN_AVAILABLE_GICS:
+        rotation_index_prev_5d, _ = _rotation_index_from([(p["rs_5d"], p["rvol_5d"]) for p in prior_gics])
     if rotation_index < 30:
         intensity_label = "LOW"
     elif rotation_index < 55:
@@ -1219,6 +1298,7 @@ def get_status(
                 "phase": r["phase"],
                 "strength_score": r["strength_score"],
                 "flow_score": r["flow_score"],
+                "flow_delta_5d": r["flow_delta_5d"],
                 "rs_5d_pct": r["rs_5d_pct"],
                 "rvol_5d": r["rvol_5d"],
                 "available": True,
@@ -1232,6 +1312,7 @@ def get_status(
                 "phase": None,
                 "strength_score": None,
                 "flow_score": None,
+                "flow_delta_5d": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
                 "available": False,
@@ -1244,6 +1325,7 @@ def get_status(
                 "phase": None,
                 "strength_score": None,
                 "flow_score": None,
+                "flow_delta_5d": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
                 "available": False,
@@ -1259,6 +1341,10 @@ def get_status(
         "gics_available": len(raw_gics),
         "gics_total": len(_GICS_SPECS),
         "rotation_index": rotation_index,
+        "rotation_index_prev_5d": rotation_index_prev_5d,
+        "rotation_index_delta_5d": (
+            rotation_index - rotation_index_prev_5d if rotation_index_prev_5d is not None else None
+        ),
         "intensity_label": intensity_label,
         "spread_5d_pct": str(spread_5d),
         "macro_tilt": macro_tilt,

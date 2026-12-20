@@ -3005,7 +3005,7 @@ setInterval(() => {
 // ─── Sector Rotation & Early-Warning Monitor (advisory only) ───
 let _lastSectorRotationStatus = null;
 let _rotFilterMode = 'all';
-let _rotSortKey = 'strength_score';
+let _rotSortKey = 'flow_score';
 let _rotSortDir = 'descending';
 const _rotCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -3043,6 +3043,73 @@ function _signedPctClass(value) {
     const n = Number(value);
     if (!Number.isFinite(n) || n === 0) return 'rot-val-neu';
     return n > 0 ? 'rot-val-pos' : 'rot-val-neg';
+}
+
+function _rotIntOrNull(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function _fmtSignedInt(n) {
+    if (n === null) return '—';
+    if (n === 0) return '0';
+    return n > 0 ? `+${n}` : `\u2212${Math.abs(n)}`;
+}
+
+// Trend arrow for a score delta; small moves (|Δ| < 5) read as flat.
+function _rotTrendMeta(delta) {
+    if (delta === null) return { arrow: '', cls: 'rot-val-neu', word: 'no history' };
+    if (delta >= 5) return { arrow: '▲', cls: 'rot-val-pos', word: 'rising' };
+    if (delta <= -5) return { arrow: '▼', cls: 'rot-val-neg', word: 'falling' };
+    return { arrow: '▶', cls: 'rot-val-neu', word: 'flat' };
+}
+
+// Inline SVG sparkline of flow_history (−100..+100) with a zero baseline; null points break the line.
+function _rotSparklineSvg(history, cls) {
+    const pts = Array.isArray(history) ? history.map(_rotIntOrNull) : [];
+    if (pts.filter((p) => p !== null).length < 2) return '';
+    const w = 56;
+    const h = 18;
+    const stepX = w / Math.max(1, pts.length - 1);
+    const yOf = (v) => (h / 2 - (Math.max(-100, Math.min(100, v)) / 100) * (h / 2 - 1)).toFixed(1);
+    const segments = [];
+    let cur = [];
+    pts.forEach((v, i) => {
+        if (v === null) {
+            if (cur.length) segments.push(cur);
+            cur = [];
+        } else {
+            cur.push(`${(i * stepX).toFixed(1)},${yOf(v)}`);
+        }
+    });
+    if (cur.length) segments.push(cur);
+    const lines = segments
+        .map((seg) => (seg.length > 1 ? `<polyline points="${seg.join(' ')}" />` : ''))
+        .join('');
+    return `<svg class="rot-spark ${cls}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true" focusable="false">`
+        + `<line class="rot-spark-zero" x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" />${lines}</svg>`;
+}
+
+const SECTOR_ROT_DIRECTION_LABELS = {
+    DEFENSIVE_SHIFT: 'toward Defensives',
+    RISK_ON: 'toward Growth',
+    CYCLICAL_TILT: 'toward Cyclicals',
+};
+
+// Where money is heading: the macro tilt when one is set, otherwise the top GICS inflow sector.
+function _rotDirectionText(data) {
+    const tiltKey = String(data.macro_tilt || 'BALANCED');
+    if (SECTOR_ROT_DIRECTION_LABELS[tiltKey]) {
+        return { text: SECTOR_ROT_DIRECTION_LABELS[tiltKey], cls: tiltKey === 'DEFENSIVE_SHIFT' ? 'is-warning' : 'is-calm' };
+    }
+    const leader = (Array.isArray(data.sectors) ? data.sectors : [])
+        .filter((s) => s && !s.is_thematic && _rotIntOrNull(s.flow_score) !== null)
+        .sort((a, b) => Number(b.flow_score) - Number(a.flow_score))[0];
+    if (leader && Number(leader.flow_score) > 0) {
+        return { text: `led by ${leader.short_label || leader.sector}`, cls: '' };
+    }
+    return { text: 'no clear direction', cls: '' };
 }
 
 function openSectorRotationView(focusSector) {
@@ -3092,8 +3159,11 @@ function updateSectorRotationPill(status) {
 
     const inflows = (data.early_inflows || []).slice(0, 2).map((x) => `${x.short_label || x.etf} (${_fmtSignedPct(x.rs_5d_pct, 1)})`).join(', ') || 'none';
     const outflows = (data.early_outflows || []).slice(0, 2).map((x) => `${x.short_label || x.etf} (${_fmtSignedPct(x.rs_5d_pct, 1)})`).join(', ') || 'none';
+    const idxDelta = _rotIntOrNull(data.rotation_index_delta_5d);
     pill.title = [
-        `Sector Rotation (${data.as_of_date || 'latest'}) — strength ${idx}/100 (${data.intensity_label || '—'})`,
+        `Sector Rotation (${data.as_of_date || 'latest'}) — strength ${idx}/100 (${data.intensity_label || '—'})`
+            + `${idxDelta === null ? '' : ` · ${_rotTrendMeta(idxDelta).arrow} ${_fmtSignedInt(idxDelta)} over 5D`}`,
+        `Direction: ${_rotDirectionText(data).text}`,
         `Posture: ${SECTOR_ROT_TILT_LABELS[data.macro_tilt] || data.macro_tilt || '—'} (def vs off 5D: ${_fmtSignedPct(data.defensive_tilt_5d_pct, 2)})`,
         `Early inflows: ${inflows}`,
         `Early outflows: ${outflows}`,
@@ -3212,8 +3282,8 @@ function renderSectorRotationPanel(status) {
     const intPillEl = document.getElementById('rot-kpi-intensity-pill');
     const meterEl = document.getElementById('rot-kpi-strength-meter');
     const strSubEl = document.getElementById('rot-kpi-strength-sub');
-    const tiltValEl = document.getElementById('rot-kpi-tilt-val');
-    const tiltSubEl = document.getElementById('rot-kpi-tilt-sub');
+    const dirEl = document.getElementById('rot-kpi-direction');
+    const trendEl = document.getElementById('rot-kpi-trend');
     const expValEl = document.getElementById('rot-kpi-exposure-val');
     const expSubEl = document.getElementById('rot-kpi-exposure-sub');
     if (!tbody) return;
@@ -3226,11 +3296,11 @@ function renderSectorRotationPanel(status) {
         if (intPillEl) intPillEl.hidden = true;
         if (meterEl) { meterEl.style.width = '0%'; meterEl.className = 'rot-strength-fill'; }
         if (strSubEl) strSubEl.textContent = data.reason ? `Data unavailable: ${data.reason}` : 'Waiting for daily ETF bars vs SPY…';
-        if (tiltValEl) { tiltValEl.textContent = '—'; tiltValEl.className = 'rot-kpi-main'; }
-        if (tiltSubEl) tiltSubEl.textContent = 'Fail-closed until SPY and at least 8 GICS sectors load.';
+        if (dirEl) { dirEl.textContent = '—'; dirEl.className = 'rot-kpi-direction'; }
+        if (trendEl) { trendEl.hidden = true; trendEl.textContent = ''; }
         if (expValEl) { expValEl.textContent = '—'; expValEl.className = 'rot-kpi-main'; }
         if (expSubEl) expSubEl.textContent = 'Checks holdings and watchlist for sector flow';
-        tbody.innerHTML = `<tr><td colspan="7" class="empty-msg">${_escAlertHtml(data.reason ? `Unavailable: ${data.reason}` : 'No sector rotation data available yet.')}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-msg">${_escAlertHtml(data.reason ? `Unavailable: ${data.reason}` : 'No sector rotation data available yet.')}</td></tr>`;
         renderSectorRotationTuningDrawer(data);
         if (Array.isArray(_positionsInput) && _positionsInput.length && !_draggedRow && typeof renderPositionsTable === 'function') {
             renderPositionsTable(_positionsInput);
@@ -3258,17 +3328,29 @@ function renderSectorRotationPanel(status) {
         meterEl.style.width = `${rotIdx}%`;
         meterEl.className = `rot-strength-fill ${intCls}`;
     }
-    if (strSubEl) {
-        strSubEl.textContent = `Top-3 vs bottom-3 GICS 5D spread: ${_fmtSignedPct(data.spread_5d_pct, 2)}`;
-    }
-
     const tiltKey = String(data.macro_tilt || 'BALANCED');
-    if (tiltValEl) {
-        tiltValEl.textContent = SECTOR_ROT_TILT_LABELS[tiltKey] || tiltKey;
-        tiltValEl.className = `rot-kpi-main ${tiltKey === 'DEFENSIVE_SHIFT' ? 'is-warning' : (tiltKey === 'RISK_ON' ? 'is-calm' : '')}`;
+    if (dirEl) {
+        const dir = _rotDirectionText(data);
+        dirEl.textContent = `→ ${dir.text}`;
+        dirEl.className = `rot-kpi-direction ${dir.cls}`.trim();
     }
-    if (tiltSubEl) {
-        tiltSubEl.textContent = `Defensives vs offensive 5D: ${_fmtSignedPct(data.defensive_tilt_5d_pct, 2)}`;
+    if (trendEl) {
+        const idxDelta = _rotIntOrNull(data.rotation_index_delta_5d);
+        if (idxDelta === null) {
+            trendEl.hidden = true;
+            trendEl.textContent = '';
+        } else {
+            const tm = _rotTrendMeta(idxDelta);
+            trendEl.hidden = false;
+            trendEl.textContent = `${tm.arrow} ${_fmtSignedInt(idxDelta)} 5D`;
+            trendEl.className = `rot-trend-chip is-${tm.word.replace(/\s+/g, '-')}`;
+            trendEl.title = `Rotation ${tm.word}: ${_rotIntOrNull(data.rotation_index_prev_5d)} five sessions ago → ${rotIdx} now`;
+        }
+    }
+    if (strSubEl) {
+        strSubEl.textContent = `Posture: ${SECTOR_ROT_TILT_LABELS[tiltKey] || tiltKey}`
+            + ` · Defensives vs offensive 5D ${_fmtSignedPct(data.defensive_tilt_5d_pct, 2)}`
+            + ` · Top-3 vs bottom-3 spread ${_fmtSignedPct(data.spread_5d_pct, 2)}`;
     }
 
     const heldWarn = Array.isArray(data.held_outflow_warnings) ? data.held_outflow_warnings : [];
@@ -3301,7 +3383,7 @@ function renderSectorRotationPanel(status) {
 
     const filtered = data.sectors.filter((item) => _rowMatchesRotFilter(item, _rotFilterMode));
     if (!filtered.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-msg">No sectors match this filter right now.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-msg">No sectors match this filter right now.</td></tr>';
         renderSectorRotationTuningDrawer(data);
         return;
     }
@@ -3313,8 +3395,19 @@ function renderSectorRotationPanel(status) {
         const phaseKey = Object.prototype.hasOwnProperty.call(SECTOR_ROT_PHASE_META, item.phase) ? item.phase : 'NEUTRAL';
         const pm = SECTOR_ROT_PHASE_META[phaseKey];
         const strength = Math.max(0, Math.min(100, Number(item.strength_score || 0)));
-        const flowScore = Number(item.flow_score || 0);
+        const flowScore = Math.max(-100, Math.min(100, Number(item.flow_score || 0)));
         const fillCls = flowScore > 0 ? 'inflow' : (flowScore < 0 ? 'outflow' : 'neutral');
+        const flowHalfPct = (Math.abs(flowScore) / 2).toFixed(1);
+        const flowFillStyle = flowScore >= 0 ? `left: 50%; width: ${flowHalfPct}%;` : `right: 50%; width: ${flowHalfPct}%;`;
+        const conviction = _escAlertHtml(String(item.conviction || (strength >= 65 ? 'STRONG' : (strength >= 35 ? 'MODERATE' : 'MILD'))));
+        const flowTip = _escAlertHtml(`Flow ${_fmtSignedInt(flowScore)} (${flowScore > 0 ? 'rotating in' : (flowScore < 0 ? 'rotating out' : 'no net flow')}) · conviction ${conviction} (${strength}/100)`);
+        const delta5 = _rotIntOrNull(item.flow_delta_5d);
+        const delta1 = _rotIntOrNull(item.flow_delta_1d);
+        const tm = _rotTrendMeta(delta5);
+        const sparkCls = delta5 === null ? 'neutral' : (delta5 >= 5 ? 'rising' : (delta5 <= -5 ? 'falling' : 'neutral'));
+        const trendTip = _escAlertHtml(delta5 === null
+            ? 'Not enough history for a 5-session trend'
+            : `Flow ${tm.word}: ${_fmtSignedInt(delta5)} over 5 sessions · ${_fmtSignedInt(delta1)} since yesterday`);
         const rvol5 = item.rvol_5d !== null && item.rvol_5d !== undefined ? Number(item.rvol_5d) : null;
         const rvolText = rvol5 !== null && Number.isFinite(rvol5) ? `${rvol5.toFixed(2)}x` : '—';
         const rvolCls = rvol5 !== null && rvol5 >= 1.25 ? 'rot-rvol-hi' : '';
@@ -3333,7 +3426,8 @@ function renderSectorRotationPanel(status) {
                 </div>
             </td>
             <td data-value="${_escAlertHtml(pm.label)}"><span class="rot-phase-pill ${pm.cls}">${pm.label}</span></td>
-            <td class="num" data-value="${strength}"><span class="rot-str-cell"><span class="rot-mini-bar" aria-hidden="true"><span class="rot-mini-fill ${fillCls}" style="width: ${strength}%;"></span></span><strong>${strength}</strong></span></td>
+            <td class="num" data-value="${flowScore}" title="${flowTip}"><span class="rot-str-cell"><span class="rot-flow-bar" aria-hidden="true"><span class="rot-flow-fill ${fillCls}" style="${flowFillStyle}"></span></span><strong class="rot-flow-val ${_signedPctClass(flowScore)}">${_fmtSignedInt(flowScore)}</strong></span></td>
+            <td class="num" data-value="${delta5 === null ? '' : delta5}" title="${trendTip}"><span class="rot-trend-cell">${_rotSparklineSvg(item.flow_history, sparkCls)}<span class="rot-trend-val ${tm.cls}">${tm.arrow ? `${tm.arrow} ` : ''}${_fmtSignedInt(delta5)}</span></span></td>
             <td class="num ${_signedPctClass(item.rs_5d_pct)}" data-value="${Number.isFinite(Number(item.rs_5d_pct)) ? Number(item.rs_5d_pct) : ''}">${_fmtSignedPct(item.rs_5d_pct, 2)}</td>
             <td class="num ${_signedPctClass(item.rs_20d_pct)}" data-value="${Number.isFinite(Number(item.rs_20d_pct)) ? Number(item.rs_20d_pct) : ''}">${_fmtSignedPct(item.rs_20d_pct, 2)}</td>
             <td class="num ${rvolCls}" data-value="${rvol5 !== null && Number.isFinite(rvol5) ? rvol5 : ''}">${rvolText}</td>
@@ -3941,6 +4035,7 @@ function _positionSectorInfo(rawTicker) {
                     phase: row.phase,
                     strength_score: row.strength_score,
                     flow_score: row.flow_score,
+                    flow_delta_5d: row.flow_delta_5d,
                     rs_5d_pct: row.rs_5d_pct,
                     rvol_5d: row.rvol_5d,
                     available: true,
@@ -3965,16 +4060,25 @@ function _renderPositionSectorCell(rawTicker) {
         const phaseKey = Object.prototype.hasOwnProperty.call(SECTOR_ROT_PHASE_META, info.phase) ? info.phase : 'NEUTRAL';
         const pm = SECTOR_ROT_PHASE_META[phaseKey];
         const strength = Math.max(0, Math.min(100, Number(info.strength_score) || 0));
-        const flowScore = Number(info.flow_score || 0);
+        const flowScore = Math.max(-100, Math.min(100, Number(info.flow_score || 0)));
         const fillCls = flowScore > 0 ? 'inflow' : (flowScore < 0 ? 'outflow' : 'neutral');
-        const arrow = flowScore > 0 ? '▲' : (flowScore < 0 ? '▼' : '•');
+        const flowHalfPct = (Math.abs(flowScore) / 2).toFixed(1);
+        const flowFillStyle = flowScore >= 0 ? `left: 50%; width: ${flowHalfPct}%;` : `right: 50%; width: ${flowHalfPct}%;`;
+        const delta5 = _rotIntOrNull(info.flow_delta_5d);
+        const tm = _rotTrendMeta(delta5);
+        const trendHtml = delta5 === null
+            ? ''
+            : `<span class="pos-sector-trend ${tm.cls}">${tm.arrow} ${_fmtSignedInt(delta5)}</span>`;
+        const flowWord = flowScore > 0 ? 'rotating in' : (flowScore < 0 ? 'rotating out' : 'no net flow');
         const tipEsc = _escAlertHtml(
-            `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Strength ${strength}/100 · 5D vs SPY ${_fmtSignedPct(info.rs_5d_pct, 2)} · Click to inspect sector rotation`
+            `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Flow ${_fmtSignedInt(flowScore)} (${flowWord}, conviction ${strength}/100)`
+            + `${delta5 === null ? '' : ` · 5D trend ${tm.word} ${_fmtSignedInt(delta5)}`}`
+            + ` · 5D vs SPY ${_fmtSignedPct(info.rs_5d_pct, 2)} · Click to inspect sector rotation`
         );
         return `<td class="pos-sector-cell" title="${tipEsc}">`
             + `<button type="button" class="pos-sector-link" data-pos-sector-jump="${secEsc}"><span class="pos-sector-name">${shortEsc}</span>${etfHtml}</button>`
-            + `<span class="pos-sector-strength"><span class="rot-mini-bar pos-sector-bar" aria-hidden="true"><span class="rot-mini-fill ${fillCls}" style="width: ${strength}%;"></span></span>`
-            + `<span class="pos-sector-score ${pm.cls}">${arrow} ${strength}</span></span></td>`;
+            + `<span class="pos-sector-strength"><span class="rot-flow-bar pos-sector-bar" aria-hidden="true"><span class="rot-flow-fill ${fillCls}" style="${flowFillStyle}"></span></span>`
+            + `<span class="pos-sector-score ${pm.cls}">${_fmtSignedInt(flowScore)}</span>${trendHtml}</span></td>`;
     }
     const tipEsc = _escAlertHtml(`${secRaw}${info.etf ? ` (${info.etf})` : ''} · Sector rotation data unavailable`);
     return `<td class="pos-sector-cell" title="${tipEsc}">`

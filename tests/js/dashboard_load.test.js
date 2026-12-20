@@ -237,6 +237,8 @@ const API = {
         gics_available: 11,
         gics_total: 11,
         rotation_index: 68,
+        rotation_index_prev_5d: 52,
+        rotation_index_delta_5d: 16,
         intensity_label: 'STRONG',
         spread_5d_pct: '4.80',
         macro_tilt: 'DEFENSIVE_SHIFT',
@@ -305,9 +307,9 @@ const API = {
             { etf: 'XLP', sector: 'Consumer Staples', short_label: 'Staples', group: 'defensive', is_thematic: false, rs_1d_pct: '0.40', rs_5d_pct: '1.30', rs_20d_pct: '0.10', rs_accel_pct: '1.28', rvol_5d: '1.18', phase: 'ROTATING_IN', strength_score: 42, flow_score: 42, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLU', sector: 'Utilities', short_label: 'Utilities', group: 'defensive', is_thematic: false, rs_1d_pct: '0.50', rs_5d_pct: '1.60', rs_20d_pct: '2.20', rs_accel_pct: '1.05', rvol_5d: '1.22', phase: 'LEADING', strength_score: 48, flow_score: 48, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLRE', sector: 'Real Estate', short_label: 'Real Estate', group: 'defensive', is_thematic: false, rs_1d_pct: '0.20', rs_5d_pct: '0.70', rs_20d_pct: '-0.80', rs_accel_pct: '0.90', rvol_5d: '1.04', phase: 'ROTATING_IN', strength_score: 26, flow_score: 26, held_tickers: [], watchlist_tickers: [] },
-            { etf: 'SMH', sector: 'Semiconductors', short_label: 'Semis', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-1.10', rs_5d_pct: '-2.20', rs_20d_pct: '2.40', rs_accel_pct: '-2.80', rvol_5d: '1.45', phase: 'ROTATING_OUT', strength_score: 64, flow_score: -64, held_tickers: ['NVDA'], watchlist_tickers: ['AMD'] },
+            { etf: 'SMH', sector: 'Semiconductors', short_label: 'Semis', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-1.10', rs_5d_pct: '-2.20', rs_20d_pct: '2.40', rs_accel_pct: '-2.80', rvol_5d: '1.45', phase: 'ROTATING_OUT', strength_score: 64, flow_score: -64, flow_history: [10, 4, null, -8, -20, -26, -35, -44, -52, -64], flow_delta_1d: -12, flow_delta_5d: -44, held_tickers: ['NVDA'], watchlist_tickers: ['AMD'] },
             { etf: 'IGV', sector: 'AI & Data', short_label: 'AI & Data', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-0.30', rs_5d_pct: '-0.90', rs_20d_pct: '1.60', rs_accel_pct: '-1.30', rvol_5d: '1.12', phase: 'ROTATING_OUT', strength_score: 38, flow_score: -38, held_tickers: [], watchlist_tickers: ['PLTR'] },
-            { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', group: 'offensive', is_thematic: true, parent_sector: 'Healthcare', rs_1d_pct: '1.20', rs_5d_pct: '2.60', rs_20d_pct: '0.20', rs_accel_pct: '2.55', rvol_5d: '1.38', phase: 'ROTATING_IN', strength_score: 72, flow_score: 72, held_tickers: [], watchlist_tickers: ['REGN'] },
+            { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', group: 'offensive', is_thematic: true, parent_sector: 'Healthcare', rs_1d_pct: '1.20', rs_5d_pct: '2.60', rs_20d_pct: '0.20', rs_accel_pct: '2.55', rvol_5d: '1.38', phase: 'ROTATING_IN', strength_score: 72, flow_score: 72, flow_history: [0, 5, 12, 20, 31, 40, 48, 55, 63, 72], flow_delta_1d: 9, flow_delta_5d: 32, held_tickers: [], watchlist_tickers: ['REGN'] },
             { etf: 'ITA', sector: 'Aerospace & Defense', short_label: 'Defense', group: 'cyclical', is_thematic: true, parent_sector: 'Industrials', rs_1d_pct: '0.15', rs_5d_pct: '0.45', rs_20d_pct: '1.00', rs_accel_pct: '0.20', rvol_5d: '1.00', phase: 'NEUTRAL', strength_score: 18, flow_score: 18, held_tickers: [], watchlist_tickers: [] },
         ],
     },
@@ -3095,12 +3097,42 @@ async function main() {
 
         // KPI strip & 7-column, 15-row table
         assert(doc.getElementById('rot-kpi-strength-val').textContent.includes('68 / 100'));
-        assert(doc.getElementById('rot-kpi-tilt-val').textContent.includes('Defensive shift'));
+        // Merged headline card: size -> direction -> 5D trend; posture folded into the sub-line
+        assert(!doc.getElementById('rot-kpi-tilt-val'), 'separate Market posture card should be merged into the headline');
+        assert.strictEqual(doc.querySelectorAll('#sector-rotation-kpis .rot-kpi-card').length, 2, 'expected 2 KPI cards (rotation + exposure)');
+        assert(doc.getElementById('rot-kpi-direction').textContent.includes('toward Defensives'), `direction: ${doc.getElementById('rot-kpi-direction').textContent}`);
+        const kpiTrend = doc.getElementById('rot-kpi-trend');
+        assert(!kpiTrend.hidden && kpiTrend.textContent.includes('▲') && kpiTrend.textContent.includes('+16'), `trend chip: ${kpiTrend.textContent}`);
+        assert(doc.getElementById('rot-kpi-strength-sub').textContent.includes('Defensive shift'), 'posture should appear in headline sub-line');
         assert(doc.getElementById('rot-kpi-exposure-val').textContent.includes('1 held warning'));
         assert(!doc.getElementById('sector-rotation-ribbon'), 'redundant ribbon element should be removed');
-        assert.strictEqual(doc.querySelectorAll('#sector-rotation-table thead th').length, 7, 'expected 7 table columns');
+        assert.strictEqual(doc.querySelectorAll('#sector-rotation-table thead th').length, 8, 'expected 8 table columns');
         const tbody = doc.getElementById('sector-rotation-tbody');
         assert.strictEqual(tbody.querySelectorAll('tr[data-rot-sector]').length, 15, 'expected all 15 sector rows');
+        // Signed Flow column (default sort, descending): inflows on top, outflows at bottom
+        const flowRows = [...tbody.querySelectorAll('tr[data-rot-sector]')];
+        assert.strictEqual(flowRows[0].getAttribute('data-rot-sector'), 'Biotech', 'strongest inflow should sort first');
+        assert.strictEqual(flowRows[flowRows.length - 1].getAttribute('data-rot-sector'), 'Semiconductors', 'strongest outflow should sort last');
+        const smhRow = tbody.querySelector('tr[data-rot-sector="Semiconductors"]');
+        assert(smhRow.cells[2].textContent.includes('\u221264'), `outflow must show a signed score, got: ${smhRow.cells[2].textContent}`);
+        assert(smhRow.cells[2].querySelector('.rot-flow-fill.outflow'), 'outflow bar should be red/left');
+        assert(smhRow.cells[3].querySelector('svg.rot-spark.falling polyline'), 'falling sparkline expected for SMH');
+        assert(smhRow.cells[3].textContent.includes('▼') && smhRow.cells[3].textContent.includes('\u221244'), `SMH trend: ${smhRow.cells[3].textContent}`);
+        assert.strictEqual(smhRow.cells[3].querySelectorAll('svg polyline').length, 2, 'null history point should split the sparkline');
+        const xbiRow = tbody.querySelector('tr[data-rot-sector="Biotech"]');
+        assert(xbiRow.cells[2].textContent.includes('+72'));
+        assert(xbiRow.cells[3].textContent.includes('▲') && xbiRow.cells[3].textContent.includes('+32'));
+        const xlfRow = tbody.querySelector('tr[data-rot-sector="Financials"]');
+        assert(!xlfRow.cells[3].querySelector('svg'), 'rows without history render no sparkline');
+        assert(xlfRow.cells[3].textContent.includes('—'), 'rows without history show a dash');
+        // Balanced tilt falls back to the top GICS inflow sector
+        const balanced = JSON.parse(JSON.stringify(rotWarnPayload));
+        balanced.macro_tilt = 'BALANCED';
+        balanced.rotation_index_delta_5d = null;
+        window.renderSectorRotationPanel(balanced);
+        assert(doc.getElementById('rot-kpi-direction').textContent.includes('led by Healthcare'), `balanced direction: ${doc.getElementById('rot-kpi-direction').textContent}`);
+        assert(doc.getElementById('rot-kpi-trend').hidden, 'trend chip hidden without prior index');
+        window.renderSectorRotationPanel(rotWarnPayload);
         assert.strictEqual(tbody.querySelector('tr[data-rot-sector="Biotech"]').getAttribute('tabindex'), '-1', 'rows need tabindex=-1 for focus');
 
         // Unavailable held sector shows in Exposure KPI
@@ -3297,7 +3329,7 @@ async function main() {
                 { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rs_20d_pct: '1.20', rvol_5d: '1.20', held_tickers: ['REGN'], watchlist_tickers: [] },
             ],
             ticker_sectors: {
-                UMAC: { sector: 'Aerospace & Defense', short_label: 'Defense', etf: 'ITA', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, rs_5d_pct: '2.40', rvol_5d: '1.35', available: true },
+                UMAC: { sector: 'Aerospace & Defense', short_label: 'Defense', etf: 'ITA', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, flow_delta_5d: 21, rs_5d_pct: '2.40', rvol_5d: '1.35', available: true },
                 REGN: { sector: 'Biotech', short_label: 'Biotech', etf: 'XBI', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rvol_5d: '1.20', available: true },
                 ZZZZ: { sector: 'Other', short_label: 'Other', etf: null, phase: null, strength_score: null, flow_score: null, rs_5d_pct: null, rvol_5d: null, available: false },
             },
@@ -3307,7 +3339,14 @@ async function main() {
 
         const umacCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="UMAC"]').cells[8];
         assert(umacCell.textContent.includes('Defense') && umacCell.textContent.includes('ITA') && umacCell.textContent.includes('74'), `UMAC sector cell: ${umacCell.textContent}`);
-        assert(umacCell.querySelector('.rot-mini-fill.inflow'), 'UMAC should show inflow mini bar');
+        assert(umacCell.querySelector('.rot-flow-fill.inflow'), 'UMAC should show inflow (right-growing) flow bar');
+        assert(umacCell.querySelector('.pos-sector-score').textContent.includes('+74'), `UMAC signed flow: ${umacCell.textContent}`);
+        const umacTrend = umacCell.querySelector('.pos-sector-trend');
+        assert(umacTrend && umacTrend.textContent.includes('▲') && umacTrend.textContent.includes('+21'), `UMAC trend: ${umacCell.textContent}`);
+        const regnCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="REGN"]').cells[8];
+        assert(regnCell.querySelector('.pos-sector-score').textContent.includes('\u221262'), `REGN outflow must be signed: ${regnCell.textContent}`);
+        assert(regnCell.querySelector('.rot-flow-fill.outflow'), 'REGN should show outflow (left-growing) flow bar');
+        assert(!regnCell.querySelector('.pos-sector-trend'), 'no trend chip without flow_delta_5d');
         const zzzCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="ZZZZ"]').cells[8];
         assert.strictEqual(zzzCell.textContent.trim(), '—', 'unmapped ticker should show —');
 
