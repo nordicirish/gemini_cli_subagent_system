@@ -106,7 +106,7 @@ class TestRunPromptConversation(unittest.TestCase):
         self.assertEqual(resp.text, "Final answer")
         self.assertEqual(resp.agy_conversation_id, CONV_A)
         self.assertEqual(resp.agy_usage["cache_read_tokens"], 40_000)
-        self.assertEqual(cmd[-2:], ["--output-format", "json"])
+        self.assertEqual(cmd[-2:], ["--output-format", "stream-json"])  # single-JSON output still parsed
         self.assertNotIn("--conversation", cmd)
         delete_later.assert_called_once()
         self.assertEqual(delete_later.call_args[0][0], CONV_A)

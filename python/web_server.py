@@ -410,6 +410,61 @@ def check_cancelled():
         active_evt = _active_turn_event
         return bool(cancel_event.is_set() or (active_evt is not None and active_evt.is_set()))
 
+def _agy_violation_message(events: Any) -> str:
+    """Chat error for a turn discarded because an agy run used a blocked built-in tool."""
+    tools: List[str] = []
+    for ev in events or []:
+        if isinstance(ev, dict) and ev.get("completed"):
+            for name in ev.get("tools") or ["(not on the locked agent)"]:
+                if str(name) not in tools:
+                    tools.append(str(name))
+    return ("This Council answer was discarded for safety: the AI engine used a built-in capability that GEM blocks "
+            f"({', '.join(tools) or 'unknown'}). Nothing from it was kept. Please ask again; if this repeats, "
+            "re-run scripts/probe_agy_lockdown.py.")
+
+
+def _discard_agy_violation_turn(turn_id: str, events: Any) -> Dict[str, Any]:
+    """Lockdown layer 3, fail closed: drop everything a turn produced once one of its agy runs used a built-in tool.
+
+    Runs before the turn's answer is processed, so no proposal is staged from it, no decision-log row is written and
+    no alert is armed or reconciled. Proposals that tool rounds already staged for this turn are discarded here, and
+    the agy conversation is never resumed.
+    """
+    _retire_session_conversation(global_chat_session, "blocked built-in tool use in turn")
+    discarded = 0
+    for proposal in PROPOSAL_STORE.list(status="pending", turn_id=turn_id):
+        try:
+            PROPOSAL_STORE.discard(proposal["proposal_id"])
+            discarded += 1
+        except Exception as exc:
+            framework.log(f"[Security Alert] Could not discard proposal from a discarded turn: {redact_secrets(str(exc))}")
+    for proposal in IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id):
+        try:
+            IMPROVEMENT_STORE.discard(proposal["id"])
+            discarded += 1
+        except Exception as exc:
+            framework.log(f"[Security Alert] Could not discard improvement proposal from a discarded turn: "
+                          f"{redact_secrets(str(exc))}")
+    framework.log(f"[Security Alert] Council turn discarded: an AI engine run used a blocked built-in tool "
+                  f"({discarded} pending proposal(s) from the turn discarded).")
+    return {"status": "error", "code": "agy_tool_violation", "message": _agy_violation_message(events),
+            "turn_id": turn_id}
+
+
+def _agy_tool_attempt_warning(events: Any, base_warning: Optional[str] = None) -> Optional[str]:
+    """Chat notice for built-in tool attempts that were blocked (the answer itself was kept)."""
+    tools: List[str] = []
+    for ev in events or []:
+        if isinstance(ev, dict) and not ev.get("completed"):
+            for name in ev.get("tools") or []:
+                if str(name) not in tools:
+                    tools.append(str(name))
+    if not tools:
+        return base_warning
+    msg = f"The AI engine tried to use blocked built-in tools ({', '.join(tools)}); they were blocked and the answer was kept."
+    return f"{msg} {base_warning}" if base_warning else msg
+
+
 def _data_packet_shed_warning(events: Any, base_warning: Optional[str] = None) -> Optional[str]:
     """Chat notice naming the DATA_PACKET sections left out this turn to fit the model's input limit."""
     sections: List[str] = []
@@ -1336,6 +1391,7 @@ def chat_endpoint(req: ChatRequest):
                 _active_turn_event = turn_event
                 activated = True
             agent_framework.drain_data_packet_shed_events()  # start this turn with a clean record
+            agent_framework.drain_agy_tool_events()
 
             # Tag proposals staged by agent update_ssot tool calls during this turn
             PROPOSAL_STORE.current_turn_id = turn_id
@@ -1416,6 +1472,11 @@ def chat_endpoint(req: ChatRequest):
                     "cancelled": True,
                     "turn_id": turn_id,
                 }
+
+            # Lockdown layer 3 check runs before anything from the turn is staged, logged or armed.
+            tool_events = agent_framework.drain_agy_tool_events()
+            if any(ev.get("completed") for ev in tool_events):
+                return _discard_agy_violation_turn(turn_id, tool_events)
 
             full_response = agent_framework._strip_function_call_blocks(dispatch_res["response"])
             if not full_response:
@@ -1624,6 +1685,11 @@ def chat_endpoint(req: ChatRequest):
             global active_model_warning
             active_model_warning = check_model_validity(ORCHESTRATOR_MODEL)
             turn_warning = _data_packet_shed_warning(agent_framework.drain_data_packet_shed_events(), active_model_warning)
+            # Background runs during answer processing (none expected) are re-checked before the answer is returned.
+            late_events = agent_framework.drain_agy_tool_events()
+            if any(ev.get("completed") for ev in late_events):
+                return _discard_agy_violation_turn(turn_id, late_events)
+            turn_warning = _agy_tool_attempt_warning(tool_events + late_events, turn_warning)
 
             # Log diagnostics to console/queue
             usage_lock = getattr(framework, "_usage_lock", None)
@@ -1652,6 +1718,9 @@ def chat_endpoint(req: ChatRequest):
             import traceback
             traceback.print_exc()
             error_msg = str(e)
+            failed_events = agent_framework.drain_agy_tool_events()
+            if isinstance(e, agent_framework.AgyToolViolation) or any(ev.get("completed") for ev in failed_events):
+                return _discard_agy_violation_turn(turn_id, failed_events or [{"completed": True, "tools": []}])
             with _turn_registry_lock:
                 turn_cancelled = bool(
                     turn_event.is_set()

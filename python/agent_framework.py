@@ -1111,8 +1111,12 @@ def agy_workspace_dir() -> str:
     agy treats its cwd (and any parent up to the repo root) as a workspace and loads the engineering
     agents' `.agents/` config there: the Stop hook ran the stage gate after every Council answer
     (~24 s idle per call) and engineering rules/skills added ~3,200 input tokens. Measured 2026-12-02:
-    repo cwd 32.9 s / 28,760 tokens vs. outside cwd 9.8 s / 25,540 tokens for the same prompt. An
-    empty directory outside the repo also keeps agy's built-in file tools away from repo data.
+    repo cwd 32.9 s / 28,760 tokens vs. outside cwd 9.8 s / 25,540 tokens for the same prompt.
+
+    The folder does NOT confine agy's built-in tools: probes on 2026-12-20 showed headless agy reading and
+    writing files anywhere by absolute path, and running web searches. The lockdown is the locked
+    `gem-council` agent written here (no built-in tools), deny rules passed with --settings, and the
+    tool-step detector in run_prompt (see AGY_LOCKDOWN_SETTINGS).
     """
     base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
     path = os.path.join(base, "gem_council", "agy_workspace")
@@ -1199,6 +1203,100 @@ class AgyConversationJanitor:
 AGY_CONVERSATION_JANITOR = AgyConversationJanitor()
 
 
+# --- Lockdown of agy's built-in tools (Owner decision 2026-12-20: four layers, fail closed) ---------------
+# 1. Every run uses the locked agent below: excludeDefaultComponents drops agy's built-in tools and default
+#    prompt (~20k input tokens per call). The app's own tools are unaffected: the model requests them as text.
+# 2. --settings: Default agent mode (not Auto) and deny rules, in case the agent fails to load. Deny rules
+#    cannot stop search_web (probe 2026-12-20), which is why layer 1 is the main control.
+# 3. run_prompt reads agy's stream-json tool steps: a completed built-in tool step, or a run not on the locked
+#    agent, discards the answer (AgyToolViolation); a blocked attempt is logged and reported in chat.
+# 4. scripts/probe_agy_lockdown.py re-checks all of this live (re-run after every agy update).
+COUNCIL_AGENT_NAME = "gem-council"
+COUNCIL_AGENT_MD = (
+    "---\n"
+    f"name: {COUNCIL_AGENT_NAME}\n"
+    "description: GEM Council text-only analysis engine with no built-in tools (written by GEM; do not edit).\n"
+    "excludeDefaultComponents: true\n"
+    "tools: []\n"
+    "---\n\n"
+    "You have no built-in tools: no files, commands, web, browser or MCP. Follow the instructions in each "
+    "message, including any text-based tool-request format they describe; the application runs those requests.\n"
+)
+AGY_LOCKDOWN_SETTINGS: Dict[str, Any] = {
+    "agentMode": "",
+    "permissions": {"deny": ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"]},
+}
+_council_agent_lock = threading.Lock()
+_agy_tool_event_lock = threading.Lock()
+_agy_tool_events: List[Dict[str, Any]] = []
+
+
+class AgyToolViolation(PermissionError):
+    """An agy run used a built-in tool, or ran without the locked agent: its answer is discarded."""
+
+
+def ensure_council_agent(workspace: str) -> str:
+    """Writes (or repairs) the locked gem-council agent definition in the agy workspace; returns its path."""
+    path = os.path.join(workspace, ".agents", "agents", COUNCIL_AGENT_NAME, "agent.md")
+    with _council_agent_lock:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                if f.read() == COUNCIL_AGENT_MD:
+                    return path
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(COUNCIL_AGENT_MD)
+        os.replace(tmp, path)
+    return path
+
+
+def agy_lockdown_args() -> List[str]:
+    """CLI flags that put an agy run on the locked agent with the backup deny rules (session only, never saved)."""
+    return ["--agent", COUNCIL_AGENT_NAME, "--settings", json.dumps(AGY_LOCKDOWN_SETTINGS, separators=(",", ":"))]
+
+
+def drain_agy_tool_events() -> List[Dict[str, Any]]:
+    """Returns and clears built-in tool events since the last call: {"tools", "model", "completed"}.
+    completed=True means a run used a tool (or ran off the locked agent) and its answer was discarded."""
+    with _agy_tool_event_lock:
+        events = list(_agy_tool_events)
+        _agy_tool_events.clear()
+    return events
+
+
+def _check_agy_lockdown(steps: List[Dict[str, Any]], agent: Optional[str], saw_stream: bool, model: str) -> None:
+    """Layer 3: raise AgyToolViolation on any completed built-in tool step or a run off the locked agent;
+    record blocked attempts. Plain-text or single-JSON output (no stream events) cannot be checked."""
+    completed = sorted({str(s.get("tool_name") or "?") for s in steps if str(s.get("state") or "").upper() == "DONE"})
+    attempted = sorted({str(s.get("tool_name") or "?") for s in steps})
+    if completed:
+        llm_logger.error("[AgyLockdown] built-in tool(s) %s COMPLETED on %s: answer discarded.", ", ".join(completed), model)
+        _record_agy_tool_event({"tools": completed, "model": model, "completed": True})
+        raise AgyToolViolation(
+            "Council answer discarded: the AI engine used a blocked built-in capability "
+            f"({', '.join(completed)}). Nothing from that answer was kept."
+        )
+    if saw_stream and agent != COUNCIL_AGENT_NAME:
+        llm_logger.error("[AgyLockdown] agy ran as agent %r, not %r: answer discarded.", agent, COUNCIL_AGENT_NAME)
+        _record_agy_tool_event({"tools": [], "model": model, "completed": True, "agent": agent})
+        raise AgyToolViolation(
+            "Council answer discarded: the AI engine did not start with its locked, tool-free setup "
+            f"(agent {agent!r}). Nothing from that answer was kept."
+        )
+    if attempted:
+        llm_logger.error("[AgyLockdown] blocked built-in tool attempt(s) %s on %s.", ", ".join(attempted), model)
+        _record_agy_tool_event({"tools": attempted, "model": model, "completed": False})
+
+
+def _record_agy_tool_event(event: Dict[str, Any]) -> None:
+    with _agy_tool_event_lock:
+        _agy_tool_events.append(event)
+        del _agy_tool_events[:-20]
+
+
 def parse_agy_json_output(out: str) -> Optional[Dict[str, Any]]:
     """agy --output-format json prints one result object; returns it, or None if the output is not that JSON."""
     text = (out or "").strip()
@@ -1227,9 +1325,16 @@ def parse_agy_stream_line(line: str) -> Optional[Dict[str, Any]]:
     if not isinstance(event, dict):
         return None
     if event.get("event") == "init" and isinstance(event.get("conversation_id"), str):
-        return {"init": event["conversation_id"]}
+        parsed: Dict[str, Any] = {"init": event["conversation_id"]}
+        agent = (event.get("init") or {}).get("agent") if isinstance(event.get("init"), dict) else None
+        if isinstance(agent, str) and agent:
+            parsed["agent"] = agent
+        return parsed
     if event.get("event") == "step_update":
         step = event.get("step_update") or {}
+        if step.get("step_type") == "tool":
+            return {"tool": {"tool_name": step.get("tool_name"), "state": step.get("state"),
+                             "step_index": step.get("step_index")}}
         delta = step.get("text_delta")
         if step.get("step_type") == "agent_response" and isinstance(delta, str) and delta:
             return {"delta": delta}
@@ -1270,6 +1375,8 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
 
     raw_lines: List[str] = []
     deltas: List[str] = []
+    steps: List[Dict[str, Any]] = []
+    agent: Optional[str] = None
     result: Optional[Dict[str, Any]] = None
     conversation_id: Optional[str] = None
     saw_json = False
@@ -1282,6 +1389,9 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
             saw_json = True
             if "init" in parsed:
                 conversation_id = parsed["init"]
+                agent = parsed.get("agent", agent)
+            elif "tool" in parsed:
+                steps.append(parsed["tool"])
             elif "delta" in parsed:
                 deltas.append(parsed["delta"])
                 try:
@@ -1307,7 +1417,43 @@ def _stream_agy_process(proc: Any, full_prompt: str, on_text_delta: Callable[[st
     else:
         final = {"text": "".join(deltas) if saw_json else raw, "status": None, "error": None, "usage": {},
                  "conversation_id": conversation_id}
+    final.update({"steps": steps, "agent": agent, "saw_stream": saw_json})
     return raw, "".join(err_parts), final
+
+
+def parse_agy_stream_output(out: str) -> Optional[Dict[str, Any]]:
+    """Complete agy --output-format stream-json stdout -> the same dict _stream_agy_process returns
+    (text, status, error, usage, conversation_id, steps, agent, saw_stream); None if it holds no stream events."""
+    deltas: List[str] = []
+    steps: List[Dict[str, Any]] = []
+    agent: Optional[str] = None
+    result: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = None
+    saw = False
+    for line in (out or "").splitlines():
+        parsed = parse_agy_stream_line(line)
+        if parsed is None:
+            continue
+        saw = True
+        if "init" in parsed:
+            conversation_id = parsed["init"]
+            agent = parsed.get("agent", agent)
+        elif "tool" in parsed:
+            steps.append(parsed["tool"])
+        elif "delta" in parsed:
+            deltas.append(parsed["delta"])
+        else:
+            result = parsed["result"]
+    if not saw:
+        return None
+    final: Dict[str, Any] = {"text": "".join(deltas), "status": None, "error": None, "usage": {},
+                             "conversation_id": conversation_id}
+    if result is not None:
+        final.update({"text": str(result.get("response") or "".join(deltas)), "status": result.get("status"),
+                      "error": result.get("error"), "usage": result.get("usage") or {},
+                      "conversation_id": result.get("conversation_id") or conversation_id})
+    final.update({"steps": steps, "agent": agent, "saw_stream": True})
+    return final
 
 
 def describe_data_packet(packet: Any) -> Dict[str, int]:
@@ -1681,9 +1827,9 @@ class AntigravityAgentRunner:
     ) -> AntigravityResponse:
         """Runs one agy CLI turn.
 
-        With on_text_delta, agy streams (--output-format stream-json) and each text fragment is passed to
-        the callback as it is written; otherwise agy prints one JSON result (--output-format json). Either
-        way the returned text is agy's final response, identical to plain text mode (non-JSON output is
+        Every run uses --output-format stream-json so its tool steps can be checked (lockdown layer 3). With
+        on_text_delta each text fragment is passed to the callback as it is written; otherwise the output is
+        parsed once agy exits. Either way the returned text is agy's final response, identical to plain text mode (non-JSON output is
         used verbatim). conversation_id resumes that agy conversation (--conversation). The call's own
         conversation is deleted afterwards (AGY_CONVERSATION_JANITOR) unless keep_conversation is True.
         The response carries agy_conversation_id and agy_usage (real token counts incl. cache reads)."""
@@ -1723,7 +1869,11 @@ class AntigravityAgentRunner:
         streaming = on_text_delta is not None
         if conversation_id:
             cmd += ["--conversation", str(conversation_id)]
-        cmd += ["--output-format", "stream-json" if streaming else "json"]
+        workspace = agy_workspace_dir()
+        ensure_council_agent(workspace)  # layer 1: the locked, tool-free agent must exist before agy starts
+        cmd += agy_lockdown_args()
+        # stream-json on every run so layer 3 can see agy's tool steps; non-streaming runs parse it afterwards.
+        cmd += ["--output-format", "stream-json"]
 
         popen_kwargs = {
             "stdin": subprocess.PIPE,
@@ -1732,7 +1882,7 @@ class AntigravityAgentRunner:
             "text": True,
             "encoding": "utf-8",
             # Never the repo: agy would load the engineering .agents/ hooks (see agy_workspace_dir).
-            "cwd": agy_workspace_dir(),
+            "cwd": workspace,
         }
         if sys.platform != "win32":
             popen_kwargs["start_new_session"] = True
@@ -1824,15 +1974,24 @@ class AntigravityAgentRunner:
                 agy_result = dict(stream_holder)
                 out = stream_holder.get("text", out)
         else:
-            parsed_json = parse_agy_json_output(out)
-            agy_result = (
-                {"text": str(parsed_json.get("response") or ""), "status": parsed_json.get("status"), "error": parsed_json.get("error"),
-                 "usage": parsed_json.get("usage") or {}, "conversation_id": parsed_json.get("conversation_id")}
-                if parsed_json is not None else None
-            )
+            agy_result = parse_agy_stream_output(out)
+            if agy_result is None:  # older agy / test doubles: one JSON result object or plain text
+                parsed_json = parse_agy_json_output(out)
+                agy_result = (
+                    {"text": str(parsed_json.get("response") or ""), "status": parsed_json.get("status"), "error": parsed_json.get("error"),
+                     "usage": parsed_json.get("usage") or {}, "conversation_id": parsed_json.get("conversation_id")}
+                    if parsed_json is not None else None
+                )
             if agy_result is not None:
                 out = agy_result["text"]
         produced_id = (agy_result or {}).get("conversation_id")
+        try:
+            _check_agy_lockdown(list((agy_result or {}).get("steps") or []), (agy_result or {}).get("agent"),
+                                bool((agy_result or {}).get("saw_stream")), model)
+        except AgyToolViolation:
+            if produced_id:  # fail closed: the conversation is never kept or resumed
+                AGY_CONVERSATION_JANITOR.delete_later(produced_id, agy_path=self.agy_path)
+            raise
         if produced_id and not keep_conversation:
             AGY_CONVERSATION_JANITOR.delete_later(produced_id, agy_path=self.agy_path)
 
@@ -2129,6 +2288,13 @@ class AntigravityChatSession:
 
     # --- S5b: resumable agy conversation for the orchestrator ---------------------------------------
     def _invoke(self, prompt: str, system: str, extra: Dict[str, Any]):
+        try:
+            return self._invoke_unchecked(prompt, system, extra)
+        except AgyToolViolation:
+            self.retire_conversation("blocked built-in tool use")  # fail closed: never resume it
+            raise
+
+    def _invoke_unchecked(self, prompt: str, system: str, extra: Dict[str, Any]):
         if self.generate_fn is not None:
             return self.generate_fn(prompt, system, self.mode, **extra) if extra else self.generate_fn(prompt, system, self.mode)
         run_extra = dict(extra)

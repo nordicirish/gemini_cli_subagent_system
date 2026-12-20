@@ -25,6 +25,11 @@ def _delta(text, state="ACTIVE", step_type="agent_response"):
     return _line({"event": "step_update", "step_update": {"step_type": step_type, "state": state, "text_delta": text}})
 
 
+def _init(agent="gem-council", conv="c0ffee00-0000-4000-8000-000000000000"):
+    """agy's first stream-json event; real runs name the locked agent (lockdown layer 3 checks it)."""
+    return _line({"event": "init", "conversation_id": conv, "init": {"agent": agent, "model": "m"}})
+
+
 def _result(response, status="SUCCESS", error=None):
     return _line({"event": "result", "result": {"status": status, "response": response, "error": error,
                                                 "usage": {"input_tokens": 100, "cache_read_tokens": 40}}})
@@ -98,7 +103,7 @@ class TestRunPromptStreaming(unittest.TestCase):
 
         def fake_popen(cmd, **popen_kwargs):
             captured["cmd"] = list(cmd)
-            return _FakeProc(lines)
+            return _FakeProc([_init()] + list(lines))
 
         runner = af.AntigravityAgentRunner(agy_path="mock_agy.exe")
         with patch("agent_framework.subprocess.Popen", side_effect=fake_popen), \
@@ -114,13 +119,14 @@ class TestRunPromptStreaming(unittest.TestCase):
         self.assertEqual(seen, ["Draft ", "text"])
         self.assertEqual(cmd[-2:], ["--output-format", "stream-json"])
         self.assertIn("--sandbox", cmd)
+        self.assertEqual(cmd[cmd.index("--agent") + 1], af.COUNCIL_AGENT_NAME)
 
     def test_stream_error_result_raises(self):
         with self.assertRaises(RuntimeError) as ctx:
             self._run([_result("", status="ERROR", error="model overloaded")], on_text_delta=lambda t: None)
         self.assertIn("model overloaded", str(ctx.exception))
 
-    def test_non_streaming_uses_json_output_and_keeps_plain_text_fallback(self):
+    def test_non_streaming_uses_stream_json_output_and_keeps_plain_text_fallback(self):
         mock_proc = MagicMock()
         mock_proc.pid, mock_proc.returncode = 1, 0
         mock_proc.poll.return_value = 0
@@ -135,7 +141,7 @@ class TestRunPromptStreaming(unittest.TestCase):
         with patch("agent_framework.subprocess.Popen", side_effect=fake_popen), patch("agent_framework._cleanup_subprocess"):
             resp = runner.run_prompt("Q", system_instruction="SYS")
         self.assertEqual(resp.text, "plain reply")          # non-JSON output used verbatim
-        self.assertEqual(captured["cmd"][-2:], ["--output-format", "json"])
+        self.assertEqual(captured["cmd"][-2:], ["--output-format", "stream-json"])  # tool steps visible (lockdown)
         self.assertIsNone(resp.agy_conversation_id)
 
 
@@ -163,7 +169,7 @@ class TestAgyWorkspaceIsolation(unittest.TestCase):
 
         def fake_popen(cmd, **kwargs):
             captured.update(kwargs)
-            return _FakeProc([_result("ok")])
+            return _FakeProc([_init(), _result("ok")])
 
         with patch("agent_framework.subprocess.Popen", side_effect=fake_popen), patch("agent_framework._cleanup_subprocess"):
             af.AntigravityAgentRunner(agy_path="mock_agy.exe").run_prompt("Q", on_text_delta=lambda t: None)
