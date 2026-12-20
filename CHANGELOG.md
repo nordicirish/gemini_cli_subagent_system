@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Sector rotation map: readable by default and true-size labels (`static/app.js`, `static/index.html`, `static/styles.css`)
+- The map now shows a short 3-session direction arrow per sector instead of fifteen overlapping 10-session tails. Hovering or focusing a sector reveals its full trail and fades the others; **Show all 10-day trails** (remembered in `localStorage`) restores every trail.
+- The SVG is drawn at the container's real pixel width (360–1100px, re-rendered on resize via `ResizeObserver`) instead of a stretched 800-unit `viewBox`, so labels stay at the 12px floor when the AI Council docks and don't grow on wide screens. Cache-busters bumped (`styles.css?v=19.25`, `app.js?v=19.56`).
+
 ### Sector rotation: self-normalised flow & momentum with a rotation map (`python/sector_rotation.py`, `static/index.html`, `static/app.js`, `static/styles.css`)
 - **Scoring:** new `compute_rrg()` (an open approximation of the RS-Ratio / RS-Momentum method, all `Decimal`): RS = 100 × ETF / `SPY` close → 10-session EMA → **RS-Ratio** = 100 + z-score over 40 sessions → **RS-Momentum** = 100 + z-score of the 5-session RS-Ratio change over 20 sessions. Uses exactly the trailing `RRG_SERIES_BARS` (92) `SPY` sessions and fails closed (`null`) when any is missing for the ETF or history is short; a flat relative line is `NEUTRAL` 100/100.
 - **New row fields:** `rs_ratio`, `rs_momentum`, `rrg_quadrant` (`LEADING` / `WEAKENING` / `LAGGING` / `IMPROVING` / `NEUTRAL`), `flow_scaled` and `momentum_scaled` (±3 sd → ±100, clamped), `flow_scaled_history` and `rrg_tail` (last 10 sessions); `ticker_sectors` carry `flow_scaled`, `momentum_scaled`, `rrg_quadrant`. Yahoo fetch range raised from `3mo` to `6mo` (same request count).

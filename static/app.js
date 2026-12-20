@@ -3319,10 +3319,18 @@ function _rotNumOrNaN(v) {
     return Number(v);
 }
 
-// Rotation map: x = RS-Ratio (flow vs own history), y = RS-Momentum, both centred on 100; tails = last 10 sessions.
+const ROT_MAP_STUB_SESSIONS = 3; // default arrow: position N sessions ago -> now
+const ROT_MAP_TRAILS_KEY = 'gem_rot_map_trails';
+let _rotMapLastItems = [];
+let _rotMapRenderedWidth = 0;
+
+// Rotation map: x = RS-Ratio (flow vs own history), y = RS-Momentum, both centred on 100.
+// Drawn at the container's real pixel width (no viewBox scaling) so 12px text stays 12px when the Council docks.
+// Each sector shows a short arrow (last 3 sessions); its full 10-session trail appears on hover/focus or via the toggle.
 function renderSectorRotationMap(items) {
     const host = document.getElementById('sector-rotation-map');
     if (!host) return;
+    _rotMapLastItems = Array.isArray(items) ? items : [];
     const pts = (Array.isArray(items) ? items : [])
         .map((item) => {
             const tail = (Array.isArray(item.rrg_tail) ? item.rrg_tail : [])
@@ -3336,8 +3344,10 @@ function renderSectorRotationMap(items) {
         return;
     }
 
-    const W = 800;
-    const H = 440;
+    const avail = host.clientWidth ? host.clientWidth - 24 : 0; // .rot-map-wrap has 12px side padding
+    const W = Math.round(Math.max(360, Math.min(1100, avail || 800)));
+    const H = Math.round(Math.max(300, Math.min(480, W * 0.55)));
+    _rotMapRenderedWidth = W;
     const pad = { l: 46, r: 16, t: 16, b: 32 };
     let devX = 0;
     let devY = 0;
@@ -3409,13 +3419,34 @@ function renderSectorRotationMap(items) {
         const hy = sy(head[1]);
         const line = tail.length > 1 ? `<polyline class="rrg-tail" points="${tail.map(([x, y]) => `${f(sx(x))},${f(sy(y))}`).join(' ')}" />` : '';
         const dots = tail.slice(0, -1).map(([x, y], i) => `<circle class="rrg-tail-dot" cx="${f(sx(x))}" cy="${f(sy(y))}" r="1.6" style="opacity: ${(0.25 + (0.6 * i) / Math.max(1, tail.length - 1)).toFixed(2)};" />`).join('');
+        const trail = (line || dots) ? `<g class="rrg-trail">${line}${dots}</g>` : '';
+        const r = held ? 6 : 5;
+        // Short direction arrow: from ROT_MAP_STUB_SESSIONS sessions ago to now, arrowhead just outside the dot.
+        const stubPts = tail.slice(-(ROT_MAP_STUB_SESSIONS + 1)).map(([x, y]) => [sx(x), sy(y)]);
+        let stub = '';
+        if (stubPts.length > 1) {
+            const [ax, ay] = stubPts[0];
+            let [px, py] = stubPts[stubPts.length - 2];
+            if (Math.hypot(hx - px, hy - py) < 1) [px, py] = [ax, ay];
+            const len = Math.hypot(hx - px, hy - py);
+            stub = `<polyline class="rrg-stub" points="${stubPts.map(([x, y]) => `${f(x)},${f(y)}`).join(' ')}" />`;
+            if (len >= 1) {
+                const ux = (hx - px) / len;
+                const uy = (hy - py) / len;
+                const tipX = hx + ux * (r + 7);
+                const tipY = hy + uy * (r + 7);
+                const baseX = hx + ux * (r + 1);
+                const baseY = hy + uy * (r + 1);
+                stub += `<polygon class="rrg-arrow" points="${f(tipX)},${f(tipY)} ${f(baseX - uy * 4)},${f(baseY + ux * 4)} ${f(baseX + uy * 4)},${f(baseY - ux * 4)}" />`;
+            }
+        }
         const df = _rotDisplayFlow(item);
         const mom = _rotIntOrNull(item.momentum_scaled);
         const aria = _escAlertHtml(`${secRaw}: ${qm.label}, flow ${_fmtSignedInt(df.value)}, momentum ${_fmtSignedInt(mom)}${held ? ', held' : ''}. Click to find in table.`);
         const lp = labelPos.get(p);
         return `<g class="rrg-series ${qm.cls}${held ? ' is-held' : ''}" data-rot-rrg-sector="${sec}" tabindex="0" role="button" aria-label="${aria}">`
-            + `<title>${aria}</title>${line}${dots}`
-            + `<circle class="rrg-head" cx="${f(hx)}" cy="${f(hy)}" r="${held ? 6 : 5}" />`
+            + `<title>${aria}</title>${trail}${stub}`
+            + `<circle class="rrg-head" cx="${f(hx)}" cy="${f(hy)}" r="${r}" />`
             + (Math.abs(lp.y - (hy + 4)) > 0.5 ? `<line class="rrg-leader" x1="${f(hx)}" y1="${f(hy)}" x2="${f(lp.x)}" y2="${f(lp.y - 4)}" />` : '')
             + `<text class="rrg-label" x="${f(lp.x)}" y="${f(lp.y)}" text-anchor="${lp.anchor}">${label}</text></g>`;
     }).join('');
@@ -3428,9 +3459,46 @@ function renderSectorRotationMap(items) {
             })
             .filter(Boolean)
             .join('; '));
-    host.innerHTML = `<svg class="rrg-chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="${summary}">${quadSvg}${axes}${series}</svg>`;
+    host.innerHTML = `<svg class="rrg-chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${summary}">${quadSvg}${axes}${series}</svg>`;
 }
 window.renderSectorRotationMap = renderSectorRotationMap;
+
+function _applyRotMapTrails(show) {
+    const host = document.getElementById('sector-rotation-map');
+    if (!host) return;
+    if (show) host.classList.add('show-trails');
+    else host.classList.remove('show-trails');
+}
+
+(function _initRotationMapView() {
+    const host = document.getElementById('sector-rotation-map');
+    const toggle = document.getElementById('sector-rotation-map-trails');
+    if (toggle) {
+        let saved = false;
+        try { saved = localStorage.getItem(ROT_MAP_TRAILS_KEY) === '1'; } catch (_) { saved = false; }
+        toggle.checked = saved;
+        _applyRotMapTrails(saved);
+        toggle.addEventListener('change', () => {
+            _applyRotMapTrails(toggle.checked);
+            try { localStorage.setItem(ROT_MAP_TRAILS_KEY, toggle.checked ? '1' : '0'); } catch (_) { /* storage unavailable */ }
+        });
+    }
+    // Re-render at the new pixel width when the container resizes (e.g. AI Council docks/undocks).
+    if (host && typeof ResizeObserver === 'function') {
+        let frame = 0;
+        const ro = new ResizeObserver(() => {
+            if (frame) return;
+            frame = requestAnimationFrame(() => {
+                frame = 0;
+                const avail = host.clientWidth ? host.clientWidth - 24 : 0;
+                if (avail && Math.abs(Math.max(360, Math.min(1100, avail)) - _rotMapRenderedWidth) > 8 && _rotMapLastItems.length) {
+                    renderSectorRotationMap(_rotMapLastItems);
+                }
+            });
+        });
+        ro.observe(host);
+    }
+})();
 
 function renderSectorRotationPanel(status) {
     const tbody = document.getElementById('sector-rotation-tbody');

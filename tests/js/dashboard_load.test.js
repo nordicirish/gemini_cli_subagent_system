@@ -3142,6 +3142,26 @@ async function main() {
         assert.strictEqual(rrgSvg.querySelectorAll('g.rrg-series[data-rot-rrg-sector="Energy"] .rrg-tail-dot').length, 2, 'tail dots for prior sessions');
         assert(rrgSvg.getAttribute('aria-label').includes('Improving: Energy'), `map summary: ${rrgSvg.getAttribute('aria-label')}`);
         assert.strictEqual(rrgSvg.querySelectorAll('rect.rrg-quad').length, 4, 'four quadrant backgrounds');
+        // Drawn at real pixel size (width attr == viewBox width, no CSS stretch) so 12px labels stay 12px
+        const vb = rrgSvg.getAttribute('viewBox').split(' ');
+        assert.strictEqual(rrgSvg.getAttribute('width'), vb[2], 'svg width must equal viewBox width (no scaling)');
+        assert.strictEqual(rrgSvg.getAttribute('height'), vb[3], 'svg height must equal viewBox height (no scaling)');
+        // Default view: short arrow per sector; full 10-session trail lives in a hidden .rrg-trail group
+        const energyG = rrgSvg.querySelector('g.rrg-series[data-rot-rrg-sector="Energy"]');
+        assert(energyG.querySelector('polyline.rrg-stub'), 'each sector draws a short direction stub');
+        assert(energyG.querySelector('polygon.rrg-arrow'), 'stub ends in an arrowhead');
+        assert(energyG.querySelector('g.rrg-trail polyline.rrg-tail'), 'full trail is kept for hover / toggle');
+        const trailsToggle = doc.getElementById('sector-rotation-map-trails');
+        const mapHost = doc.getElementById('sector-rotation-map');
+        assert(trailsToggle && !trailsToggle.checked && !mapHost.classList.contains('show-trails'), 'trails off by default');
+        trailsToggle.checked = true;
+        trailsToggle.dispatchEvent(new window.Event('change', { bubbles: true }));
+        assert(mapHost.classList.contains('show-trails'), 'toggle shows all trails');
+        assert.strictEqual(window.localStorage.getItem('gem_rot_map_trails'), '1', 'trail preference persists');
+        trailsToggle.checked = false;
+        trailsToggle.dispatchEvent(new window.Event('change', { bubbles: true }));
+        assert(!mapHost.classList.contains('show-trails'));
+        assert.strictEqual(window.localStorage.getItem('gem_rot_map_trails'), '0');
         rrgSvg.querySelector('g.rrg-series[data-rot-rrg-sector="Energy"] .rrg-head').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         assert.strictEqual(doc.activeElement, xleRow, 'clicking a map point focuses its table row');
         assert(xleRow.classList.contains('rot-row-flash'), 'focused row flashes');
