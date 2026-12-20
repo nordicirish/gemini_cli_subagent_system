@@ -1173,12 +1173,37 @@ async def update_scout_config(req: Request):
         return JSONResponse({"status": "error", "detail": "Failed to persist scout configuration"}, status_code=503)
     return JSONResponse({"status": "success", "scout_limit": SCOUT_LIMIT, "scout_max_rsi": SCOUT_MAX_RSI})
 
+_GROUNDING_SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.^=-]{0,11}$")
+# The news check's reply is untrusted web text that lands in every DATA_PACKET: only these fields, each capped.
+_GROUNDING_TEXT_FIELDS = {"headline": 200, "summary": 600, "catalyst_type": 40}
+
+
+def _clean_grounding_result(parsed: Any) -> dict:
+    """Keeps only headline, summary, catalyst_type (strings, capped) and sentiment_score (a number in [-1, 1])."""
+    if not isinstance(parsed, dict):
+        raise ValueError("News grounding reply is not a JSON object.")
+    clean: dict = {}
+    for key, limit in _GROUNDING_TEXT_FIELDS.items():
+        value = parsed.get(key)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            clean[key] = text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    score = parsed.get("sentiment_score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score) and -1.0 <= score <= 1.0:
+        clean["sentiment_score"] = score
+    if not clean.get("headline") and not clean.get("summary"):
+        raise ValueError("News grounding reply has no headline or summary.")
+    return clean
+
+
 def _execute_news_grounding_raw(symbol: str, cancel_check: Optional[Callable[[], bool]] = None) -> dict:
     """
     Internal raw execution of news grounding via Antigravity Agent.
     Executed by background worker threads; does not touch coordinator state directly.
     """
-    symbol_clean = symbol.strip().upper()
+    symbol_clean = str(symbol or "").strip().upper()
+    if not _GROUNDING_SYMBOL_RE.match(symbol_clean):
+        raise ValueError(f"Invalid ticker symbol for news grounding: {symbol_clean[:20]!r}")
     template = load_background_news_grounding_prompt()
     if "{symbol}" in template:
         prompt = template.format(symbol=symbol_clean)
@@ -1193,7 +1218,8 @@ def _execute_news_grounding_raw(symbol: str, cancel_check: Optional[Callable[[],
     try:
         from agent_framework import AntigravityAgentRunner
         runner = AntigravityAgentRunner()
-        response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check)
+        # gem-news agent: web search only; the prompt carries the ticker symbol, never portfolio data.
+        response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check, web_search=True)
         if response and response.text:
             text = response.text.strip()
     except Exception as e:
@@ -1205,7 +1231,7 @@ def _execute_news_grounding_raw(symbol: str, cancel_check: Optional[Callable[[],
 
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if match:
-        parsed = json.loads(match.group(0))
+        parsed = _clean_grounding_result(json.loads(match.group(0)))
         # Distinguish processed/cached timestamp from external source observation timestamp
         processed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         parsed["processed_at"] = processed_at
@@ -1236,6 +1262,8 @@ def query_gemini_news_grounding(api_key: str, symbol: str, timeout: float = 5.0)
     if not symbol:
         return {}
     symbol_clean = symbol.strip().upper()
+    if not _GROUNDING_SYMBOL_RE.match(symbol_clean):
+        return {}
 
     with DYNAMIC_SCOUT_CACHE_LOCK:
         if symbol_clean in cache.qualitative_grounding:

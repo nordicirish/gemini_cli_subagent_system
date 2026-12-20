@@ -482,6 +482,31 @@ def load_forensic_search_prompt(query: str) -> str:
 
 _WEB_SEARCH_CACHE_TTL_SECONDS = 120.0
 _WEB_SEARCH_CACHE_MAX_ENTRIES = 128
+# The query is written by the model: capped so a search can carry a question, not a block of portfolio data.
+WEB_SEARCH_QUERY_MAX_CHARS = 300
+# Search results are untrusted web text handed back to the Council: capped to keep them a summary.
+WEB_SEARCH_RESULT_MAX_CHARS = 8000
+# New (uncached) searches one Council turn may start, so a misled model cannot leak small facts over many queries.
+WEB_SEARCH_MAX_PER_TURN = 12
+_WEB_SEARCH_TURN_KEY = "_web_searches_started"
+
+
+def _take_web_search_slot() -> bool:
+    """Counts a new search against the active Council turn (set per chat turn by web_server and passed to
+    worker threads with contextvars.copy_context); False once the turn's limit is used up. Called under
+    _WEB_SEARCH_CACHE_LOCK. Searches outside a Council turn are not counted."""
+    try:
+        from agent_framework import get_active_council_context
+    except ImportError:
+        from python.agent_framework import get_active_council_context
+    ctx = get_active_council_context()
+    if not isinstance(ctx, dict):
+        return True
+    used = int(ctx.get(_WEB_SEARCH_TURN_KEY) or 0)
+    if used >= WEB_SEARCH_MAX_PER_TURN:
+        return False
+    ctx[_WEB_SEARCH_TURN_KEY] = used + 1
+    return True
 _WEB_SEARCH_CACHE_LOCK = threading.Lock()
 _WEB_SEARCH_CACHE: Dict[str, tuple] = {}
 _WEB_SEARCH_INFLIGHT: Dict[str, threading.Event] = {}
@@ -492,7 +517,17 @@ def perform_web_forensic_search(query: str) -> str:
     Performs a live web search to fetch current market filings (424B, S-3),
     news catalysts, or structural data. Deduplicates identical concurrent/recent
     queries within a 120s TTL and respects active turn cancellation.
+
+    Runs on agy's gem-news agent (web search only, no files, commands, browser or MCP). The query is capped at
+    WEB_SEARCH_QUERY_MAX_CHARS and the result at WEB_SEARCH_RESULT_MAX_CHARS.
     """
+    query_text = " ".join(str(query or "").split())
+    if not query_text:
+        return "Error performing web search: the query is empty."
+    if len(query_text) > WEB_SEARCH_QUERY_MAX_CHARS:
+        return (f"Error performing web search: the query is {len(query_text)} characters; the limit is "
+                f"{WEB_SEARCH_QUERY_MAX_CHARS}. Send a shorter query (no portfolio data).")
+    query = query_text
     norm_key = " ".join(str(query or "").strip().lower().split())
     cancel_check = None
     try:
@@ -526,6 +561,9 @@ def perform_web_forensic_search(query: str) -> str:
                 if existing_evt is not None:
                     wait_evt = existing_evt
                 else:
+                    if not _take_web_search_slot():
+                        return (f"Error performing web search: this turn has used its {WEB_SEARCH_MAX_PER_TURN} web "
+                                "searches. Answer from the results you already have.")
                     wait_evt = threading.Event()
                     _WEB_SEARCH_INFLIGHT[norm_key] = wait_evt
                     is_owner = True
@@ -543,8 +581,10 @@ def perform_web_forensic_search(query: str) -> str:
 
         runner = AntigravityAgentRunner(cancel_check=cancel_check)
         prompt = load_forensic_search_prompt(query)
-        response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check)
+        response = runner.run_prompt(prompt, mode="FAST", cancel_check=cancel_check, web_search=True)
         result_text = (getattr(response, "text", None) or "").strip()
+        if len(result_text) > WEB_SEARCH_RESULT_MAX_CHARS:
+            result_text = result_text[:WEB_SEARCH_RESULT_MAX_CHARS].rstrip() + "\n[web search result truncated]"
         if norm_key and is_owner and result_text and not result_text.startswith("Error "):
             with _WEB_SEARCH_CACHE_LOCK:
                 if len(_WEB_SEARCH_CACHE) >= _WEB_SEARCH_CACHE_MAX_ENTRIES:
