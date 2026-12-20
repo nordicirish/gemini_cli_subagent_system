@@ -201,6 +201,13 @@ class TestDataPacketShedding(unittest.TestCase):
         self.assertEqual(omitted, ["precomputed_analytics.colab_sec_nlp"])
 
 
+class TestSingleMessageBytes(unittest.TestCase):
+    def test_matches_the_message_run_prompt_builds(self):
+        for si, prompt in ((_sys_instruction(), "question é"), ("", "only a prompt")):
+            built = af._build_bounded_prompt_unlogged(af.AGY_ANALYTICAL_OUTPUT_INSTRUCTION, si, prompt, 10**9)
+            self.assertEqual(af.single_message_bytes(si, prompt), len(built.encode("utf-8")))
+
+
 class TestShedChatWarning(unittest.TestCase):
     def test_warning_names_sections_and_keeps_model_warning(self):
         import web_server

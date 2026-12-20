@@ -236,6 +236,158 @@ class TestOrchestratorConversation(unittest.TestCase):
         self.assertFalse(session.is_subagent)
 
 
+class TestSplitFirstTurn(unittest.TestCase):
+    """A new conversation whose single first message would pass the cap goes as setup + request (2026-12-20)."""
+
+    PACKET = {"tickers": [{"ticker": f"T{i}", "price": 100 + i} for i in range(60)], "ssot": {"cash": "1000.00"}}
+
+    def setUp(self):
+        self.calls, self.replies, self.streamed = [], [], []
+
+        def generate(prompt, system, mode, **extra):
+            self.calls.append({"prompt": prompt, "system": system, "extra": extra})
+            reply = self.replies.pop(0) if self.replies else {}
+            if isinstance(reply, Exception):
+                raise reply
+            resp = af.AntigravityResponse(reply.get("text", "answer"))
+            resp.agy_conversation_id = reply.get("conv", CONV_A)
+            resp.agy_usage = {"input_tokens": 50_000}
+            return resp
+
+        self.session = af.AntigravityChatSession(MagicMock(agy_path="agy.exe"), "SYSTEM RULES v1 " + "R" * 1_500, [],
+                                                 generate_fn=generate)
+        self.session.conversation_mode = True
+        self.session.stream_sink = self.streamed.append
+        self.message = ("[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n```json\n" + json.dumps(self.PACKET, separators=(",", ":"))
+                        + "\n```\n[END_DATA_PACKET]\n[USER_QUERY]: review my portfolio")
+        for target in (patch.object(af.AGY_CONVERSATION_JANITOR, "delete_later"), patch.object(af, "MAX_AGY_STDIN_BYTES", 3_000)):
+            mock = target.start()
+            self.addCleanup(target.stop)
+            if not isinstance(mock, int):
+                self.delete_later = mock
+
+    def _send(self, message=None):
+        with patch.object(af.llm_logger, "info") as info, patch.object(af.llm_logger, "warning") as warn:
+            resp = self.session.send_message(message or self.message)
+        return resp, info, warn
+
+    def test_under_the_cap_sends_one_message(self):
+        with patch.object(af, "MAX_AGY_STDIN_BYTES", 10**9):
+            self._send()
+        self.assertEqual(len(self.calls), 1)
+        self.assertNotEqual(self.calls[0]["prompt"], af.SPLIT_SETUP_PROMPT)
+
+    def test_over_the_cap_sends_setup_then_whole_request(self):
+        self.replies = [{"text": "READY"}, {"text": "analysis"}]
+        resp, info, _ = self._send()
+        setup, request = self.calls
+        self.assertEqual(setup["prompt"], af.SPLIT_SETUP_PROMPT)
+        self.assertIn("SYSTEM RULES v1", setup["system"])
+        self.assertIn("function_calls", setup["system"])                 # tools travel with the setup
+        self.assertEqual(setup["extra"], {"keep_conversation": True,       # not streamed, new conversation,
+                                          "timeout": af.SPLIT_SETUP_TIMEOUT_SECONDS})  # short wait for READY
+        self.assertNotIn("timeout", request["extra"])                      # request keeps the turn timeout
+        self.assertEqual(request["system"], "")
+        self.assertEqual(request["extra"]["conversation_id"], CONV_A)
+        self.assertTrue(request["extra"]["keep_conversation"])
+        self.assertIn("on_text_delta", request["extra"])
+        self.assertTrue(request["prompt"].startswith(af.SPLIT_REQUEST_HEADER))
+        body = request["prompt"]
+        packet = json.loads(body[body.index("```json\n") + 8:body.index("\n```\n[END_DATA_PACKET]")])
+        self.assertEqual(packet, self.PACKET)                             # whole, nothing shed
+        self.assertIn("[USER_QUERY]: review my portfolio", body)
+        self.assertIn("EXECUTION_PAYLOAD", body)                           # format reminder
+        self.assertEqual(resp.text, "analysis")
+        self.assertEqual([h.parts[0].text for h in self.session.history], ["analysis"])  # setup not in history
+        self.assertIn("split first turn", info.call_args_list[-1][0][0])
+        self.assertEqual(self.session.agy_conversation_id, CONV_A)
+        self.delete_later.assert_not_called()
+
+    def test_next_turn_resumes_with_only_new_material(self):
+        self.replies = [{"text": "READY"}, {"text": "analysis"}, {"text": "more"}]
+        self._send()
+        self._send("[DATA_PACKET 2] [USER_QUERY]: and AMD?")
+        third = self.calls[2]
+        self.assertEqual(third["extra"]["conversation_id"], CONV_A)
+        self.assertEqual(third["system"], "")
+        self.assertTrue(third["prompt"].startswith("[DATA_PACKET 2] [USER_QUERY]: and AMD?"))
+
+    def test_setup_failure_falls_back_to_one_bounded_message(self):
+        for setup_reply in (RuntimeError("agy crashed"), TimeoutError("slow"), {"text": "Sure, what next?"}, {"text": "READY", "conv": None}):
+            self.calls.clear()
+            self.delete_later.reset_mock()
+            self.session.agy_conversation_id = None
+            self.replies = [setup_reply, {"text": "single", "conv": CONV_B}]
+            resp, _, warn = self._send()
+            self.assertEqual(len(self.calls), 2, setup_reply)
+            fallback = self.calls[1]
+            self.assertIn("SYSTEM RULES v1", fallback["system"])
+            self.assertNotIn("conversation_id", fallback["extra"])
+            self.assertIn("[SYSTEM AUTO-INJECT", fallback["prompt"])       # later rounds carry an earlier-exchange recap
+            self.assertNotIn(af.SPLIT_REQUEST_HEADER, fallback["prompt"])
+            self.assertEqual(resp.text, "single")
+            self.assertEqual(self.session.agy_conversation_id, CONV_B)
+            self.assertIn("split setup", warn.call_args[0][0])
+            if isinstance(setup_reply, dict) and setup_reply.get("conv", CONV_A):
+                self.delete_later.assert_called_once_with(CONV_A, agy_path="agy.exe")  # no-READY conversation removed
+
+    def test_request_failure_retires_and_falls_back(self):
+        self.replies = [{"text": "READY"}, RuntimeError("conversation not found"), {"text": "single", "conv": CONV_B}]
+        resp, _, warn = self._send()
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(resp.text, "single")
+        self.delete_later.assert_called_once_with(CONV_A, agy_path="agy.exe")
+        self.assertIn("split request failed", warn.call_args[0][0])
+        self.assertEqual(self.session.agy_conversation_id, CONV_B)
+
+    def test_cancellation_is_never_retried(self):
+        for replies, n_calls in (([RuntimeError("Operation cancelled by user.")], 1),
+                                 ([{"text": "READY"}, RuntimeError("Operation cancelled by user.")], 2),
+                                 ([{"text": "READY"}, TimeoutError("timed out")], 2)):
+            self.calls.clear()
+            self.session.agy_conversation_id = None
+            self.replies = list(replies)
+            with self.assertRaises(type(replies[-1])):
+                self._send()
+            self.assertEqual(len(self.calls), n_calls)
+
+    def test_subagents_never_split(self):
+        calls = []
+        gen = lambda p, s, m, **extra: calls.append((p, extra)) or af.AntigravityResponse("x")  # noqa: E731
+        sub = af.AntigravityChatSession(MagicMock(), "SYS " + "R" * 5_000, [], generate_fn=gen, is_subagent=True)
+        sub.conversation_mode = True
+        sub.send_message(self.message)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], {})
+
+    def test_turn_usage_counts_both_calls(self):
+        fw = af.AgentFramework.__new__(af.AgentFramework)
+        fw.antigravity_runner = MagicMock(agy_path="agy.exe")
+        fw.log = lambda *a, **k: None
+        fw._log_handshake = lambda *a, **k: None
+        fw.cancel_check = None
+        fw.turn_usage = {"prompt_tokens": 0, "candidates_tokens": 0}
+        texts = iter(["READY", "analysis"])
+
+        def run_prompt(prompt, **kwargs):
+            resp = af.AntigravityResponse(next(texts))
+            resp.agy_conversation_id = CONV_A
+            resp.agy_usage = {"input_tokens": 1}
+            resp.usage_metadata = SimpleNamespace(prompt_token_count=1_000, candidates_token_count=5, is_estimated=False)
+            return resp
+
+        fw.antigravity_runner.run_prompt.side_effect = run_prompt
+        session = af.AgentFramework.create_chat_session(fw, "SYSTEM RULES v1 " + "R" * 1_500, [])
+        with patch.object(af.llm_logger, "info"):
+            session.send_message(self.message)
+        self.assertEqual(fw.antigravity_runner.run_prompt.call_count, 2)
+        setup_kw, request_kw = (c.kwargs for c in fw.antigravity_runner.run_prompt.call_args_list)
+        self.assertEqual(setup_kw["timeout"], af.SPLIT_SETUP_TIMEOUT_SECONDS)
+        self.assertEqual(request_kw["timeout"], session.turn_timeout)
+        self.assertEqual(fw.turn_usage["prompt_tokens"], 2_000)
+        self.assertEqual(fw.turn_usage["candidates_tokens"], 10)
+
+
 class TestWebServerRetiresConversations(unittest.TestCase):
     def test_reset_chat_retires_the_previous_conversation(self):
         import web_server

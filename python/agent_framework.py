@@ -1414,6 +1414,29 @@ def _shed_data_packet_sections(prompt: str, fits: Callable[[str], bool]) -> Tupl
     return candidate, _labels()
 
 
+AGY_ANALYTICAL_OUTPUT_INSTRUCTION = (
+    "ANALYTICAL OUTPUT INSTRUCTION: You are an analytical financial intelligence engine. "
+    "Do NOT attempt to execute host shell commands, local workspace edits, or terminal tasks. "
+    "Output all analyses, reasoning, and JSON payloads directly as text."
+)
+
+
+def _unbounded_prompt(analytical_output_instruction: str, system_instruction: str, prompt: str) -> str:
+    """The single agy message run_prompt would send before any budget handling."""
+    if system_instruction:
+        return (
+            f"{analytical_output_instruction}\n\n"
+            f"System Instructions:\n{system_instruction}\n\n"
+            f"Task / User Prompt:\n{prompt}\n"
+        )
+    return f"{analytical_output_instruction}\n\nTask / User Prompt:\n{prompt}\n"
+
+
+def single_message_bytes(system_instruction: str, prompt: str) -> int:
+    """UTF-8 size of the agy message run_prompt would build for this system instruction and prompt."""
+    return len(_unbounded_prompt(AGY_ANALYTICAL_OUTPUT_INSTRUCTION, system_instruction, prompt).encode("utf-8"))
+
+
 def _build_bounded_prompt(
     analytical_output_instruction: str,
     system_instruction: str,
@@ -1443,14 +1466,7 @@ def _build_bounded_prompt_unlogged(
     Constructs the CLI stdin prompt within max_bytes so agy.exe never truncates the
     trailing live DATA_PACKET, local_storage_state, or user query.
     """
-    if system_instruction:
-        full_prompt = (
-            f"{analytical_output_instruction}\n\n"
-            f"System Instructions:\n{system_instruction}\n\n"
-            f"Task / User Prompt:\n{prompt}\n"
-        )
-    else:
-        full_prompt = f"{analytical_output_instruction}\n\nTask / User Prompt:\n{prompt}\n"
+    full_prompt = _unbounded_prompt(analytical_output_instruction, system_instruction, prompt)
 
     if len(full_prompt.encode("utf-8")) <= max_bytes:
         return full_prompt
@@ -1468,10 +1484,7 @@ def _build_bounded_prompt_unlogged(
             max_bytes, ", ".join(omitted), "now fits" if fitted else "still over, clipping follows",
         )
         prompt = shed_prompt
-        full_prompt = (
-            f"{analytical_output_instruction}\n\nSystem Instructions:\n{system_instruction}\n\nTask / User Prompt:\n{prompt}\n"
-            if system_instruction else f"{analytical_output_instruction}\n\nTask / User Prompt:\n{prompt}\n"
-        )
+        full_prompt = _unbounded_prompt(analytical_output_instruction, system_instruction, prompt)
         if len(full_prompt.encode("utf-8")) <= max_bytes:
             return full_prompt
 
@@ -1693,11 +1706,7 @@ class AntigravityAgentRunner:
         # Actual execution restrictions are enforced by CLI flags (--sandbox,
         # --disable-slash-commands), headless permission auto-denial, and Python
         # ToolRegistry / authorize_financial_mutation boundaries.
-        analytical_output_instruction = (
-            "ANALYTICAL OUTPUT INSTRUCTION: You are an analytical financial intelligence engine. "
-            "Do NOT attempt to execute host shell commands, local workspace edits, or terminal tasks. "
-            "Output all analyses, reasoning, and JSON payloads directly as text."
-        )
+        analytical_output_instruction = AGY_ANALYTICAL_OUTPUT_INSTRUCTION
 
         full_prompt = _build_bounded_prompt(
             analytical_output_instruction,
@@ -1892,6 +1901,18 @@ AGREEMENT_SCORE_INSTRUCTION = (
 )
 
 # S5b: start a fresh orchestrator conversation beyond these limits (context growth / stale context).
+# A new orchestrator conversation whose single first message would exceed MAX_AGY_STDIN_BYTES is sent as
+# two messages on one agy conversation (Owner decision 2026-12-20): setup (instructions, rules, tools), then
+# the request (live DATA_PACKET + query). agy keeps ~190 KB per message but far more per conversation
+# (probe 2026-12-20: 180 KB + 180 KB intact, 149k input tokens on the second turn).
+SPLIT_SETUP_PROMPT = (
+    "[SETUP 1 of 2] The system instructions above are your standing instructions, rules and tools for this "
+    "whole conversation. The live DATA_PACKET and the user's request follow in the next message. "
+    "Do not analyse anything yet. Reply with exactly: READY"
+)
+# The setup reply is one word: cap its wait well below the turn timeout so a stalled setup falls back quickly.
+SPLIT_SETUP_TIMEOUT_SECONDS = 120
+SPLIT_REQUEST_HEADER = "[REQUEST 2 of 2] Apply the standing instructions, rules and tools from the setup message.\n\n"
 CONVERSATION_MAX_INPUT_TOKENS = 300_000
 CONVERSATION_MAX_AGE_SECONDS = 2 * 3600
 
@@ -2072,17 +2093,17 @@ class AntigravityChatSession:
 
         # S5b: a resumed agy conversation already holds the instructions, rules and earlier steps,
         # so only the new material is sent (tool results, or the new message with its fresh DATA_PACKET).
+        format_reminder = (
+            "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
+            + ("or your synthesized analysis.]" if self.is_subagent else
+               "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
+               + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
+        )
         if _is_tool_result_message(message):
             delta_input = latest_block
         else:
-            delta_input = (
-                _render_message_text(message)
-                + "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
-                + ("or your synthesized analysis.]" if self.is_subagent else
-                   "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
-                   + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
-            )
-        resp = self._call_agy(user_input, full_sys, delta_input, extra)
+            delta_input = _render_message_text(message) + format_reminder
+        resp = self._call_agy(user_input, full_sys, delta_input, extra, format_reminder=format_reminder)
 
         text = ""
         if hasattr(resp, "text") and resp.text:
@@ -2110,8 +2131,10 @@ class AntigravityChatSession:
     def _invoke(self, prompt: str, system: str, extra: Dict[str, Any]):
         if self.generate_fn is not None:
             return self.generate_fn(prompt, system, self.mode, **extra) if extra else self.generate_fn(prompt, system, self.mode)
+        run_extra = dict(extra)
+        timeout = run_extra.pop("timeout", None) or self.turn_timeout
         return self.runner.run_prompt(
-            prompt, system_instruction=system, mode=self.mode, timeout=self.turn_timeout, model_name=self.model_name, **extra
+            prompt, system_instruction=system, mode=self.mode, timeout=timeout, model_name=self.model_name, **run_extra
         )
 
     def _can_resume(self, sys_hash: str) -> Tuple[bool, str]:
@@ -2148,7 +2171,8 @@ class AntigravityChatSession:
         usage = getattr(resp, "agy_usage", None) or {}
         self._conv_last_input_tokens = int(usage.get("input_tokens") or 0)
 
-    def _call_agy(self, full_prompt: str, full_sys: str, delta_prompt: str, extra: Dict[str, Any]):
+    def _call_agy(self, full_prompt: str, full_sys: str, delta_prompt: str, extra: Dict[str, Any],
+                  format_reminder: str = ""):
         if not self.conversation_mode or self.is_subagent:
             return self._invoke(full_prompt, full_sys, extra)
         sys_hash = hashlib.sha256(full_sys.encode("utf-8")).hexdigest()
@@ -2167,7 +2191,56 @@ class AntigravityChatSession:
                 self.retire_conversation("resume failed")
         elif self.agy_conversation_id:
             self.retire_conversation(why)
+        single_bytes = single_message_bytes(full_sys, full_prompt)
+        if single_bytes > MAX_AGY_STDIN_BYTES:
+            resp = self._call_split(full_prompt, full_sys, sys_hash, extra, format_reminder, single_bytes)
+            if resp is not None:
+                return resp
         resp = self._invoke(full_prompt, full_sys, {**extra, "keep_conversation": True})
+        self._record_conversation(resp, sys_hash)
+        return resp
+
+    def _call_split(self, full_prompt: str, full_sys: str, sys_hash: str, extra: Dict[str, Any],
+                    format_reminder: str, single_bytes: int):
+        """
+        Starts the conversation with a setup message (instructions, rules, tools), then resumes it with the
+        request, so neither message passes agy's per-message limit. Returns None to fall back to the single
+        message path (whole-section shedding, then clipping) if either step fails; never retries a
+        cancellation, timeout of the request, or permission error.
+        """
+        request = SPLIT_REQUEST_HEADER + full_prompt + format_reminder
+        try:
+            setup = self._invoke(SPLIT_SETUP_PROMPT, full_sys, {
+                "keep_conversation": True, "timeout": min(SPLIT_SETUP_TIMEOUT_SECONDS, self.turn_timeout)})
+        except PermissionError:
+            raise
+        except Exception as exc:
+            if "cancel" in str(exc).lower():
+                raise
+            llm_logger.warning("[AgyConversation] split setup failed (%s); sending one bounded message instead", str(exc)[:200])
+            return None
+        conv_id = getattr(setup, "agy_conversation_id", None)
+        if not conv_id or "READY" not in str(getattr(setup, "text", "") or "").upper():
+            if conv_id:
+                AGY_CONVERSATION_JANITOR.delete_later(conv_id, agy_path=getattr(self.runner, "agy_path", None))
+            llm_logger.warning("[AgyConversation] split setup gave no conversation or no READY; sending one bounded message instead")
+            return None
+        self._record_conversation(setup, sys_hash)
+        llm_logger.info(
+            "[AgyConversation] split first turn: setup=%dB request=%dB (single message would be %dB, cap %d)",
+            single_message_bytes(full_sys, SPLIT_SETUP_PROMPT), single_message_bytes("", request), single_bytes,
+            MAX_AGY_STDIN_BYTES,
+        )
+        try:
+            resp = self._invoke(request, "", {**extra, "conversation_id": conv_id, "keep_conversation": True})
+        except (TimeoutError, PermissionError):
+            raise
+        except Exception as exc:
+            if "cancel" in str(exc).lower():
+                raise
+            llm_logger.warning("[AgyConversation] split request failed (%s); sending one bounded message instead", str(exc)[:200])
+            self.retire_conversation("split request failed")
+            return None
         self._record_conversation(resp, sys_hash)
         return resp
 
@@ -2328,16 +2401,21 @@ class AgentFramework:
             tools,
             model_name=model_name,
         )
-        session.generate_fn = lambda p, sys_inst, m, **run_extra: self.generate_response_with_fallback(
-            prompt=p,
-            instruction=sys_inst,
-            mode=m,
-            tools=tools,
-            timeout=session.turn_timeout,
-            model_name=session.model_name,
-            runner=session.runner,
-            **run_extra,
-        )
+        def _generate(p, sys_inst, m, **run_extra):
+            # A call may shorten its own wait (the split setup does); otherwise the session's turn timeout applies.
+            timeout = run_extra.pop("timeout", None) or session.turn_timeout
+            return self.generate_response_with_fallback(
+                prompt=p,
+                instruction=sys_inst,
+                mode=m,
+                tools=tools,
+                timeout=timeout,
+                model_name=session.model_name,
+                runner=session.runner,
+                **run_extra,
+            )
+
+        session.generate_fn = _generate
         session.conversation_mode = True  # S5b: the orchestrator resumes one agy conversation per chat
         return session
 
