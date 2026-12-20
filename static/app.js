@@ -3051,6 +3051,18 @@ function _rotIntOrNull(value) {
     return Number.isFinite(n) ? Math.round(n) : null;
 }
 
+// Displayed flow: 3-session average (flow_score_3d) when available, else the raw 1-session flow_score.
+function _rotDisplayFlow(item) {
+    const smoothed = _rotIntOrNull(item && item.flow_score_3d);
+    const raw = _rotIntOrNull(item && item.flow_score);
+    const value = smoothed !== null ? smoothed : raw;
+    return {
+        value: value === null ? null : Math.max(-100, Math.min(100, value)),
+        raw,
+        smoothed: smoothed !== null,
+    };
+}
+
 function _fmtSignedInt(n) {
     if (n === null) return '—';
     if (n === 0) return '0';
@@ -3104,9 +3116,9 @@ function _rotDirectionText(data) {
         return { text: SECTOR_ROT_DIRECTION_LABELS[tiltKey], cls: tiltKey === 'DEFENSIVE_SHIFT' ? 'is-warning' : 'is-calm' };
     }
     const leader = (Array.isArray(data.sectors) ? data.sectors : [])
-        .filter((s) => s && !s.is_thematic && _rotIntOrNull(s.flow_score) !== null)
-        .sort((a, b) => Number(b.flow_score) - Number(a.flow_score))[0];
-    if (leader && Number(leader.flow_score) > 0) {
+        .filter((s) => s && !s.is_thematic && _rotDisplayFlow(s).value !== null)
+        .sort((a, b) => _rotDisplayFlow(b).value - _rotDisplayFlow(a).value)[0];
+    if (leader && _rotDisplayFlow(leader).value > 0) {
         return { text: `led by ${leader.short_label || leader.sector}`, cls: '' };
     }
     return { text: 'no clear direction', cls: '' };
@@ -3395,12 +3407,14 @@ function renderSectorRotationPanel(status) {
         const phaseKey = Object.prototype.hasOwnProperty.call(SECTOR_ROT_PHASE_META, item.phase) ? item.phase : 'NEUTRAL';
         const pm = SECTOR_ROT_PHASE_META[phaseKey];
         const strength = Math.max(0, Math.min(100, Number(item.strength_score || 0)));
-        const flowScore = Math.max(-100, Math.min(100, Number(item.flow_score || 0)));
+        const df = _rotDisplayFlow(item);
+        const flowScore = df.value === null ? 0 : df.value;
         const fillCls = flowScore > 0 ? 'inflow' : (flowScore < 0 ? 'outflow' : 'neutral');
         const flowHalfPct = (Math.abs(flowScore) / 2).toFixed(1);
         const flowFillStyle = flowScore >= 0 ? `left: 50%; width: ${flowHalfPct}%;` : `right: 50%; width: ${flowHalfPct}%;`;
         const conviction = _escAlertHtml(String(item.conviction || (strength >= 65 ? 'STRONG' : (strength >= 35 ? 'MODERATE' : 'MILD'))));
-        const flowTip = _escAlertHtml(`Flow ${_fmtSignedInt(flowScore)} (${flowScore > 0 ? 'rotating in' : (flowScore < 0 ? 'rotating out' : 'no net flow')}) · conviction ${conviction} (${strength}/100)`);
+        const flowBasis = df.smoothed ? `3-day avg; today ${_fmtSignedInt(df.raw)}` : 'today only, not enough history to average';
+        const flowTip = _escAlertHtml(`Flow ${_fmtSignedInt(flowScore)} (${flowBasis}) · ${flowScore > 0 ? 'rotating in' : (flowScore < 0 ? 'rotating out' : 'no net flow')} · today's conviction ${conviction} (${strength}/100)`);
         const delta5 = _rotIntOrNull(item.flow_delta_5d);
         const delta1 = _rotIntOrNull(item.flow_delta_1d);
         const tm = _rotTrendMeta(delta5);
@@ -4035,6 +4049,7 @@ function _positionSectorInfo(rawTicker) {
                     phase: row.phase,
                     strength_score: row.strength_score,
                     flow_score: row.flow_score,
+                    flow_score_3d: row.flow_score_3d,
                     flow_delta_5d: row.flow_delta_5d,
                     rs_5d_pct: row.rs_5d_pct,
                     rvol_5d: row.rvol_5d,
@@ -4060,7 +4075,8 @@ function _renderPositionSectorCell(rawTicker) {
         const phaseKey = Object.prototype.hasOwnProperty.call(SECTOR_ROT_PHASE_META, info.phase) ? info.phase : 'NEUTRAL';
         const pm = SECTOR_ROT_PHASE_META[phaseKey];
         const strength = Math.max(0, Math.min(100, Number(info.strength_score) || 0));
-        const flowScore = Math.max(-100, Math.min(100, Number(info.flow_score || 0)));
+        const df = _rotDisplayFlow(info);
+        const flowScore = df.value === null ? 0 : df.value;
         const fillCls = flowScore > 0 ? 'inflow' : (flowScore < 0 ? 'outflow' : 'neutral');
         const flowHalfPct = (Math.abs(flowScore) / 2).toFixed(1);
         const flowFillStyle = flowScore >= 0 ? `left: 50%; width: ${flowHalfPct}%;` : `right: 50%; width: ${flowHalfPct}%;`;
@@ -4071,7 +4087,7 @@ function _renderPositionSectorCell(rawTicker) {
             : `<span class="pos-sector-trend ${tm.cls}">${tm.arrow} ${_fmtSignedInt(delta5)}</span>`;
         const flowWord = flowScore > 0 ? 'rotating in' : (flowScore < 0 ? 'rotating out' : 'no net flow');
         const tipEsc = _escAlertHtml(
-            `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Flow ${_fmtSignedInt(flowScore)} (${flowWord}, conviction ${strength}/100)`
+            `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Flow ${_fmtSignedInt(flowScore)} (${df.smoothed ? `3-day avg, today ${_fmtSignedInt(df.raw)}` : 'today only'}; ${flowWord})`
             + `${delta5 === null ? '' : ` · 5D trend ${tm.word} ${_fmtSignedInt(delta5)}`}`
             + ` · 5D vs SPY ${_fmtSignedPct(info.rs_5d_pct, 2)} · Click to inspect sector rotation`
         );
@@ -4093,8 +4109,8 @@ function _sortPositions(list) {
         if (key === 'ticker') return String(p.ticker || '').toUpperCase();
         if (key === 'sector') {
             const info = _positionSectorInfo(p.ticker);
-            return info && info.available && info.flow_score !== null && info.flow_score !== undefined && Number.isFinite(Number(info.flow_score))
-                ? Number(info.flow_score)
+            return info && info.available && _rotDisplayFlow(info).value !== null
+                ? _rotDisplayFlow(info).value
                 : null;
         }
         const f = _positionFigures(p);

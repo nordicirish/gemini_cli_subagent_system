@@ -11,7 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -392,8 +392,20 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         self.assertGreaterEqual(count1, 2)  # defensive_shift + held_outflow:SMH (+ optional inflow)
         self.assertEqual(count2, 0)
 
+    def test_smoothed_flow_rounding_and_missing_values(self):
+        self.assertEqual(sr._smoothed_flow({0: 100, 1: 100, 2: 40}, 0), 80)
+        self.assertEqual(sr._smoothed_flow({0: 1, 1: 1, 2: 0}, 0), 1)  # 0.67 -> 1
+        self.assertEqual(sr._smoothed_flow({0: -1, 1: -1, 2: 0}, 0), -1)  # -0.67 -> -1 (symmetric)
+        self.assertEqual(sr._smoothed_flow({0: 1, 1: 0, 2: 0}, 0), 0)  # 0.33 -> 0
+        self.assertEqual(sr._smoothed_flow({0: -100, 1: 100, 2: -100}, 0), -33)
+        self.assertIsNone(sr._smoothed_flow({0: 50, 1: None, 2: 50}, 0))
+        self.assertIsNone(sr._smoothed_flow({0: 50, 1: 50}, 0))
+        self.assertEqual(sr._smoothed_flow({1: 10, 2: 20, 3: 30}, 1), 20)
+        self.assertEqual(sr._flow_delta({0: 30, 5: 10}, 5), 20)
+        self.assertIsNone(sr._flow_delta({0: 30, 5: None}, 5))
+
     def test_flow_history_nulls_when_bars_are_short(self):
-        # 25 bars support offsets 1..4 only (MIN_BARS = 21): older history and 5D deltas are None.
+        # 25 bars support raw offsets 1..4 only (MIN_BARS = 21), so 3-session smoothing reaches offsets 0..2.
         self._load_universe(overrides={"XLK": _bars("100", "103", "99")})
         status = sr.get_status()
         self.assertTrue(status["available"])
@@ -402,11 +414,12 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         xlk = next(s for s in status["sectors"] if s["etf"] == "XLK")
         hist = xlk["flow_history"]
         self.assertEqual(len(hist), sr.FLOW_HISTORY_SESSIONS)
-        self.assertEqual(hist[-1], xlk["flow_score"])
-        self.assertTrue(all(v is None for v in hist[:5]))
-        self.assertTrue(all(isinstance(v, int) for v in hist[5:]))
+        self.assertEqual(hist[-1], xlk["flow_score_3d"])
+        self.assertTrue(all(v is None for v in hist[:7]), hist)
+        self.assertTrue(all(isinstance(v, int) for v in hist[7:]), hist)
         self.assertIsNone(xlk["flow_delta_5d"])
-        self.assertEqual(xlk["flow_delta_1d"], xlk["flow_score"] - hist[-2])
+        self.assertEqual(xlk["flow_delta_1d"], hist[-1] - hist[-2])
+        self.assertIsInstance(xlk["flow_score"], int)  # raw reading still published for alerts/back-compat
         self.assertNotIn("_prev_5d", xlk)
         json.dumps(status)  # JSON-safe
 
@@ -445,15 +458,31 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         past_by_etf = {r["etf"]: r for r in past_status["sectors"]}
         moved = 0
         for row in now_status["sectors"]:
-            past_flow = past_by_etf[row["etf"]]["flow_score"]
-            self.assertEqual(row["flow_history"][-6], past_flow, row["etf"])
-            self.assertEqual(row["flow_delta_5d"], row["flow_score"] - past_flow, row["etf"])
+            past_smoothed = past_by_etf[row["etf"]]["flow_score_3d"]
+            self.assertIsInstance(past_smoothed, int, row["etf"])
+            self.assertEqual(row["flow_history"][-6], past_smoothed, row["etf"])
+            self.assertEqual(row["flow_delta_5d"], row["flow_score_3d"] - past_smoothed, row["etf"])
             if row["flow_delta_5d"] != 0:
                 moved += 1
         self.assertGreater(moved, 0, "fixture should produce non-trivial trend deltas")
         smh = next(r for r in now_status["sectors"] if r["etf"] == "SMH")
-        self.assertLess(smh["flow_score"], 0)
+        self.assertLess(smh["flow_score_3d"], 0)
         self.assertLess(smh["flow_delta_5d"], 0)
+
+        # flow_score_3d is the rounded mean of today's and the 2 prior raw flow scores.
+        for sym, snap in full.items():
+            sr._latest[sym] = snap
+        raws = []
+        for off in range(3):
+            for sym, snap in full.items():
+                sr._latest[sym] = sr.SeriesSnapshot(sym, snap.bars[: len(snap.bars) - off], snap.fetched_at_utc)
+            d = sr._latest["SPY"].bars[-1].date
+            st = sr.get_status(now_ny=datetime.datetime(d.year, d.month, d.day, 16, 30, tzinfo=NY_TZ))
+            raws.append({r["etf"]: r["flow_score"] for r in st["sectors"]})
+        for row in now_status["sectors"]:
+            expected = (Decimal(sum(r[row["etf"]] for r in raws)) / Decimal(3)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            self.assertEqual(row["flow_score_3d"], int(expected), row["etf"])
+            self.assertEqual(row["flow_score"], raws[0][row["etf"]], row["etf"])
 
     def test_flow_history_requires_spy_date_alignment(self):
         # A sector bar series missing one session diverges from SPY at every offset that straddles the gap.
@@ -466,11 +495,12 @@ class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
         status = sr.get_status()
         xlk = next(s for s in status["sectors"] if s["etf"] == "XLK")
         hist = xlk["flow_history"]
-        # Gap sits between offsets 1 and 2: offset 1 still shares SPY's date; every offset >= 2 is misaligned -> None.
-        self.assertIsInstance(hist[-1], int)
-        self.assertIsInstance(hist[-2], int)
-        self.assertTrue(all(v is None for v in hist[:-2]), hist)
-        self.assertEqual(xlk["flow_delta_1d"], hist[-1] - hist[-2])
+        # Gap sits between offsets 1 and 2: every raw offset >= 2 is misaligned -> None, so no 3-session
+        # window is complete and smoothing fails closed (UI falls back to the raw flow_score).
+        self.assertIsInstance(xlk["flow_score"], int)
+        self.assertIsNone(xlk["flow_score_3d"])
+        self.assertTrue(all(v is None for v in hist), hist)
+        self.assertIsNone(xlk["flow_delta_1d"])
         self.assertIsNone(xlk["flow_delta_5d"])
 
     def test_council_summary_and_prehydration(self):
@@ -743,6 +773,8 @@ class TestThresholdsAndBacktestTuning(SectorRotationStateMixin, unittest.TestCas
         ita_row = next(r for r in status["sectors"] if r["etf"] == "ITA")
         self.assertIn("flow_delta_5d", ts["UMAC"])
         self.assertEqual(ts["UMAC"]["flow_delta_5d"], ita_row["flow_delta_5d"])
+        self.assertEqual(ts["UMAC"]["flow_score_3d"], ita_row["flow_score_3d"])
+        self.assertIsNone(ts["ZZZZ"]["flow_score_3d"])
         self.assertIn("flow_delta_5d", ts["ZZZZ"])
         self.assertIsNone(ts["ZZZZ"]["flow_delta_5d"])
         self.assertEqual(ts["REGN"]["sector"], "Biotech")

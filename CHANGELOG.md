@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Sector rotation: 3-session smoothed flow score (`python/sector_rotation.py`, `static/app.js`, `static/index.html`)
+- `get_status()` adds `flow_score_3d`: the rounded (`ROUND_HALF_UP`) mean of today's and the 2 prior session `flow_score`s, `null` unless all 3 are available and date-aligned with `SPY`. `flow_history`, `flow_delta_1d` and `flow_delta_5d` now track this smoothed series (2 extra back-calculated sessions, still from the bars already fetched). `ticker_sectors` entries carry `flow_score_3d`.
+- The board's **Flow** column, its sort, the *led by* direction, and the Portfolio **Sector** column show `flow_score_3d`, falling back to the raw `flow_score` (labelled *today only*) when history is short. Tooltips show the raw one-day reading alongside.
+- Raw `flow_score`, `strength_score`, phase, `rotation_index`, alerts, thresholds, backtests and the Council summary are unchanged. Cache-buster bumped (`app.js?v=19.54`).
+
 ### UI: Sector rotation board shows signed flow, 5D trend, and rotation direction (`python/sector_rotation.py`, `static/index.html`, `static/app.js`, `static/styles.css`)
 - **Signed Flow column:** the rotation table's unsigned **Strength** column is replaced by **Flow** (`flow_score`, −100…+100) with a centre-zero diverging bar, and the table now sorts by it by default, so inflows sit at the top and outflows at the bottom. The unsigned 0–100 value stays in the cell tooltip as *conviction*.
 - **Trend 5D column:** each row shows a 10-session sparkline of `flow_score` and its 5-session change (▲ / ▼ / ▶). `get_status()` now adds `flow_history` (10 entries, oldest first, `null` where bars are short or not date-aligned with `SPY`), `flow_delta_1d`, `flow_delta_5d`, `rotation_index_prev_5d`, and `rotation_index_delta_5d`. All are recomputed from the daily bars already fetched (3-month range), with no new storage or network calls.

@@ -52,7 +52,8 @@ LOOKBACK_MED = 20
 MIN_BARS = 21  # obs[-1] vs obs[-2], obs[-6], obs[-21]; prior 20 sessions obs[-21:-1] for avg volume
 MAX_OBS_AGE_DAYS = 6
 MIN_AVAILABLE_GICS = 8
-FLOW_HISTORY_SESSIONS = 10  # flow_history length per sector (oldest first; last entry == today's flow_score)
+FLOW_HISTORY_SESSIONS = 10  # flow_history length per sector (oldest first; last entry == today's flow_score_3d)
+FLOW_SMOOTH_SESSIONS = 3  # flow_score_3d = mean of the last 3 session flow_scores (display/trend only)
 FLOW_DELTA_SESSIONS = 5  # flow_delta_5d / rotation_index_delta_5d lookback
 REFRESH_INTERVAL_SECONDS = 15 * 60
 CLOSED_REFRESH_INTERVAL_SECONDS = 2 * 60 * 60
@@ -899,6 +900,23 @@ def _relative_reading(m: Mapping[str, Any], spy_m: Mapping[str, Any]) -> Dict[st
     }
 
 
+def _smoothed_flow(raw_flow: Mapping[int, Optional[int]], offset: int) -> Optional[int]:
+    """Mean of the FLOW_SMOOTH_SESSIONS raw flow scores ending `offset` sessions ago (None if any is missing)."""
+    window = [raw_flow.get(offset + k) for k in range(FLOW_SMOOTH_SESSIONS)]
+    if any(v is None for v in window):
+        return None
+    mean = Decimal(sum(window)) / Decimal(FLOW_SMOOTH_SESSIONS)
+    return int(mean.quantize(_ONE_INT, rounding=ROUND_HALF_UP))
+
+
+def _flow_delta(smoothed: Mapping[int, Optional[int]], offset: int) -> Optional[int]:
+    """Change in smoothed flow score versus `offset` sessions ago (None when either end is missing)."""
+    now, past = smoothed.get(0), smoothed.get(offset)
+    if now is None or past is None:
+        return None
+    return now - past
+
+
 def _rotation_index_from(readings: Sequence[Tuple[Decimal, Optional[Decimal]]]) -> Tuple[int, Decimal]:
     """Market-wide dispersion index (0..100) and top-3 vs bottom-3 5D spread from GICS (rs_5d, rvol_5d)."""
     by_rs = sorted(readings, key=lambda r: r[0], reverse=True)
@@ -980,9 +998,10 @@ def get_status(
     spy_m = _compute_metrics(spy_snap, cur_ny)
     spy_latest_date = spy_snap.bars[-1].date
 
-    # SPY metrics as they stood 1..N-1 sessions ago (display-only flow history / trend deltas).
+    # SPY metrics as they stood 1..N sessions ago (display-only smoothed flow history / trend deltas).
+    max_offset = FLOW_HISTORY_SESSIONS + FLOW_SMOOTH_SESSIONS - 2
     spy_prior: Dict[int, Tuple[datetime.date, Dict[str, Any]]] = {}
-    for offset in range(1, FLOW_HISTORY_SESSIONS):
+    for offset in range(1, max_offset + 1):
         t_spy = _truncate_snapshot(spy_snap, offset)
         if t_spy is None:
             break
@@ -1042,7 +1061,7 @@ def get_status(
 
         # Past readings on the same bars (strict SPY date alignment per offset; None when unavailable).
         prior_readings: Dict[int, Optional[Dict[str, Any]]] = {}
-        for offset in range(1, FLOW_HISTORY_SESSIONS):
+        for offset in range(1, max_offset + 1):
             reading: Optional[Dict[str, Any]] = None
             t_snap = _truncate_snapshot(snap, offset)
             spy_entry = spy_prior.get(offset)
@@ -1052,11 +1071,12 @@ def get_status(
                 except SectorRotationError:
                     reading = None
             prior_readings[offset] = reading
-        flow_history: List[Optional[int]] = [
-            (prior_readings[o]["flow_score"] if prior_readings.get(o) else None)
-            for o in range(FLOW_HISTORY_SESSIONS - 1, 0, -1)
-        ] + [flow_score]
-        prev_1d = prior_readings.get(1)
+        raw_flow: Dict[int, Optional[int]] = {0: flow_score}
+        for offset, reading in prior_readings.items():
+            raw_flow[offset] = reading["flow_score"] if reading else None
+        smoothed = {o: _smoothed_flow(raw_flow, o) for o in range(FLOW_HISTORY_SESSIONS)}
+        flow_score_3d = smoothed[0]
+        flow_history: List[Optional[int]] = [smoothed[o] for o in range(FLOW_HISTORY_SESSIONS - 1, -1, -1)]
         prev_5d = prior_readings.get(FLOW_DELTA_SESSIONS)
 
         matched_held = sorted(
@@ -1087,9 +1107,10 @@ def get_status(
             "strength_score": strength,
             "flow_score": flow_score,
             "conviction": conviction,
+            "flow_score_3d": flow_score_3d,
             "flow_history": flow_history,
-            "flow_delta_1d": (flow_score - prev_1d["flow_score"]) if prev_1d else None,
-            "flow_delta_5d": (flow_score - prev_5d["flow_score"]) if prev_5d else None,
+            "flow_delta_1d": _flow_delta(smoothed, 1),
+            "flow_delta_5d": _flow_delta(smoothed, FLOW_DELTA_SESSIONS),
             "held_tickers": matched_held,
             "watchlist_tickers": matched_watch,
             "as_of_date": m["latest_date"],
@@ -1146,6 +1167,7 @@ def get_status(
                         "phase": None,
                         "strength_score": None,
                         "flow_score": None,
+                        "flow_score_3d": None,
                         "flow_delta_5d": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
@@ -1159,6 +1181,7 @@ def get_status(
                         "phase": None,
                         "strength_score": None,
                         "flow_score": None,
+                        "flow_score_3d": None,
                         "flow_delta_5d": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
@@ -1298,6 +1321,7 @@ def get_status(
                 "phase": r["phase"],
                 "strength_score": r["strength_score"],
                 "flow_score": r["flow_score"],
+                "flow_score_3d": r["flow_score_3d"],
                 "flow_delta_5d": r["flow_delta_5d"],
                 "rs_5d_pct": r["rs_5d_pct"],
                 "rvol_5d": r["rvol_5d"],
@@ -1312,6 +1336,7 @@ def get_status(
                 "phase": None,
                 "strength_score": None,
                 "flow_score": None,
+                "flow_score_3d": None,
                 "flow_delta_5d": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
@@ -1325,6 +1350,7 @@ def get_status(
                 "phase": None,
                 "strength_score": None,
                 "flow_score": None,
+                "flow_score_3d": None,
                 "flow_delta_5d": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
