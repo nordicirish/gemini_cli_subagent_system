@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.23">
+    <link rel="stylesheet" href="styles.css?v=19.24">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -392,7 +392,7 @@
                                     <th class="num" aria-sort="none" title="Today's move: % change since the last close; below it, the change in value"><button type="button" class="pos-sort-btn" data-pos-sort="today">Today</button></th>
                                     <th class="num" aria-sort="none" title="Unrealized P&amp;L in USD (%); below it in EUR against your EUR average cost"><button type="button" class="pos-sort-btn" data-pos-sort="pnl">Unrealized P&amp;L</button></th>
                                     <th class="num" aria-sort="none" title="Share of the value of your priced holdings"><button type="button" class="pos-sort-btn" data-pos-sort="weight">Weight</button></th>
-                                    <th scope="col" aria-sort="none" title="Sector, signed rotation flow (3-day average, −100…+100 vs SPY) and 5D trend (click to sort by flow)"><button type="button" class="pos-sort-btn" data-pos-sort="sector" aria-description="Sortable">Sector</button></th>
+                                    <th scope="col" aria-sort="none" title="Sector, signed rotation flow (−100…+100 vs SPY, scaled to the sector's own history) and momentum (click to sort by flow)"><button type="button" class="pos-sort-btn" data-pos-sort="sector" aria-description="Sortable">Sector</button></th>
                                     <th><span class="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
@@ -606,6 +606,11 @@
                             <span id="rot-kpi-exposure-sub" class="rot-kpi-sub">Checks holdings and watchlist for sector flow</span>
                         </div>
                     </div>
+                    <details id="sector-rotation-map-details" class="rot-map-details" open>
+                        <summary class="rot-map-summary">Rotation map <span class="rot-map-hint">Flow (→) vs momentum (↑) · tails = last 10 sessions</span></summary>
+                        <div id="sector-rotation-map" class="rot-map-wrap"></div>
+                        <p class="rot-map-caption">Sectors usually turn clockwise: <span class="rrg-improving">Improving</span> → <span class="rrg-leading">Leading</span> → <span class="rrg-weakening">Weakening</span> → <span class="rrg-lagging">Lagging</span>. Click a dot to find it in the table. Advisory only.</p>
+                    </details>
                     <div id="sector-rotation-status-msg" class="status-message inline-feedback" role="status" aria-live="polite"></div>
                     <span id="sector-rotation-sort-status" class="sr-only" role="status" aria-live="polite"></span>
                     <div tabindex="0" role="region" aria-labelledby="sector-rotation-caption" class="sector-rotation-table-wrap">
@@ -615,8 +620,8 @@
                                 <tr>
                                     <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="sector" aria-description="Sortable">Sector<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="phase" aria-description="Sortable">Phase<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed flow score −100…+100, averaged over the last 3 sessions: positive = money rotating in vs SPY, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number" title="3-day-average flow score over the last 10 sessions; number = change over 5 sessions"><button type="button" class="rot-sort-btn" data-rot-sort="flow_delta_5d" aria-description="Sortable">Trend 5D<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed flow score −100…+100: relative strength vs SPY compared with the sector's own last 40 sessions (±100 ≈ 3 standard deviations). Positive = rotating in, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number" title="Line: Flow over the last 10 sessions. Number: momentum −100…+100, how fast Flow is improving (+) or deteriorating (−)"><button type="button" class="rot-sort-btn" data-rot-sort="momentum" aria-description="Sortable">Momentum<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_5d_pct" aria-description="Sortable">5D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_20d_pct" aria-description="Sortable">20D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rvol_5d" aria-description="Sortable">Vol Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
@@ -1229,7 +1234,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.54"></script>
+    <script src="app.js?v=19.55"></script>
     <script src="modern_ui.js?v=18.89"></script>
 </body>
 

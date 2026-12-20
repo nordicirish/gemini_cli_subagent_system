@@ -44,7 +44,7 @@ except ImportError:
 
 NY_TZ = ZoneInfo("America/New_York")
 BENCHMARK_SYMBOL = "SPY"
-YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=3mo&interval=1d"
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=6mo&interval=1d"
 YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search?q={symbol}&quotesCount=3&newsCount=0"
 
 LOOKBACK_SHORT = 5
@@ -55,6 +55,27 @@ MIN_AVAILABLE_GICS = 8
 FLOW_HISTORY_SESSIONS = 10  # flow_history length per sector (oldest first; last entry == today's flow_score_3d)
 FLOW_SMOOTH_SESSIONS = 3  # flow_score_3d = mean of the last 3 session flow_scores (display/trend only)
 FLOW_DELTA_SESSIONS = 5  # flow_delta_5d / rotation_index_delta_5d lookback
+
+# Self-normalised relative-rotation scoring (open approximation of RS-Ratio / RS-Momentum; display only).
+RRG_EMA_SPAN = 10  # EMA span applied to the sector/SPY relative-strength line
+RRG_RATIO_WINDOW = 40  # z-score window for RS-Ratio (sessions)
+RRG_MOM_LOOKBACK = 5  # RS-Momentum = change in RS-Ratio over this many sessions...
+RRG_MOM_WINDOW = 20  # ...z-scored over this many sessions
+RRG_TAIL_SESSIONS = 10  # chart tail / scaled-flow history length
+RRG_SCALE = Decimal("100") / Decimal("3")  # +/-3 standard deviations -> +/-100 displayed score
+# Exactly this many trailing SPY-aligned sessions feed the calculation (EMA seed + warm-up, windows, tail),
+# so results do not depend on how much older history happens to be fetched.
+RRG_SERIES_BARS = (
+    2 * RRG_EMA_SPAN - 1 + (RRG_RATIO_WINDOW - 1) + RRG_MOM_LOOKBACK + (RRG_MOM_WINDOW - 1) + RRG_TAIL_SESSIONS
+)
+RRG_LEADING = "LEADING"
+RRG_WEAKENING = "WEAKENING"
+RRG_LAGGING = "LAGGING"
+RRG_IMPROVING = "IMPROVING"
+RRG_NEUTRAL = "NEUTRAL"
+# Variance at or below this is treated as no dispersion: inexact Decimal EMA arithmetic on a mathematically
+# flat line leaves ~1e-26 residue that would otherwise be blown up into a full-size z-score.
+RRG_VARIANCE_EPSILON = Decimal("1e-12")
 REFRESH_INTERVAL_SECONDS = 15 * 60
 CLOSED_REFRESH_INTERVAL_SECONDS = 2 * 60 * 60
 RETRY_INTERVAL_SECONDS = 3 * 60
@@ -917,6 +938,101 @@ def _flow_delta(smoothed: Mapping[int, Optional[int]], offset: int) -> Optional[
     return now - past
 
 
+def _ema(values: Sequence[Decimal], span: int) -> List[Decimal]:
+    """EMA seeded with the SMA of the first `span` values; output[i] corresponds to values[span - 1 + i]."""
+    if span <= 0 or len(values) < span:
+        return []
+    alpha = Decimal(2) / Decimal(span + 1)
+    cur = sum(values[:span], _ZERO) / Decimal(span)
+    out = [cur]
+    for v in values[span:]:
+        cur = alpha * v + (_ONE_INT - alpha) * cur
+        out.append(cur)
+    return out
+
+
+def _zscore_last(window: Sequence[Decimal]) -> Decimal:
+    """Population z-score of the last value within `window`; 0 when the window has no (or only rounding) dispersion."""
+    n = Decimal(len(window))
+    mean = sum(window, _ZERO) / n
+    var = sum(((v - mean) * (v - mean) for v in window), _ZERO) / n
+    if var <= RRG_VARIANCE_EPSILON:
+        return _ZERO
+    return (window[-1] - mean) / var.sqrt()
+
+
+def _scale_rrg(value: Decimal) -> int:
+    """Map a 100-centred RS-Ratio / RS-Momentum to the -100..+100 display scale (+/-3 sd = +/-100)."""
+    scaled = ((value - _HUNDRED) * RRG_SCALE).quantize(_ONE_INT, rounding=ROUND_HALF_UP)
+    return int(max(-_HUNDRED, min(_HUNDRED, scaled)))
+
+
+def rrg_quadrant(rs_ratio: Decimal, rs_momentum: Decimal) -> str:
+    """Quadrant of an (RS-Ratio, RS-Momentum) point; exactly (100, 100) (no relative movement) is NEUTRAL."""
+    if rs_ratio == _HUNDRED and rs_momentum == _HUNDRED:
+        return RRG_NEUTRAL
+    if rs_ratio >= _HUNDRED:
+        return RRG_LEADING if rs_momentum >= _HUNDRED else RRG_WEAKENING
+    return RRG_IMPROVING if rs_momentum >= _HUNDRED else RRG_LAGGING
+
+
+def compute_rrg(snap: SeriesSnapshot, spy_snap: SeriesSnapshot) -> Optional[Dict[str, Any]]:
+    """Self-normalised relative rotation of one ETF vs SPY over the trailing RRG_SERIES_BARS SPY sessions.
+
+    RS = 100 * close / SPY close; smoothed with an EMA; RS-Ratio = 100 + z-score of the smoothed line over
+    RRG_RATIO_WINDOW sessions; RS-Momentum = 100 + z-score of the RRG_MOM_LOOKBACK-session change in RS-Ratio
+    over RRG_MOM_WINDOW sessions. Returns None (fail closed) when any of those SPY sessions is missing for the ETF.
+    """
+    spy_bars = spy_snap.bars[-RRG_SERIES_BARS:]
+    if len(spy_bars) < RRG_SERIES_BARS:
+        return None
+    sector_close = {b.date: b.close for b in snap.bars}
+    rs: List[Decimal] = []
+    for b in spy_bars:
+        c = sector_close.get(b.date)
+        if c is None or b.close <= _ZERO:
+            return None
+        rs.append(_HUNDRED * c / b.close)
+
+    ema = _ema(rs, RRG_EMA_SPAN)[RRG_EMA_SPAN:]  # discard warm-up so the seed barely matters
+    ratios = [
+        _HUNDRED + _zscore_last(ema[i - RRG_RATIO_WINDOW + 1:i + 1])
+        for i in range(RRG_RATIO_WINDOW - 1, len(ema))
+    ]
+    rocs = [ratios[i] - ratios[i - RRG_MOM_LOOKBACK] for i in range(RRG_MOM_LOOKBACK, len(ratios))]
+    moms = [
+        _HUNDRED + _zscore_last(rocs[i - RRG_MOM_WINDOW + 1:i + 1])
+        for i in range(RRG_MOM_WINDOW - 1, len(rocs))
+    ]
+    if len(moms) != RRG_TAIL_SESSIONS:
+        raise SectorRotationError(f"RRG window arithmetic produced {len(moms)} momentum points")
+    tail_ratios = ratios[-RRG_TAIL_SESSIONS:]
+    rs_ratio = tail_ratios[-1]
+    rs_momentum = moms[-1]
+    return {
+        "rs_ratio": str(_q2(rs_ratio)),
+        "rs_momentum": str(_q2(rs_momentum)),
+        "rrg_quadrant": rrg_quadrant(rs_ratio, rs_momentum),
+        "flow_scaled": _scale_rrg(rs_ratio),
+        "momentum_scaled": _scale_rrg(rs_momentum),
+        "flow_scaled_history": [_scale_rrg(r) for r in tail_ratios],
+        "rrg_tail": [[str(_q2(r)), str(_q2(m))] for r, m in zip(tail_ratios, moms)],
+    }
+
+
+def _rrg_empty() -> Dict[str, Any]:
+    """RRG fields for a row without enough aligned history (fresh lists per row; nothing shared)."""
+    return {
+        "rs_ratio": None,
+        "rs_momentum": None,
+        "rrg_quadrant": None,
+        "flow_scaled": None,
+        "momentum_scaled": None,
+        "flow_scaled_history": [],
+        "rrg_tail": [],
+    }
+
+
 def _rotation_index_from(readings: Sequence[Tuple[Decimal, Optional[Decimal]]]) -> Tuple[int, Decimal]:
     """Market-wide dispersion index (0..100) and top-3 vs bottom-3 5D spread from GICS (rs_5d, rvol_5d)."""
     by_rs = sorted(readings, key=lambda r: r[0], reverse=True)
@@ -1079,6 +1195,11 @@ def get_status(
         flow_history: List[Optional[int]] = [smoothed[o] for o in range(FLOW_HISTORY_SESSIONS - 1, -1, -1)]
         prev_5d = prior_readings.get(FLOW_DELTA_SESSIONS)
 
+        try:
+            rrg = compute_rrg(snap, spy_snap) or _rrg_empty()
+        except (SectorRotationError, InvalidOperation):
+            rrg = _rrg_empty()
+
         matched_held = sorted(
             sym for sym in held_clean if ticker_sector_by_sym.get(sym) == spec.sector
         )
@@ -1111,6 +1232,7 @@ def get_status(
             "flow_history": flow_history,
             "flow_delta_1d": _flow_delta(smoothed, 1),
             "flow_delta_5d": _flow_delta(smoothed, FLOW_DELTA_SESSIONS),
+            **rrg,
             "held_tickers": matched_held,
             "watchlist_tickers": matched_watch,
             "as_of_date": m["latest_date"],
@@ -1169,6 +1291,9 @@ def get_status(
                         "flow_score": None,
                         "flow_score_3d": None,
                         "flow_delta_5d": None,
+                        "flow_scaled": None,
+                        "momentum_scaled": None,
+                        "rrg_quadrant": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
                         "available": False,
@@ -1183,6 +1308,9 @@ def get_status(
                         "flow_score": None,
                         "flow_score_3d": None,
                         "flow_delta_5d": None,
+                        "flow_scaled": None,
+                        "momentum_scaled": None,
+                        "rrg_quadrant": None,
                         "rs_5d_pct": None,
                         "rvol_5d": None,
                         "available": False,
@@ -1323,6 +1451,9 @@ def get_status(
                 "flow_score": r["flow_score"],
                 "flow_score_3d": r["flow_score_3d"],
                 "flow_delta_5d": r["flow_delta_5d"],
+                "flow_scaled": r["flow_scaled"],
+                "momentum_scaled": r["momentum_scaled"],
+                "rrg_quadrant": r["rrg_quadrant"],
                 "rs_5d_pct": r["rs_5d_pct"],
                 "rvol_5d": r["rvol_5d"],
                 "available": True,
@@ -1338,6 +1469,9 @@ def get_status(
                 "flow_score": None,
                 "flow_score_3d": None,
                 "flow_delta_5d": None,
+                "flow_scaled": None,
+                "momentum_scaled": None,
+                "rrg_quadrant": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
                 "available": False,
@@ -1352,6 +1486,9 @@ def get_status(
                 "flow_score": None,
                 "flow_score_3d": None,
                 "flow_delta_5d": None,
+                "flow_scaled": None,
+                "momentum_scaled": None,
+                "rrg_quadrant": None,
                 "rs_5d_pct": None,
                 "rvol_5d": None,
                 "available": False,

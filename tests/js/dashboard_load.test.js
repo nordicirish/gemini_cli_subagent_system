@@ -297,20 +297,20 @@ const API = {
         ],
         sectors: [
             { etf: 'XLK', sector: 'Technology', short_label: 'Tech', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.80', rs_5d_pct: '-1.90', rs_20d_pct: '2.10', rs_accel_pct: '-2.43', rvol_5d: '1.32', phase: 'ROTATING_OUT', strength_score: 58, flow_score: -58, held_tickers: [], watchlist_tickers: [] },
-            { etf: 'XLC', sector: 'Communication Services', short_label: 'Comm Svcs', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.20', rs_5d_pct: '-0.70', rs_20d_pct: '1.20', rs_accel_pct: '-1.00', rvol_5d: '1.05', phase: 'ROTATING_OUT', strength_score: 41, flow_score: -41, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLC', sector: 'Communication Services', short_label: 'Comm Svcs', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.20', rs_5d_pct: '-0.70', rs_20d_pct: '1.20', rs_accel_pct: '-1.00', rvol_5d: '1.05', phase: 'ROTATING_OUT', strength_score: 41, flow_score: -41, flow_scaled: -50, momentum_scaled: -40, rrg_quadrant: 'LAGGING', rs_ratio: '98.50', rs_momentum: '98.80', flow_scaled_history: [-5, -10, -15, -20, -25, -30, -35, -40, -45, -50], rrg_tail: [['99.40', '99.60'], ['98.90', '99.20'], ['98.50', '98.80']], held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLY', sector: 'Consumer Discretionary', short_label: 'Cons Disc', group: 'offensive', is_thematic: false, rs_1d_pct: '-0.40', rs_5d_pct: '-1.10', rs_20d_pct: '-1.60', rs_accel_pct: '-0.70', rvol_5d: '0.98', phase: 'LAGGING', strength_score: 36, flow_score: -36, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLF', sector: 'Financials', short_label: 'Financials', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.10', rs_5d_pct: '0.20', rs_20d_pct: '0.40', rs_accel_pct: '0.10', rvol_5d: '1.02', phase: 'NEUTRAL', strength_score: 12, flow_score: 12, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLI', sector: 'Industrials', short_label: 'Industrials', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.05', rs_5d_pct: '0.15', rs_20d_pct: '0.30', rs_accel_pct: '0.08', rvol_5d: '0.95', phase: 'NEUTRAL', strength_score: 10, flow_score: 10, held_tickers: [], watchlist_tickers: [] },
-            { etf: 'XLE', sector: 'Energy', short_label: 'Energy', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.30', rs_5d_pct: '0.90', rs_20d_pct: '1.80', rs_accel_pct: '0.45', rvol_5d: '1.15', phase: 'LEADING', strength_score: 34, flow_score: 34, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLE', sector: 'Energy', short_label: 'Energy', group: 'cyclical', is_thematic: false, rs_1d_pct: '0.30', rs_5d_pct: '0.90', rs_20d_pct: '1.80', rs_accel_pct: '0.45', rvol_5d: '1.15', phase: 'LEADING', strength_score: 34, flow_score: 34, flow_scaled: -12, momentum_scaled: 54, rrg_quadrant: 'IMPROVING', rs_ratio: '99.64', rs_momentum: '101.62', flow_scaled_history: [-60, -55, -50, -44, -38, -32, -26, -20, -16, -12], rrg_tail: [['98.90', '100.40'], ['99.30', '101.10'], ['99.64', '101.62']], held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLB', sector: 'Materials', short_label: 'Materials', group: 'cyclical', is_thematic: false, rs_1d_pct: '-0.10', rs_5d_pct: '-0.25', rs_20d_pct: '-0.20', rs_accel_pct: '-0.20', rvol_5d: '0.90', phase: 'NEUTRAL', strength_score: 8, flow_score: -8, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLV', sector: 'Healthcare', short_label: 'Healthcare', group: 'defensive', is_thematic: false, rs_1d_pct: '0.60', rs_5d_pct: '1.80', rs_20d_pct: '-0.50', rs_accel_pct: '1.93', rvol_5d: '1.28', phase: 'ROTATING_IN', strength_score: 54, flow_score: 54, held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLP', sector: 'Consumer Staples', short_label: 'Staples', group: 'defensive', is_thematic: false, rs_1d_pct: '0.40', rs_5d_pct: '1.30', rs_20d_pct: '0.10', rs_accel_pct: '1.28', rvol_5d: '1.18', phase: 'ROTATING_IN', strength_score: 42, flow_score: 42, held_tickers: [], watchlist_tickers: [] },
-            { etf: 'XLU', sector: 'Utilities', short_label: 'Utilities', group: 'defensive', is_thematic: false, rs_1d_pct: '0.50', rs_5d_pct: '1.60', rs_20d_pct: '2.20', rs_accel_pct: '1.05', rvol_5d: '1.22', phase: 'LEADING', strength_score: 48, flow_score: 48, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'XLU', sector: 'Utilities', short_label: 'Utilities', group: 'defensive', is_thematic: false, rs_1d_pct: '0.50', rs_5d_pct: '1.60', rs_20d_pct: '2.20', rs_accel_pct: '1.05', rvol_5d: '1.22', phase: 'LEADING', strength_score: 48, flow_score: 48, flow_scaled: 20, momentum_scaled: -27, rrg_quadrant: 'WEAKENING', rs_ratio: '100.60', rs_momentum: '99.10', flow_scaled_history: [60, 58, 55, 50, 45, 40, 34, 29, 24, 20], rrg_tail: [['101.40', '100.20'], ['101.00', '99.60'], ['100.60', '99.10']], held_tickers: [], watchlist_tickers: [] },
             { etf: 'XLRE', sector: 'Real Estate', short_label: 'Real Estate', group: 'defensive', is_thematic: false, rs_1d_pct: '0.20', rs_5d_pct: '0.70', rs_20d_pct: '-0.80', rs_accel_pct: '0.90', rvol_5d: '1.04', phase: 'ROTATING_IN', strength_score: 26, flow_score: 26, held_tickers: [], watchlist_tickers: [] },
             { etf: 'SMH', sector: 'Semiconductors', short_label: 'Semis', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-1.10', rs_5d_pct: '-2.20', rs_20d_pct: '2.40', rs_accel_pct: '-2.80', rvol_5d: '1.45', phase: 'ROTATING_OUT', strength_score: 64, flow_score: -64, flow_score_3d: -60, flow_history: [10, 4, null, -8, -20, -26, -35, -44, -52, -64], flow_delta_1d: -12, flow_delta_5d: -44, held_tickers: ['NVDA'], watchlist_tickers: ['AMD'] },
             { etf: 'IGV', sector: 'AI & Data', short_label: 'AI & Data', group: 'offensive', is_thematic: true, parent_sector: 'Technology', rs_1d_pct: '-0.30', rs_5d_pct: '-0.90', rs_20d_pct: '1.60', rs_accel_pct: '-1.30', rvol_5d: '1.12', phase: 'ROTATING_OUT', strength_score: 38, flow_score: -38, held_tickers: [], watchlist_tickers: ['PLTR'] },
             { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', group: 'offensive', is_thematic: true, parent_sector: 'Healthcare', rs_1d_pct: '1.20', rs_5d_pct: '2.60', rs_20d_pct: '0.20', rs_accel_pct: '2.55', rvol_5d: '1.38', phase: 'ROTATING_IN', strength_score: 72, flow_score: 72, flow_history: [0, 5, 12, 20, 31, 40, 48, 55, 63, 72], flow_delta_1d: 9, flow_delta_5d: 32, held_tickers: [], watchlist_tickers: ['REGN'] },
-            { etf: 'ITA', sector: 'Aerospace & Defense', short_label: 'Defense', group: 'cyclical', is_thematic: true, parent_sector: 'Industrials', rs_1d_pct: '0.15', rs_5d_pct: '0.45', rs_20d_pct: '1.00', rs_accel_pct: '0.20', rvol_5d: '1.00', phase: 'NEUTRAL', strength_score: 18, flow_score: 18, held_tickers: [], watchlist_tickers: [] },
+            { etf: 'ITA', sector: 'Aerospace & Defense', short_label: 'Defense', group: 'cyclical', is_thematic: true, parent_sector: 'Industrials', rs_1d_pct: '0.15', rs_5d_pct: '0.45', rs_20d_pct: '1.00', rs_accel_pct: '0.20', rvol_5d: '1.00', phase: 'NEUTRAL', strength_score: 18, flow_score: 18, flow_scaled: 30, momentum_scaled: 25, rrg_quadrant: 'LEADING', rs_ratio: '100.90', rs_momentum: '100.75', flow_scaled_history: [10, 12, 15, 17, 20, 22, 24, 26, 28, 30], rrg_tail: [['100.20', '99.80'], ['100.50', '100.30'], ['100.90', '100.75']], held_tickers: [], watchlist_tickers: [] },
         ],
     },
     '/api/calibration/status': {
@@ -3120,6 +3120,47 @@ async function main() {
         assert(smhRow.cells[3].querySelector('svg.rot-spark.falling polyline'), 'falling sparkline expected for SMH');
         assert(smhRow.cells[3].textContent.includes('▼') && smhRow.cells[3].textContent.includes('\u221244'), `SMH trend: ${smhRow.cells[3].textContent}`);
         assert.strictEqual(smhRow.cells[3].querySelectorAll('svg polyline').length, 2, 'null history point should split the sparkline');
+        // Self-normalised (RRG-style) basis wins over 3-day/raw when present
+        const xleRow = tbody.querySelector('tr[data-rot-sector="Energy"]');
+        assert(xleRow.cells[2].textContent.includes('\u221212'), `Energy shows flow_scaled: ${xleRow.cells[2].textContent}`);
+        const xleTip = xleRow.cells[2].getAttribute('title');
+        assert(xleTip.includes('RS-Ratio 99.64') && xleTip.includes('Improving'), `scaled tooltip: ${xleTip}`);
+        assert(xleRow.cells[3].textContent.includes('▲') && xleRow.cells[3].textContent.includes('+54'), `Energy momentum: ${xleRow.cells[3].textContent}`);
+        assert(xleRow.cells[3].getAttribute('title').includes('RS-Momentum 101.62'), 'momentum tooltip shows RS-Momentum');
+        assert(xleRow.cells[3].querySelector('svg.rot-spark.rising polyline'), 'scaled history drives the sparkline');
+        const xlcRow = tbody.querySelector('tr[data-rot-sector="Communication Services"]');
+        assert(xlcRow.cells[3].textContent.includes('▼') && xlcRow.cells[3].textContent.includes('\u221240'), `XLC momentum: ${xlcRow.cells[3].textContent}`);
+        // Rotation map: one series per sector with RRG data, coloured by quadrant, click focuses the table row
+        const rrgSvg = doc.querySelector('#sector-rotation-map svg.rrg-chart');
+        assert(rrgSvg, 'rotation map SVG should render');
+        assert.strictEqual(rrgSvg.querySelectorAll('g.rrg-series').length, 4, 'expected 4 RRG series (sectors with rrg_tail)');
+        for (const [sec, cls] of [['Aerospace & Defense', 'rrg-leading'], ['Utilities', 'rrg-weakening'], ['Communication Services', 'rrg-lagging'], ['Energy', 'rrg-improving']]) {
+            const g = rrgSvg.querySelector(`g.rrg-series[data-rot-rrg-sector="${sec}"]`);
+            assert(g && g.classList.contains(cls), `${sec} should be in ${cls}`);
+            assert.strictEqual(g.getAttribute('tabindex'), '0', 'map points must be keyboard focusable');
+        }
+        assert.strictEqual(rrgSvg.querySelectorAll('g.rrg-series[data-rot-rrg-sector="Energy"] .rrg-tail-dot').length, 2, 'tail dots for prior sessions');
+        assert(rrgSvg.getAttribute('aria-label').includes('Improving: Energy'), `map summary: ${rrgSvg.getAttribute('aria-label')}`);
+        assert.strictEqual(rrgSvg.querySelectorAll('rect.rrg-quad').length, 4, 'four quadrant backgrounds');
+        rrgSvg.querySelector('g.rrg-series[data-rot-rrg-sector="Energy"] .rrg-head').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        assert.strictEqual(doc.activeElement, xleRow, 'clicking a map point focuses its table row');
+        assert(xleRow.classList.contains('rot-row-flash'), 'focused row flashes');
+        // Malformed inputs: blank/null tail values are dropped (no bogus point at the edge); unknown quadrant keys fail closed
+        const bad = JSON.parse(JSON.stringify(rotWarnPayload));
+        const badXle = bad.sectors.find((s) => s.etf === 'XLE');
+        badXle.rrg_tail = [[null, '100.10'], ['', '99.90'], ['99.64', '101.62']];
+        const badXlc = bad.sectors.find((s) => s.etf === 'XLC');
+        badXlc.rrg_quadrant = 'constructor';
+        window.renderSectorRotationPanel(bad);
+        const badSvg = doc.querySelector('#sector-rotation-map svg.rrg-chart');
+        assert.strictEqual(badSvg.querySelectorAll('g.rrg-series[data-rot-rrg-sector="Energy"] .rrg-tail-dot').length, 0, 'blank tail values must be dropped, leaving only the head');
+        assert(!badSvg.innerHTML.includes('NaN'), 'no NaN coordinates in the map');
+        const ticks = [...badSvg.querySelectorAll('text.rrg-tick')].map((t) => t.textContent);
+        assert(!ticks.some((t) => t.includes('0.0') && Number(t) < 50), `axis must not stretch to a bogus 0 point: ${ticks.join(',')}`);
+        assert(doc.querySelector('g.rrg-series[data-rot-rrg-sector="Communication Services"]').classList.contains('rrg-neutral'), 'unknown quadrant renders as neutral');
+        const badXlcTip = tbody.querySelector('tr[data-rot-sector="Communication Services"]').cells[2].getAttribute('title');
+        assert(!badXlcTip.includes('undefined') && badXlcTip.includes('RS-Ratio 98.50 · —'), `unknown quadrant tooltip: ${badXlcTip}`);
+        window.renderSectorRotationPanel(rotWarnPayload);
         const xbiRow = tbody.querySelector('tr[data-rot-sector="Biotech"]');
         assert(xbiRow.cells[2].textContent.includes('+72'), 'without flow_score_3d the raw flow_score is shown');
         assert(xbiRow.cells[2].getAttribute('title').includes('today only'), 'raw fallback must be labelled in the tooltip');
@@ -3158,6 +3199,7 @@ async function main() {
         // Filter pills
         doc.querySelector('[data-rot-filter="themes"]').click();
         assert.strictEqual(tbody.querySelectorAll('tr[data-rot-sector]').length, 4, 'Themes filter should show 4 ETFs');
+        assert.strictEqual(doc.querySelectorAll('#sector-rotation-map g.rrg-series').length, 1, 'map follows the table filter (only ITA has RRG data among themes)');
         doc.querySelector('[data-rot-filter="signals"]').click();
         const sigRows = tbody.querySelectorAll('tr[data-rot-sector]').length;
         assert(sigRows >= 4 && sigRows < 15, `In/Out filter should show only rotating rows, got ${sigRows}`);
@@ -3312,6 +3354,7 @@ async function main() {
         window.renderPositionsTable([
             { ticker: 'UMAC', shares: 10, wac: 10, price: 12, market_value_usd: 120, market_value_eur: 110 },
             { ticker: 'REGN', shares: 1, wac: 500, price: 600, market_value_usd: 600, market_value_eur: 550 },
+            { ticker: 'AKAM', shares: 2, wac: 90, price: 95, market_value_usd: 190, market_value_eur: 175 },
             { ticker: 'ZZZZ', shares: 5, wac: 20, price: 22, market_value_usd: 110, market_value_eur: 100 },
         ]);
         window.renderSectorRotationPanel({
@@ -3331,8 +3374,9 @@ async function main() {
                 { etf: 'XBI', sector: 'Biotech', short_label: 'Biotech', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rs_20d_pct: '1.20', rvol_5d: '1.20', held_tickers: ['REGN'], watchlist_tickers: [] },
             ],
             ticker_sectors: {
-                UMAC: { sector: 'Aerospace & Defense', short_label: 'Defense', etf: 'ITA', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, flow_score_3d: 70, flow_delta_5d: 21, rs_5d_pct: '2.40', rvol_5d: '1.35', available: true },
+                UMAC: { sector: 'Aerospace & Defense', short_label: 'Defense', etf: 'ITA', phase: 'ROTATING_IN', strength_score: 74, flow_score: 74, flow_score_3d: 70, flow_scaled: 66, momentum_scaled: -30, rrg_quadrant: 'WEAKENING', flow_delta_5d: 21, rs_5d_pct: '2.40', rvol_5d: '1.35', available: true },
                 REGN: { sector: 'Biotech', short_label: 'Biotech', etf: 'XBI', phase: 'ROTATING_OUT', strength_score: 62, flow_score: -62, rs_5d_pct: '-1.80', rvol_5d: '1.20', available: true },
+                AKAM: { sector: 'Technology', short_label: 'Tech', etf: 'XLK', phase: 'LEADING', strength_score: 30, flow_score: 30, flow_score_3d: 24, flow_delta_5d: 9, rs_5d_pct: '0.90', rvol_5d: '1.00', available: true },
                 ZZZZ: { sector: 'Other', short_label: 'Other', etf: null, phase: null, strength_score: null, flow_score: null, rs_5d_pct: null, rvol_5d: null, available: false },
             },
         });
@@ -3340,24 +3384,31 @@ async function main() {
         assert.strictEqual(footCells, 10, `expected 10 footer cells, got ${footCells}`);
 
         const umacCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="UMAC"]').cells[8];
-        assert(umacCell.textContent.includes('Defense') && umacCell.textContent.includes('ITA') && umacCell.textContent.includes('+70'), `UMAC sector cell: ${umacCell.textContent}`);
+        assert(umacCell.textContent.includes('Defense') && umacCell.textContent.includes('ITA') && umacCell.textContent.includes('+66'), `UMAC sector cell: ${umacCell.textContent}`);
         assert(umacCell.querySelector('.rot-flow-fill.inflow'), 'UMAC should show inflow (right-growing) flow bar');
-        assert(umacCell.querySelector('.pos-sector-score').textContent.includes('+70'), `UMAC shows 3-day-average flow: ${umacCell.textContent}`);
-        assert(umacCell.getAttribute('title').includes('3-day avg, today +74'), `UMAC tooltip: ${umacCell.getAttribute('title')}`);
+        assert(umacCell.querySelector('.pos-sector-score').textContent.includes('+66'), `UMAC shows self-normalised flow: ${umacCell.textContent}`);
+        assert(umacCell.getAttribute('title').includes('vs own history, Weakening'), `UMAC tooltip: ${umacCell.getAttribute('title')}`);
         const umacTrend = umacCell.querySelector('.pos-sector-trend');
-        assert(umacTrend && umacTrend.textContent.includes('▲') && umacTrend.textContent.includes('+21'), `UMAC trend: ${umacCell.textContent}`);
+        assert(umacTrend && umacTrend.textContent.includes('▼') && umacTrend.textContent.includes('\u221230'), `UMAC momentum overrides 5D delta: ${umacCell.textContent}`);
         const regnCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="REGN"]').cells[8];
         assert(regnCell.querySelector('.pos-sector-score').textContent.includes('\u221262'), `REGN outflow must be signed: ${regnCell.textContent}`);
         assert(regnCell.querySelector('.rot-flow-fill.outflow'), 'REGN should show outflow (left-growing) flow bar');
         assert(!regnCell.querySelector('.pos-sector-trend'), 'no trend chip without flow_delta_5d');
+        // 3-day-average basis with the flow_delta_5d trend fallback (no flow_scaled / momentum_scaled)
+        const akamCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="AKAM"]').cells[8];
+        assert(akamCell.querySelector('.pos-sector-score').textContent.includes('+24'), `AKAM shows 3-day-average flow: ${akamCell.textContent}`);
+        assert(akamCell.getAttribute('title').includes('3-day avg, today +30'), `AKAM tooltip: ${akamCell.getAttribute('title')}`);
+        const akamTrend = akamCell.querySelector('.pos-sector-trend');
+        assert(akamTrend && akamTrend.textContent.includes('▲') && akamTrend.textContent.includes('+9'), `AKAM 5D delta fallback: ${akamCell.textContent}`);
+        assert(akamCell.getAttribute('title').includes('5D trend rising +9'), `AKAM tooltip names the 5D trend: ${akamCell.getAttribute('title')}`);
         const zzzCell = window.document.querySelector('#portfolio-positions-body tr[data-ticker="ZZZZ"]').cells[8];
         assert.strictEqual(zzzCell.textContent.trim(), '—', 'unmapped ticker should show —');
 
         const order = () => [...window.document.querySelectorAll('#portfolio-positions-body tr[data-ticker]')].map((r) => r.dataset.ticker).join(' ');
-        hdrBtn.click(); // desc: highest flow_score first, unmapped last
-        assert.strictEqual(order(), 'UMAC REGN ZZZZ');
-        hdrBtn.click(); // asc: weakest flow_score first, unmapped last
-        assert.strictEqual(order(), 'REGN UMAC ZZZZ');
+        hdrBtn.click(); // desc: highest displayed flow first (UMAC +66 scaled, AKAM +24 3-day, REGN -62 raw), unmapped last
+        assert.strictEqual(order(), 'UMAC AKAM REGN ZZZZ');
+        hdrBtn.click(); // asc: weakest displayed flow first, unmapped last
+        assert.strictEqual(order(), 'REGN AKAM UMAC ZZZZ');
         hdrBtn.click(); // reset to own order
         window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
     });

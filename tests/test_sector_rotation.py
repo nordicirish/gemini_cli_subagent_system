@@ -250,7 +250,161 @@ class TestPhaseAndRvolMath(unittest.TestCase):
         self.assertGreater(m["rvol_1d"], Decimal("2.00"))
 
 
+def _wave_bars(count, amp, period, end_date=LATEST_DATE, drift="0"):
+    """Bars whose close oscillates around 100 (sin wave) with an optional linear drift per session."""
+    import math
+    dates = _trading_dates(count, end=end_date)
+    out = []
+    for i, d in enumerate(dates):
+        px = Decimal("100") + Decimal(drift) * i + Decimal(str(round(amp * math.sin(i / period), 2)))
+        out.append(sr.DailyBar(d, px.quantize(Decimal("0.01")), Decimal("1000000")))
+    return tuple(out)
+
+
+def _reference_rrg(sector_bars, spy_bars):
+    """Independent float implementation of the documented RS-Ratio / RS-Momentum method."""
+    import statistics
+    n = sr.RRG_SERIES_BARS
+    spy = spy_bars[-n:]
+    sec = {b.date: float(b.close) for b in sector_bars}
+    rs = [100.0 * sec[b.date] / float(b.close) for b in spy]
+    span = sr.RRG_EMA_SPAN
+    a = 2.0 / (span + 1)
+    ema = [sum(rs[:span]) / span]
+    for v in rs[span:]:
+        ema.append(a * v + (1 - a) * ema[-1])
+    ema = ema[span:]
+
+    def z(w):
+        sd = statistics.pstdev(w)
+        return 0.0 if sd == 0 else (w[-1] - statistics.fmean(w)) / sd
+
+    w = sr.RRG_RATIO_WINDOW
+    ratios = [100 + z(ema[i - w + 1:i + 1]) for i in range(w - 1, len(ema))]
+    lb = sr.RRG_MOM_LOOKBACK
+    rocs = [ratios[i] - ratios[i - lb] for i in range(lb, len(ratios))]
+    mw = sr.RRG_MOM_WINDOW
+    moms = [100 + z(rocs[i - mw + 1:i + 1]) for i in range(mw - 1, len(rocs))]
+    return ratios[-sr.RRG_TAIL_SESSIONS:], moms
+
+
+class TestRelativeRotationScoring(unittest.TestCase):
+    def test_ema_zscore_scale_and_quadrants(self):
+        ema = sr._ema([Decimal(v) for v in (1, 2, 3, 4, 5)], 3)
+        self.assertEqual([str(v) for v in ema], ["2", "3.0", "4.00"])
+        self.assertEqual(sr._ema([Decimal(1)], 3), [])
+        self.assertEqual(sr._zscore_last([Decimal(5)] * 4), Decimal(0))
+        z = sr._zscore_last([Decimal(1), Decimal(2), Decimal(3)])
+        self.assertAlmostEqual(float(z), 1.224744871, places=8)
+        self.assertEqual(sr._scale_rrg(Decimal("100")), 0)
+        self.assertEqual(sr._scale_rrg(Decimal("101.5")), 50)
+        self.assertEqual(sr._scale_rrg(Decimal("103")), 100)
+        self.assertEqual(sr._scale_rrg(Decimal("97")), -100)
+        self.assertEqual(sr._scale_rrg(Decimal("90")), -100)  # clamped
+        self.assertEqual(sr._scale_rrg(Decimal("100.015")), 1)  # 0.5 rounds half up
+        self.assertEqual(sr._scale_rrg(Decimal("99.985")), -1)  # symmetric
+        self.assertEqual(sr.rrg_quadrant(Decimal("101"), Decimal("101")), sr.RRG_LEADING)
+        self.assertEqual(sr.rrg_quadrant(Decimal("101"), Decimal("99")), sr.RRG_WEAKENING)
+        self.assertEqual(sr.rrg_quadrant(Decimal("99"), Decimal("99")), sr.RRG_LAGGING)
+        self.assertEqual(sr.rrg_quadrant(Decimal("99"), Decimal("101")), sr.RRG_IMPROVING)
+        self.assertEqual(sr.rrg_quadrant(Decimal("100"), Decimal("100")), sr.RRG_NEUTRAL)
+        self.assertEqual(sr.rrg_quadrant(Decimal("100"), Decimal("99.99")), sr.RRG_WEAKENING)
+
+    def test_compute_rrg_matches_independent_reference(self):
+        spy = _wave_bars(130, 1.5, 13, drift="0.05")
+        for amp, period in ((3.0, 9), (5.0, 6), (2.0, 15)):
+            sec = _wave_bars(130, amp, period, drift="0.03")
+            out = sr.compute_rrg(sr.SeriesSnapshot("XLK", sec, ""), sr.SeriesSnapshot("SPY", spy, ""))
+            self.assertIsNotNone(out)
+            ref_ratios, ref_moms = _reference_rrg(sec, spy)
+            self.assertEqual(len(out["rrg_tail"]), sr.RRG_TAIL_SESSIONS)
+            self.assertEqual(len(out["flow_scaled_history"]), sr.RRG_TAIL_SESSIONS)
+            for (r, m), rr, rm in zip(out["rrg_tail"], ref_ratios, ref_moms):
+                self.assertAlmostEqual(float(r), rr, places=2)
+                self.assertAlmostEqual(float(m), rm, places=2)
+            self.assertEqual(out["rs_ratio"], out["rrg_tail"][-1][0])
+            self.assertEqual(out["rs_momentum"], out["rrg_tail"][-1][1])
+            self.assertEqual(out["flow_scaled"], out["flow_scaled_history"][-1])
+            self.assertLessEqual(abs(out["flow_scaled"] - round((ref_ratios[-1] - 100) * 100 / 3)), 1)
+            self.assertLessEqual(abs(out["momentum_scaled"] - max(-100, min(100, round((ref_moms[-1] - 100) * 100 / 3)))), 1)
+            self.assertEqual(out["rrg_quadrant"], sr.rrg_quadrant(Decimal(str(ref_ratios[-1])), Decimal(str(ref_moms[-1]))))
+            self.assertTrue(-100 <= out["flow_scaled"] <= 100 and -100 <= out["momentum_scaled"] <= 100)
+            json.dumps(out)
+
+    def test_compute_rrg_ignores_older_history_and_fails_closed(self):
+        spy = _wave_bars(130, 1.5, 13)
+        sec = _wave_bars(130, 3.0, 9)
+        full = sr.compute_rrg(sr.SeriesSnapshot("XLK", sec, ""), sr.SeriesSnapshot("SPY", spy, ""))
+        trimmed = sr.compute_rrg(
+            sr.SeriesSnapshot("XLK", sec[-sr.RRG_SERIES_BARS:], ""),
+            sr.SeriesSnapshot("SPY", spy[-sr.RRG_SERIES_BARS:], ""),
+        )
+        self.assertEqual(full, trimmed, "only the trailing RRG_SERIES_BARS sessions may affect the result")
+        # Too little history -> None
+        short = sr.RRG_SERIES_BARS - 1
+        self.assertIsNone(sr.compute_rrg(sr.SeriesSnapshot("XLK", sec[-short:], ""), sr.SeriesSnapshot("SPY", spy[-short:], "")))
+        # A sector missing one SPY session inside the window -> None (no silent re-alignment)
+        gappy = sec[:-30] + sec[-29:]
+        self.assertIsNone(sr.compute_rrg(sr.SeriesSnapshot("XLK", gappy, ""), sr.SeriesSnapshot("SPY", spy, "")))
+        # A missing session older than the window is irrelevant
+        old_gap = sec[:5] + sec[6:]
+        self.assertEqual(sr.compute_rrg(sr.SeriesSnapshot("XLK", old_gap, ""), sr.SeriesSnapshot("SPY", spy, "")), full)
+        # Constant but non-unit ratio (ETF = 2.5 x SPY): RS is a flat 250 line; Decimal EMA rounding residue
+        # must not be scaled up into a z-score.
+        scaled = tuple(sr.DailyBar(b.date, (b.close * Decimal("2.5")).quantize(Decimal("0.0001")), b.volume) for b in spy)
+        const = sr.compute_rrg(sr.SeriesSnapshot("XLK", scaled, ""), sr.SeriesSnapshot("SPY", spy, ""))
+        self.assertEqual((const["rs_ratio"], const["rs_momentum"], const["rrg_quadrant"]), ("100.00", "100.00", sr.RRG_NEUTRAL))
+        self.assertEqual(sr._zscore_last([Decimal("250"), Decimal("250.0000000000000000000000001")]), Decimal(0))
+        # Identical series -> no relative movement -> neutral 100 / 100
+        flat = sr.compute_rrg(sr.SeriesSnapshot("XLK", spy, ""), sr.SeriesSnapshot("SPY", spy, ""))
+        self.assertEqual((flat["rs_ratio"], flat["rs_momentum"], flat["rrg_quadrant"]), ("100.00", "100.00", sr.RRG_NEUTRAL))
+        self.assertEqual((flat["flow_scaled"], flat["momentum_scaled"]), (0, 0))
+
+    def test_rrg_series_bars_fits_fetch_range(self):
+        # range=6mo yields ~125 sessions; the calculation needs RRG_SERIES_BARS of them.
+        self.assertIn("range=6mo", sr.YAHOO_CHART_URL)
+        self.assertEqual(sr.RRG_SERIES_BARS, 92)
+        self.assertLess(sr.RRG_SERIES_BARS, 120)
+
+
 class TestGetStatusAndAlerts(SectorRotationStateMixin, unittest.TestCase):
+    def test_status_rows_carry_rrg_fields_and_alerts_ignore_them(self):
+        # Short (25-bar) history: RRG fields are empty and the existing alert path is unchanged.
+        self._load_universe(overrides={"XLK": _bars("100", "103", "99")})
+        short_status = sr.get_status(held_tickers=["NVDA"])
+        for row in short_status["sectors"]:
+            self.assertIsNone(row["flow_scaled"])
+            self.assertIsNone(row["rrg_quadrant"])
+            self.assertEqual(row["rrg_tail"], [])
+            self.assertEqual(row["flow_scaled_history"], [])
+        rows = short_status["sectors"]
+        self.assertIsNot(rows[0]["rrg_tail"], rows[1]["rrg_tail"], "unscored rows must not share list objects")
+        self.assertIsNot(rows[0]["flow_scaled_history"], rows[1]["flow_scaled_history"])
+
+        # Long history: every sector gets the full RRG block; strength/phase still come from the classic rules.
+        spy = _wave_bars(130, 1.5, 13)
+        overrides = {s.etf: _wave_bars(130, 2.0 + (i % 5), 5 + i % 7) for i, s in enumerate(sr.SECTOR_UNIVERSE)}
+        self._load_universe(overrides=overrides, spy_bars=spy)
+        status = sr.get_status(held_tickers=["NVDA"])
+        self.assertTrue(status["available"])
+        quads = set()
+        for row in status["sectors"]:
+            self.assertIn(row["rrg_quadrant"], {sr.RRG_LEADING, sr.RRG_WEAKENING, sr.RRG_LAGGING, sr.RRG_IMPROVING, sr.RRG_NEUTRAL})
+            self.assertEqual(len(row["rrg_tail"]), sr.RRG_TAIL_SESSIONS)
+            self.assertEqual(row["flow_scaled"], row["flow_scaled_history"][-1])
+            snap = sr._latest[row["etf"]]
+            classic = sr._relative_reading(sr._compute_metrics(snap, NOW_NY), sr._compute_metrics(sr._latest["SPY"], NOW_NY))
+            self.assertEqual(row["strength_score"], classic["strength"])
+            self.assertEqual(row["phase"], classic["phase"])
+            quads.add(row["rrg_quadrant"])
+        self.assertGreaterEqual(len(quads), 2, "fixture should spread sectors across quadrants")
+        nvda = status["ticker_sectors"]["NVDA"]
+        smh = next(r for r in status["sectors"] if r["etf"] == "SMH")
+        self.assertIsNotNone(smh["flow_scaled"])
+        self.assertEqual((nvda["flow_scaled"], nvda["momentum_scaled"], nvda["rrg_quadrant"]),
+                         (smh["flow_scaled"], smh["momentum_scaled"], smh["rrg_quadrant"]))
+        json.dumps(status)
+
     def test_unavailable_when_missing_or_insufficient_gics(self):
         self.assertEqual(sr.get_status()["state"], sr.STATE_UNAVAILABLE)
         self.assertFalse(sr.get_status()["available"])
