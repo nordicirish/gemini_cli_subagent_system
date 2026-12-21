@@ -8,9 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Quant Terminal's fib targets now match the Council (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)
+- **Fib targets** draws the dashboard's own `fib_forecast` levels and next level, the ones the Council, Fib column and trade plans use. `GET /api/chart_holdings` returns them (read-only); the calculation is unchanged.
+- Levels worked out from the chart's bars stay as the **Automatic** setting, and as the fallback for other symbols, bar replay and when the dashboard is closed.
+
 ### Change: one charting app; fib targets move to Quant Terminal (`quant-terminal/`, `static/`)
 - Clicking a dashboard row used to open a second, separate fib chart. It now opens **stock details** (Stock Inspector, filing risk, rhythm, Set alert, Ask Council, Execution Ticket) with **Chart** and **Chart with fib targets** buttons that open Quant Terminal.
-- Quant Terminal has a **Fib targets** toolbar button (the `Auto Fib Targets` indicator), a 3-point **Fib extension** drawing tool and a **Copy chart image** button. The levels are the same as before. The "next" target is now the nearest level above the price; the old chart always marked the day's high.
+- Quant Terminal has a **Fib targets** toolbar button (the `Fib Targets` indicator), a 3-point **Fib extension** drawing tool and a **Copy chart image** button. The levels are the same as before. The "next" target is now the nearest level above the price; the old chart always marked the day's high.
 - The dashboard's own chart code and its `lightweight-charts` CDN script are gone (`app.js?v=19.62`, `styles.css?v=19.30`).
 
 ### Feature: dashboard watchlist in Quant Terminal (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)

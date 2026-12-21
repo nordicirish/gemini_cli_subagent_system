@@ -12,6 +12,7 @@ export class Holdings {
     this.rows = [];
     this.watchlist = [];
     this.quotes = {};
+    this.fib = {};
   }
 
   start() {
@@ -25,16 +26,21 @@ export class Holdings {
 
   async refresh() {
     try {
-      const { holdings, watchlist = [] } = await api.get("/api/holdings");
+      const { holdings, watchlist = [], fib = {} } = await api.get("/api/holdings");
       this.rows = holdings;
+      this.fib = fib;
       // A stock you hold is already listed under "My holdings".
       this.watchlist = watchlist.filter((s) => !holdings.some((h) => h.symbol === s));
     } catch {
       this.rows = [];
       this.watchlist = [];
+      this.fib = {};
     }
     this.drawList(document.querySelector("#holdRows"));
-    for (const pane of this.app.panes) this.drawLines(pane);
+    for (const pane of this.app.panes) {
+      this.drawLines(pane);
+      pane.refreshFib();
+    }
   }
 
   symbols() {

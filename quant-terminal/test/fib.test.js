@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extensionPrice, fibTargets, findSwing, scanStart } from "../public/lib/fib.js";
+import { councilTargets, extensionPrice, fibTargets, findSwing, scanStart } from "../public/lib/fib.js";
 import { labelled } from "../public/js/fib-targets.js";
 import { compute } from "../public/lib/indicators.js";
 
@@ -43,6 +43,15 @@ test("it runs as an indicator, and copes with no bars", () => {
   assert.equal(compute("fib-targets", umac).fibTargets.next.name, "0.236");
   assert.ok(compute("fib-targets", []).error);
   assert.equal(extensionPrice(10, 12, 11, 0.5), 12);
+});
+
+test("the Council's levels are shown as given, with its own next level", () => {
+  const levels = [{ ratio: "HOD", price: 12.95 }, { ratio: 0.236, price: 12.21 }, { ratio: 2.618, price: 14 }];
+  const { fibTargets: t } = councilTargets(umac, { mode: "EXTENSION", next: 12.95, levels });
+  assert.deepEqual(t.levels.map((l) => [l.name, l.price]), [["0.236", 12.21], ["High", 12.95], ["2.618", 14]]);
+  assert.equal(t.next.name, "High", "not the nearest: the dashboard's choice");
+  assert.equal(t.note, "Council targets");
+  assert.equal(councilTargets(umac, { mode: "RETRACEMENT", next: null, levels }).fibTargets.note, "Council recovery levels");
 });
 
 test("crowded labels give way to the next target", () => {

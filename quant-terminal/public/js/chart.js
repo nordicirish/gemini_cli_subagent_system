@@ -14,6 +14,7 @@ import {
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { FibTargets } from "./fib-targets.js";
+import { councilTargets } from "../lib/fib.js";
 import { chartLook } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
@@ -565,6 +566,10 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
+    if (ind.id === "fib-targets" && ind.params?.levels !== "Automatic" && !this.replay) {
+      const council = this.app.holdings?.fib[this.cfg.symbol];
+      if (council) return councilTargets(bars, council);
+    }
     const src = String(ind.params?.source || "");
     if (ind.tf && ind.tf !== this.cfg.tf) {
       const h = this.mtf[ind.tf];
@@ -588,6 +593,13 @@ export class ChartPane {
       return compute(ind.id, synth, { ...ind.params, source: "close" });
     }
     return compute(ind.id, bars, ind.params);
+  }
+
+  // New levels arrived from the dashboard.
+  refreshFib() {
+    if (!this.shown.length || !this.cfg.indicators.some((i) => i.id === "fib-targets")) return;
+    this.renderIndicators();
+    this.updateLegend();
   }
 
   async loadMtf(tf) {
@@ -768,7 +780,7 @@ export class ChartPane {
       const def = BY_ID[ind.id];
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
-      const params = this.indicatorParamsLabel(ind);
+      const params = res.fibTargets ? `· ${res.fibTargets.note}` : this.indicatorParamsLabel(ind);
       const vals = res.error
         ? `<span class="down">${esc(res.error)}</span>`
         : res.pending

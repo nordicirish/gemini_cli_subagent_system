@@ -1,5 +1,6 @@
 // Trend-based Fibonacci extension targets: the up-move A (low) to B (high), projected from the
 // pullback low C. Pure functions, shared by the Fib targets indicator and the drawing tool.
+// councilTargets() shows the levels the GEM dashboard gives its Council instead.
 
 export const FIB_TARGETS = [
   { ratio: 0.236, color: "#4fc3f7" },
@@ -47,6 +48,26 @@ export function findSwing(bars, from = 0) {
   return { a, b, c };
 }
 
+// Prices as a sorted list with their distance from the last close.
+function measured(levels, last) {
+  for (const l of levels) l.pct = (l.price / last - 1) * 100;
+  return levels.sort((x, y) => x.price - y.price);
+}
+
+// `council` is { mode, next, levels: [{ ratio, price }] } from the dashboard. Its choice of next level is kept.
+export function councilTargets(bars, council) {
+  const levels = measured(
+    council.levels.map(({ ratio, price }) => ({
+      name: ratio === "HOD" ? "High" : String(ratio),
+      color: ratio === "HOD" ? "#ff5252" : FIB_TARGETS.find((t) => t.ratio === ratio)?.color || "#ab47bc",
+      price,
+    })),
+    bars.at(-1).close,
+  );
+  const note = council.mode === "RETRACEMENT" ? "Council recovery levels" : "Council targets";
+  return { fibTargets: { levels, next: levels.find((l) => l.price === council.next) || null, from: bars[scanStart(bars, 20)].time, note } };
+}
+
 export function fibTargets(bars, length = 120) {
   const from = bars.length ? scanStart(bars, length) : 0;
   if (bars.length - from < MIN_BARS) return { error: `needs ${MIN_BARS} bars in this session` };
@@ -56,12 +77,11 @@ export function fibTargets(bars, length = 120) {
   const last = bars.at(-1).close;
   const levels = FIB_TARGETS.map(({ ratio, color }) => ({ name: String(ratio), color, price: extensionPrice(A, B, C, ratio) }));
   if (B > last) levels.push({ name: "High", color: "#ff5252", price: B });
-  for (const l of levels) l.pct = (l.price / last - 1) * 100;
-  levels.sort((x, y) => x.price - y.price);
+  measured(levels, last);
   const next = levels.find((l) => l.price > last) || null;
   const mark = (i, text, below, color) => ({ time: bars[i].time, position: below ? "belowBar" : "aboveBar", shape: below ? "arrowUp" : "arrowDown", color, text });
   return {
-    fibTargets: { levels, next, from: bars[s.b].time },
+    fibTargets: { levels, next, from: bars[s.b].time, note: "Automatic" },
     markers: [mark(s.a, "A", true, "#4caf50"), mark(s.b, "B", false, "#ff5252"), mark(s.c, "C", true, "#2962ff")],
   };
 }

@@ -2537,12 +2537,16 @@ export const INDICATORS = [
     }),
   },
   {
-    // Extension targets above the latest up-move, found automatically (lib/fib.js).
+    // The levels the GEM dashboard gives its Council, filled in by the chart (chart.js). Automatic levels from the bars
+    // (lib/fib.js) are used when it has none: other symbols, bar replay, or the dashboard not running.
     id: "fib-targets",
-    name: "Auto Fib Targets",
+    name: "Fib Targets",
     group: "Trend",
     overlay: true,
-    inputs: [{ key: "length", label: "Bars to scan (above 1h)", type: "int", default: 120, min: 5 }],
+    inputs: [
+      { key: "levels", label: "Levels", type: "select", options: ["Council", "Automatic"], default: "Council" },
+      { key: "length", label: "Automatic: bars to scan (above 1h)", type: "int", default: 120, min: 5 },
+    ],
     outputs: [],
     calc: (bars, p) => fibTargets(bars, p.length),
   },

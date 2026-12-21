@@ -35,6 +35,20 @@ def watchlist_for_charts(tickers: List[str]) -> List[str]:
     return list(dict.fromkeys(_chart_symbol(t) for t in tickers))
 
 
+def fib_levels_for_charts(tickers: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """The Fibonacci levels the Council is given, by chart symbol.
+
+    Tickers without a live price are left out: just after startup their levels come from an old candle.
+    """
+    out = {}
+    for row in tickers:
+        fib = row.get("fib_forecast") or {}
+        levels = [{"ratio": lv["ratio"], "price": lv["price"]} for lv in fib.get("levels") or [] if lv["price"] > 0]
+        if levels and row.get("price"):
+            out[_chart_symbol(row["ticker"])] = {"mode": fib["mode"], "next": fib["next_resistance"], "levels": levels}
+    return out
+
+
 def holdings_for_charts(positions: List[Dict[str, Any]], stop_audit: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Shares, USD break-even (EUR cost at today's rate) and current stop per holding; None when unknown."""
     stops = {a["ticker"]: a.get("effective_stop_price") for a in stop_audit}
