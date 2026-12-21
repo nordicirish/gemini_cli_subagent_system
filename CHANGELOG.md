@@ -19,7 +19,7 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 ### Privacy fix: agy transcripts are now deleted with their conversations (`python/agent_framework.py`)
 - `agy conversations clean` removes a conversation but leaves `~/.gemini/antigravity-cli/brain/<id>` with the full transcript, including the DATA_PACKET. The app now deletes that folder too, for the conversations it created only.
 - Stopping the server with a chat open, and cancelled or timed-out replies, used to leave their conversation behind for good. Each conversation ID is now noted on disk (ID and process number only) until its files are gone; the app deletes leftovers at the next start, and deletes cancelled or timed-out conversations straight away.
-- 129 old transcripts holding a DATA_PACKET were deleted on 2026-12-21 at the Owner's request. Other app transcripts from before this fix are still on disk.
+- 129 old transcripts holding a DATA_PACKET were deleted on 2026-12-21 at the Owner's request. Another 435 app transcripts from before this fix, and 15 older or manual-test ones with portfolio-style fields, were deleted the same day, also at the Owner's request.
 
 ### Fix: clearer chat errors and a correct Bonds note (`static/modern_ui.js`, `python/bond_stress.py`, `static/app.js`)
 - A page left open across a server restart now says to reload it, instead of "Error: undefined"; other failed chat replies show the server's reason or the HTTP status (`modern_ui.js?v=18.90`).
