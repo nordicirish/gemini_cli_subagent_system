@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: no Fibonacci levels until a live price arrives (`python/fetch_stocks.py`)
+- Just after startup, `fib_forecast` could be worked out from an old stored candle (UMAC showed $8.82-$12.20 with the stock near $12.10). Without a live price it now returns no levels, so the Council, Fib column, alerts and charts never see stale ones. The level formulas are unchanged.
+
 ### Change: Quant Terminal's fib targets now match the Council (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)
 - **Fib targets** draws the dashboard's own `fib_forecast` levels and next level, the ones the Council, Fib column and trade plans use. `GET /api/chart_holdings` returns them (read-only); the calculation is unchanged.
 - Levels worked out from the chart's bars stay as the **Automatic** setting, and as the fallback for other symbols, bar replay and when the dashboard is closed.

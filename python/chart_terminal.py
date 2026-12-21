@@ -36,15 +36,12 @@ def watchlist_for_charts(tickers: List[str]) -> List[str]:
 
 
 def fib_levels_for_charts(tickers: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """The Fibonacci levels the Council is given, by chart symbol.
-
-    Tickers without a live price are left out: just after startup their levels come from an old candle.
-    """
+    """The Fibonacci levels the Council is given, by chart symbol. Tickers without levels are left out."""
     out = {}
     for row in tickers:
         fib = row.get("fib_forecast") or {}
         levels = [{"ratio": lv["ratio"], "price": lv["price"]} for lv in fib.get("levels") or [] if lv["price"] > 0]
-        if levels and row.get("price"):
+        if levels:
             out[_chart_symbol(row["ticker"])] = {"mode": fib["mode"], "next": fib["next_resistance"], "levels": levels}
     return out
 

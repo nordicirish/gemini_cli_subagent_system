@@ -75,7 +75,7 @@ class TestChartTerminal(unittest.TestCase):
 
     def test_chart_holdings_endpoint_includes_the_watchlist_and_council_fib_levels(self):
         fib = {"mode": "RETRACEMENT", "next_resistance": 12.2, "levels": [{"ratio": 0.236, "label": "x", "price": 12.2, "distance_pct": 1}]}
-        tickers = [{"ticker": "UMAC", "price": 12.1, "fib_forecast": fib}, {"ticker": "STALE", "price": None, "fib_forecast": fib}, {"ticker": "NEW", "price": 5, "fib_forecast": {"mode": "NONE", "levels": []}}, {"ticker": "RAW"}]
+        tickers = [{"ticker": "UMAC", "fib_forecast": fib}, {"ticker": "NEW", "fib_forecast": {"mode": "NONE", "levels": []}}, {"ticker": "RAW"}]
         with patch.object(web_server, "_load_live_analytics_context", return_value=({"tickers": tickers},)), \
                 patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value={"positions": []}), \
                 patch.object(web_server.ANALYTICS_ENGINE, "build_execution_plan", return_value={"trailing_stop_audit": []}), \

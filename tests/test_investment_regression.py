@@ -59,6 +59,19 @@ class TestInvestmentRegression(unittest.TestCase):
         self.assertAlmostEqual(res["daily_peak_atr"], 26.26, places=2)
         self.assertAlmostEqual(res["daily_peak_target"], 26.83, places=2)
 
+    def test_no_fib_levels_without_a_live_price(self):
+        """Just after startup only an old stored candle exists; its range must not become today's levels."""
+        import pandas as pd
+        from unittest.mock import patch
+
+        old = pd.DataFrame(
+            {"Open": [8.0], "High": [9.36], "Low": [7.94], "Close": [9.0], "Volume": [1000]},
+            index=[pd.Timestamp("2026-11-24 15:00:00+00:00", tz="UTC")],
+        )
+        with patch.dict(fetch_stocks.cache.history, {"UMAC": old}):
+            res = fetch_stocks.calculate_fib_forecast("UMAC", 0.0, None)
+        self.assertEqual((res["mode"], res["levels"], res["pB"], res["next_resistance"]), ("NONE", [], 0.0, 0.0))
+
     def test_exhausted_means_an_outsized_day_not_just_near_the_high(self):
         from unittest.mock import patch
 

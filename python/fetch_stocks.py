@@ -6833,7 +6833,8 @@ def calculate_fib_forecast(
         if open_p <= 0:
             open_p = p
 
-    if p <= 0 and day_h <= 0:
+    # Without a live price (e.g. just after startup) the range could only come from an old candle.
+    if p <= 0:
         return {
             "mode": "NONE",
             "pA": 0.0, "pB": 0.0, "pC": 0.0,
