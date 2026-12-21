@@ -1,5 +1,5 @@
 """
-Rates + Credit Stress monitor (informational dashboard signal only).
+Rates + Credit Stress monitor (dashboard "Bonds" pill and the input to rule A-3).
 
 Flags when the US 10-year Treasury yield (`DGS10`) and the US High Yield option-adjusted
 spread (FRED `BAMLH0A0HYM2`, ICE BofA) are rising together. Rising yields alone usually mean
@@ -15,9 +15,9 @@ Sources (2026-12-21: FRED's public CSV download is intermittently blocked by its
 Observations are daily and dated (no time of day). A background thread refreshes every
 REFRESH_INTERVAL_SECONDS and keeps the last good snapshot on failure.
 
-This module is read-only advisory context. A compact summary (council_summary) is attached to
-the Council DATA_PACKET and subagent prehydration as `rates_credit_stress`; it does not feed
-analytics_engine regime/veto/sizing logic or alerts, and it changes no Protocol 06 mandate.
+This module only reports the state. A compact summary (council_summary) is attached to
+the Council DATA_PACKET and subagent prehydration as `rates_credit_stress`;
+analytics_engine.compute_new_buy_limits uses the state to apply rule A-3 (new-BUY caps and setup blocks).
 When data is missing or stale the state is UNAVAILABLE (fail closed, never CALM).
 """
 
@@ -385,7 +385,9 @@ def get_status() -> Dict[str, Any]:
 COUNCIL_NOTE = (
     "Advisory macro context (dashboard 'Bonds' pill): WARNING/WATCH means the 10Y Treasury yield and "
     "US High Yield spread are rising together over the lookback (bond + credit sell-off). "
-    "Not a rules.md mandate; it does not change stops, sizing or vetoes. UNAVAILABLE means unknown, not calm."
+    "Rule A-3 applies: WATCH caps new BUYs at 75% of normal size; WARNING caps them at 50% and blocks new "
+    "Momentum_Breakouts / Episodic_Pivots buys. It never forces trims or stop changes. "
+    "UNAVAILABLE means unknown, not calm."
 )
 
 

@@ -1041,6 +1041,30 @@ async function main() {
         assert(card.textContent.includes('Requested change: MODIFY: wait 9'));
     });
 
+    const sendWithReply = async (status, body) => {
+        window.fetch = async (url, opts = {}) => (String(url) === '/api/chat'
+            ? { ok: status < 400, status, json: async () => body }
+            : origFetch(url, opts));
+        window.chatUI.input.value = 'news scan';
+        await window.chatUI.sendMessage();
+        window.fetch = origFetch;
+        const bubble = window.chatUI.messages.lastElementChild;
+        const text = bubble.textContent;
+        bubble.remove();
+        return text;
+    };
+    const staleText = await sendWithReply(403, { status: 'error', detail: 'Missing or invalid local session token' });
+    const originText = await sendWithReply(403, { status: 'error', detail: 'Untrusted origin rejected' });
+    const messageText = await sendWithReply(200, { status: 'error', message: 'Council halted' });
+    const emptyText = await sendWithReply(500, {});
+    check('Chat errors: a stale session token says to reload, and no reply ever shows "undefined"', () => {
+        assert(staleText.includes('Reload the page'), staleText);
+        assert(originText.includes('Untrusted origin rejected') && !originText.includes('Reload'), originText);
+        assert(messageText.includes('Council halted'), messageText);
+        assert(emptyText.includes('HTTP 500'), emptyText);
+        assert(![staleText, originText, messageText, emptyText].some((t) => t.includes('undefined')), 'undefined shown');
+    });
+
     const ruleCard = window.chatUI._buildRuleChangesCard({ diff: '+<b>rule</b>', fingerprint: 'f1', blocked: null });
     let publishBody = null;
     window.fetch = async (url, opts = {}) => {

@@ -876,7 +876,7 @@ class TestStage332ContextAndTokenEfficiency(_IsolatedChatTestMixin, unittest.Tes
         self.assertIn("decision_log", compact_parsed)
         rcs = compact_parsed["rates_credit_stress"]
         self.assertIn(rcs["state"], {"CALM", "WATCH", "WARNING", "UNAVAILABLE"})
-        self.assertIn("Not a rules.md mandate", rcs["note"])
+        self.assertIn("Rule A-3 applies", rcs["note"])
 
     @patch("web_server.get_chart_parts", return_value=([], []))
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")

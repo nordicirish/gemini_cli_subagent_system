@@ -2927,7 +2927,7 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
-// Rates + Credit Stress pill: 10Y Treasury yield (US Treasury) vs High Yield spread (FRED API), daily. Informational only.
+// Rates + Credit Stress pill: 10Y Treasury yield (US Treasury) vs High Yield spread (FRED API), daily. Input to rule A-3.
 const BOND_STRESS_LABELS = {
     CALM: { cls: 'bond-stress-calm', text: '🏦 Calm' },
     WATCH: { cls: 'bond-stress-watch', text: '⚠️ Watch' },
@@ -2965,7 +2965,7 @@ function updateBondStressPill(status) {
         `10Y Treasury yield: ${y.prior_pct}% → ${y.latest_pct}% (${_signedBp(y.change_bp)}, as of ${y.latest_date})`,
         `High Yield spread: ${s.prior_pct}% → ${s.latest_pct}% (${_signedBp(s.change_bp)}, as of ${s.latest_date})`,
         `Watch: yield ≥ +${(th.watch || {}).yield_bp}bp and spread ≥ +${(th.watch || {}).spread_bp}bp · Warning: yield ≥ +${(th.warning || {}).yield_bp}bp and spread ≥ +${(th.warning || {}).spread_bp}bp`,
-        'Both rising together = bonds and credit selling off at once. Informational only; does not change stops or sizing.',
+        'Both rising together = bonds and credit selling off at once. Rule A-3 limits new buys on Watch and Warning; it never forces sells or moves stops.',
     ];
     pill.title = lines.join('\n');
 }

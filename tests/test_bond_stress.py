@@ -330,7 +330,12 @@ class TestCouncilSummary(BondStateMixin, unittest.TestCase):
         self.assertTrue(summary["both_rising"])
         self.assertEqual(summary["yield_10y"], {"latest_pct": "4.30", "prior_pct": "4.00", "change_bp": "30", "as_of": "2026-12-01"})
         self.assertEqual(summary["hy_oas"]["change_bp"], "60")
-        self.assertIn("Not a rules.md mandate", summary["note"])
+        self.assertIn("Rule A-3 applies", summary["note"])
+        from analytics_engine import A3_NEW_BUY_CAPS
+        for state, cap in A3_NEW_BUY_CAPS.items():  # the note must quote the caps the engine applies
+            self.assertIn(state, summary["note"])
+            self.assertIn(f"{int(cap * 100)}%", summary["note"])
+        self.assertNotIn("does not change", summary["note"])
         self.assertNotIn("reason", summary)
         self.assertLess(len(json.dumps(summary, separators=(",", ":"))), 1024)
 

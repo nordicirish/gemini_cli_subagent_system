@@ -1949,7 +1949,7 @@ const ModernChat = {
             } else if (data.code === 'quota_exhausted') {
                 this.renderQuotaExhaustedCard(thinkingId);
             } else {
-                this.appendMessage('ai', '⚠️ Error: ' + data.message);
+                this.appendMessage('ai', '⚠️ Error: ' + this.chatErrorText(res.status, data));
             }
         } catch (e) {
             if (this.isAborted || (e && e.name === 'AbortError') || this.activeTurnId !== turnId) return;
@@ -1962,6 +1962,17 @@ const ModernChat = {
             }
             this._cleanupPendingTurnUI(thinkingId, turnId);
         }
+    },
+
+    // Request guards answer with `detail` instead of `message`. A 403 for the session token means the
+    // server restarted after this page loaded (each start creates a new token).
+    chatErrorText(status, data) {
+        const reason = (data && (data.message || data.detail)) || '';
+        if (status === 403 && /session token/i.test(String(reason))) {
+            return 'The server restarted, so this page is out of date. Reload the page, then send your message again.';
+        }
+        if (typeof reason === 'string' && reason) return reason;
+        return `The server returned an unexpected reply (HTTP ${status}).`;
     },
 
     // --- Owner-approved portfolio proposals -------------------------------------------
