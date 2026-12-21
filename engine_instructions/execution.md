@@ -122,7 +122,7 @@ EXECUTE:
 - **MANDATE_43 Friction Override on Structural Failure:**
   - **Directive:** If an asset exhibits structural failure (defined as losing its daily VWAP floor accompanied by rising distribution volume or negative pre-market gap metrics), you MUST override transactional friction hurdles (the 0.60% FX-conversion component or full 0.85% `GLOBAL_ALPHA_FRICTION_HURDLE` in ENH_FIN_02) and emit a directive for an immediate defensive exit in the EXECUTION_PAYLOAD, alerting the user to physically execute the exit. Capital preservation supersedes transactional friction optimization (Reference MANDATE_43).
 - **ENH_FIN_02 Alpha-Friction / Nordea ESA Protocol:**
-  - **Directive:** EUR-denominated Equity Savings Accounts incur a 0.30% per-leg (0.60% round-trip) FX conversion component within the canonical 0.85% `GLOBAL_ALPHA_FRICTION_HURDLE` on US equities (0.60% FX + ~0.25% spread/brokerage). Prioritize native European exchanges (e.g., HEL) to neutralize the FX component.
+  - **Directive:** EUR-denominated Equity Savings Accounts incur a 0.30% per-leg (0.60% round-trip) FX conversion component within the `GLOBAL_ALPHA_FRICTION_HURDLE` on US equities (0.60% FX + brokerage + ~0.13% spread). Use the live level-dependent value `precomputed_analytics.friction_hurdles.us_round_trip_pct` (1.13% at Nordea level 1 down to 0.85% at level 4; small orders use the higher minimum-fee figure per `rules.md` System Thresholds). Prioritize native European exchanges (e.g., HEL) to neutralize the FX component.
 - **ENH_58 Nordea ESA Defense:**
   - **Directive:** The Orchestrator is authorized to propose/advocate aggressive overnight gap-scalping and bypass the 0.60% FX-conversion component of the 0.85% `GLOBAL_ALPHA_FRICTION_HURDLE` strictly when deploying native EUR capital into OMXH/European equities within the Nordea Equity Savings Account (ESA).
 - **INDEX_SHORT_GAMMA_LOCK (MANDATE_48):**
@@ -163,7 +163,7 @@ EXECUTE:
   - `atr` from `volatility_metrics` in Data Analyst packet.
 - **Local Modifiers (Multiplicative on calculated Share size):**
   - **Regime Multiplier:** Trend (1.5x) | Chop (1.0x) | Bear/Defensive (0.5x).
-  - **Conflict/MTFA Penalty:** 0.5x if MTFA Alignment Score is 2/3 (MANDATE_18_B timeframe conflict).
+  - **Conflict/MTFA Penalty:** 0.5x if MTFA Alignment Score is 2/3 (MTFA_Penalty term of the ENH_41 Final Size Formula).
   - **Overnight Gap Risk Penalty:** 0.5x if asset IV exceeds historical 50-day norms (ENH_118).
   - **Structural Overhang Modifier:** Multipliers from ENH_30 (e.g., 0.5x dilution/warrants).
 - **Verification Gate:** Initial stop-loss distance MUST NOT exceed 1x to 1.5x ADR or ATR (ENH_119). If the proposed stop is wider, the trade size must be recalculated or the trade rejected.
