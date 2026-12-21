@@ -133,6 +133,7 @@
 - [ENH_259](rules_reference.md#enh_259): PRE_EVENT_GEX_DEGRADATION_SENTINEL
 - [ENH_261](rules_reference.md#enh_261): RTH_SESSION_GATE_FOR_GAMMA_CASCADES (MANDATE_52 Pre-Market Protection)
 - [ENH_262](rules_reference.md#enh_262): GAMMA_FLIP_INTERPOLATION_BOUND_GUARD (Outlier Quarantine Protocol)
+- [ENH_FIN_02](rules_reference.md#enh_fin_02): Alpha-Friction / Nordea ESA Protocol (friction gate of MANDATE_18)
 - [L-251](#l-251): SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
 
 
@@ -205,10 +206,10 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 | `BULLISH_ADVOCATE` | LLM Sub-Agent | Momentum & Alpha Specialist, Upside Driver | MANDATE_14, ENH_37, ENH_115 | No (Advocacy Only) |
 | `RED_TEAM_PESSIMIST` | LLM Sub-Agent | Adversarial Risk, Tail-Risk Quantitative Auditor | MANDATE_15, ENH_38, ENH_68 | Yes (Fatal Flaw Override) |
 | `NEUTRAL_STRUCTURALIST` | LLM Sub-Agent | Market Architecture, GEX & Liquidity Specialist | MANDATE_16, ENH_39, MANDATE_34 | Yes (Structural Veto) |
-| `RULE_ENFORCER_ENGINE` | `[Deterministic Python <1ms]` | Supreme Legal Authority, Risk & Drift Auditor | MANDATE_04, MANDATE_04_B, MANDATE_20, PROC_01-11 | **Absolute Veto Power** |
+| `RULE_ENFORCER_ENGINE` | `[Deterministic Python <1ms]` | Supreme Legal Authority, Risk & Drift Auditor | MANDATE_04, MANDATE_04_B, MANDATE_20, PROC_01-08 (defined in `rule_enforcer_engine.md`) | **Absolute Veto Power** |
 | `TECHNICAL_VALIDATOR` | `[Deterministic Python <1ms]` | Technical indicator auditor, math proof validator | MANDATE_06, ENH_55, ENH_86 | Yes (Technical Rejection) |
 | `STATE_VALIDATION_ROUTER` | `[Deterministic Python <1ms]` | State Synthesis, Schema Audit & Payload Compiler | MANDATE_08, ENH_32 | Yes (Schema Reject) |
-| `GEX_ENGINE` | `[Deterministic Python <1ms]` | Computational Dealer Posture & Strike Analyzer | ENH_17, ENH_17_B, ENH_17_C | No (GEX Data Provider) |
+| `GEX_ENGINE` | `[Deterministic Python <1ms]` | Computational Dealer Posture & Strike Analyzer | ENH_17, ENH_17_B | No (GEX Data Provider) |
 | `REGIME_ENGINE` | `[Deterministic Python <1ms]` | Market Volatility & Strategy Permissibility Classifier | MANDATE_51, ENH_86 | No (Regime Gatekeeper) |
 | `STRATEGY_ENGINE` | `[Deterministic Python <1ms]` | Setup Classification (HTF, EP, Pullback, Mean-Rev) | MANDATE_38, MANDATE_40, MANDATE_51 | No (Setup Classifier) |
 | `EXECUTION_ENGINE` | `[Deterministic Python <1ms]` | Deterministic Tranche Sizing, Order Structuring & Sweeps | MANDATE_21, MANDATE_52, ENH_112 | No (Execution Formulator) |
@@ -293,7 +294,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 ## Context Write Protocol
 - **Target:** Gemini-Gem-Context-SSOT
 - **Method:** FORCE_WRITE
-- **Rule:** ENH_12_ATOMIC_PERSISTENCE
+- **Rule:** MANDATE_51 (State Machine Idempotency / Atomic Persistence)
 
 ## Score Protocol (ENH_251 Unified Gradient)
 - **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference this protocol.
@@ -668,7 +669,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 <a name="mandate_48"></a>
 ### [MANDATE_48] INDEX_SHORT_GAMMA_LOCK
 - **Status:** ACTIVE
-- **Content:** When broad market index markers (SPY) exhibit negative Net GEX architectures (SHORT_GAMMA), all new capital deployment is immediately frozen, entry-confirmation latency on manual gates rises by 400%, and suggested defensive tranches must scale size down by 25% to accommodate downstream execution lag. Idiosyncratic Exemption: Bypassed strictly if an asset clears the catalyst quality gates defined in MANDATE_20_VOID (Verified 8-K >= $50M or Phase 3 clinical acceleration).
+- **Content:** When broad market index markers (SPY) exhibit negative Net GEX architectures (SHORT_GAMMA), all new capital deployment is immediately frozen, entry-confirmation latency on manual gates rises by 400%, and suggested defensive tranches must scale size down by 25% to accommodate downstream execution lag. Idiosyncratic Exemption: Bypassed strictly if an asset clears the catalyst quality gates defined in MANDATE_20 (Catalyst Override Quality Gates, `MANDATE_20_VOID`: Verified 8-K >= $50M or Phase 3 clinical acceleration).
 - **Justification:** Realized proof from 2026-09-08 session: SPY remained in negative Net GEX (-0.0358 to -0.0656) all day. Freezing new capital allocation insulated portfolio cash from severe late-session distribution in watchlist tech names (MU dropped -1.57% from $1026 to $1000.61; GDX dropped -0.86%). Promoted from L-245 to permanent Mandate.
 
 <a name="amendment_a_3"></a>

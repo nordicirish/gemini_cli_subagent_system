@@ -191,37 +191,7 @@
     - 
       - **Gate Id:** ENH_FIN_02
       - **Name:** Alpha-Friction / Nordea ESA Protocol
-      - **Status:** ACTIVE
-      - **Hurdle Rate:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-      - **Instruction:** EUR-denominated Equity Savings Accounts incur a 0.3% per-leg FX conversion drag on US equities. All US-based deployments carry a mandatory +0.6% yield hurdle. Prioritize native European exchanges (e.g., HEL) to neutralize friction.
-      - **Rationale:** Successfully preserved €3,420 EUR from structural bleeding in late-session US tech traps.
-      - **Volatility Override:**
-        - **Description:** Protective Exit Override — bypasses friction gate during active breakdowns or macro stress to prevent holding through avoidable losses.
-        - **Conditions:**
-          - 
-            - **Field:** atr_percent
-            - **Operator:** >
-            - **Threshold:** PROTECTIVE_EXIT_ATR
-          - 
-            - **Field:** session_change_pct
-            - **Operator:** <
-            - **Threshold:** PROTECTIVE_EXIT_SESSION_DROP (Dynamic: -2.0% Normal | -1.0% Stressed)
-          - 
-            - **Field:** rvol
-            - **Operator:** >
-            - **Threshold:** RVOL_CONFIRMATION
-          - 
-            - **Field:** macro_shock_intensity
-            - **Operator:** >=
-            - **Threshold:** SHOCK_CAUTION_THRESHOLD
-        - **Logic:** ANY 2 of 4 (Macro Shock counts as a valid trigger). Negative Delta Force: IF Net_GEX < 0 AND session_change_pct < -1.0%, SET volatility_override = TRUE and emit EXIT/TRIM.
-        - **CONFLICT RESOLUTION:** Negative Delta Force and Volatility Overrides possess ABSOLUTE EXECUTION SUPREMACY over standard Alpha-Friction hold constraints. If trigger conditions are met, mechanical holds are immediately voided to prioritize capital preservation.
-        - **Effect:** SET volatility_override = TRUE — friction gate bypassed, exit treated as protective, not churn
-        - **Effect:** SET volatility_override = TRUE — friction gate bypassed, exit treated as protective, not churn
-        - **Named Bypass Conditions (ENH_46_HARVEST_EFFICIENCY — Authority Chain):**
-          - **Instruction:** During confirmed `MID_QUARTER_REVIEW_WINDOWS` (per `temporal_events`), the Alpha-Friction Protocol is suspended for TRIM orders ONLY.
-          - **Conditions:** This override requires BOTH (1) `rvol > 1.5` AND (2) `Distance from VWAP > 2.0%` for the position being harvested.
-          - **Authority:** ENH_FIN_02 friction gate is explicitly bypassed by ENH_46. This creates the formal authority chain: ENH_46 > Mid-Quarter Review > Harvest Efficiency clause → ENH_FIN_02 Bypass → Execution. This override does NOT permit new entries.
+      - **Full Text:** See [#enh_fin_02](#enh_fin_02).
     - 
       - **Gate Id:** NDS_01
       - **Name:** Narrative Divergence Sentry
@@ -235,6 +205,39 @@
       - **Name:** Volatility Buffer Calibration
       - **Formula:** VWAP + (0.25 * Current_ATR)
       - **Goal:** Ensuring >80% fill probability on manual limits.
+
+<a name="enh_fin_02"></a>
+- **[ENH_FIN_02 - Alpha-Friction / Nordea ESA Protocol]** (friction gate of MANDATE_18; ENH_FIN_01 Fin Account Gate is in rules.md)
+  - **Status:** ACTIVE
+  - **Hurdle Rate:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
+  - **Instruction:** EUR-denominated Equity Savings Accounts incur a 0.3% per-leg FX conversion drag on US equities. All US-based deployments carry a mandatory +0.6% yield hurdle. Prioritize native European exchanges (e.g., HEL) to neutralize friction.
+  - **Rationale:** Successfully preserved €3,420 EUR from structural bleeding in late-session US tech traps.
+  - **Volatility Override:**
+    - **Description:** Protective Exit Override — bypasses friction gate during active breakdowns or macro stress to prevent holding through avoidable losses.
+    - **Conditions:**
+      - 
+        - **Field:** atr_percent
+        - **Operator:** >
+        - **Threshold:** PROTECTIVE_EXIT_ATR
+      - 
+        - **Field:** session_change_pct
+        - **Operator:** <
+        - **Threshold:** PROTECTIVE_EXIT_SESSION_DROP (Dynamic: -2.0% Normal | -1.0% Stressed)
+      - 
+        - **Field:** rvol
+        - **Operator:** >
+        - **Threshold:** RVOL_CONFIRMATION
+      - 
+        - **Field:** macro_shock_intensity
+        - **Operator:** >=
+        - **Threshold:** SHOCK_CAUTION_THRESHOLD
+    - **Logic:** ANY 2 of 4 (Macro Shock counts as a valid trigger). Negative Delta Force: IF Net_GEX < 0 AND session_change_pct < -1.0%, SET volatility_override = TRUE and emit EXIT/TRIM.
+    - **CONFLICT RESOLUTION:** Negative Delta Force and Volatility Overrides possess ABSOLUTE EXECUTION SUPREMACY over standard Alpha-Friction hold constraints. If trigger conditions are met, mechanical holds are immediately voided to prioritize capital preservation.
+    - **Effect:** SET volatility_override = TRUE — friction gate bypassed, exit treated as protective, not churn
+    - **Named Bypass Conditions (ENH_46_HARVEST_EFFICIENCY — Authority Chain):**
+      - **Instruction:** During confirmed `MID_QUARTER_REVIEW_WINDOWS` (per `temporal_events`), the Alpha-Friction Protocol is suspended for TRIM orders ONLY.
+      - **Conditions:** This override requires BOTH (1) `rvol > 1.5` AND (2) `Distance from VWAP > 2.0%` for the position being harvested.
+      - **Authority:** ENH_FIN_02 friction gate is explicitly bypassed by ENH_46. This creates the formal authority chain: ENH_46 > Mid-Quarter Review > Harvest Efficiency clause → ENH_FIN_02 Bypass → Execution. This override does NOT permit new entries.
 
 <a name="mandate_18_b"></a>
 - **[MANDATE_18_B - Expansion of Restricted Execution]**
@@ -1371,7 +1374,7 @@
 
 <a name="enh_245"></a>
 ### [ENH_245] INDEX_SHORT_GAMMA_LOCK
-- **Status:** CONSOLIDATED -> See [#mandate_48](rules.md#mandate_48) (`SPY SHORT_GAMMA` freezes new buys, +400% latency, -25% defensive size, `MANDATE_20_VOID` bypass).
+- **Status:** CONSOLIDATED -> See [#mandate_48](rules.md#mandate_48) (`SPY SHORT_GAMMA` freezes new buys, +400% latency, -25% defensive size, bypass via the MANDATE_20 Catalyst Override Quality Gates `MANDATE_20_VOID`).
 
 <a name="enh_246"></a>
 ### [ENH_246] MECHANICAL_GAMMA_CASCADE_OVERRIDE
