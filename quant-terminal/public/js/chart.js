@@ -13,6 +13,7 @@ import {
 } from "../lib/series.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
+import { FibTargets } from "./fib-targets.js";
 import { chartLook } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
@@ -658,6 +659,11 @@ export class ChartPane {
         this.main.attachPrimitive(sp);
         this.vpPrims.push(sp);
       }
+      if (res.fibTargets) {
+        const ft = new FibTargets(this, res.fibTargets);
+        this.main.attachPrimitive(ft);
+        this.vpPrims.push(ft);
+      }
       const outs = def.outputs.filter((o) => Array.isArray(res[o.key]));
       if (!outs.length) continue;
       const src = String(ind.params?.source || "");
@@ -767,6 +773,8 @@ export class ChartPane {
         ? `<span class="down">${esc(res.error)}</span>`
         : res.pending
           ? '<span class="muted">loading…</span>'
+          : res.fibTargets
+          ? res.fibTargets.levels.map((l) => `<span style="color:${l.color}" title="${esc(l.name)}: ${fmtPct(l.pct)} from here">${esc(l.name)} ${l === res.fibTargets.next ? `<b>${fmtPrice(l.price)}</b>` : fmtPrice(l.price)}</span>`).join(" · ")
           : def.outputs
             .map((o) => {
               const v = res[o.key]?.[i];
@@ -801,6 +809,7 @@ export class ChartPane {
       if (act === "hide") {
         ind.hidden = !ind.hidden;
         this.render(false);
+        this.app.syncToolbar();
         this.app.persist();
       }
       if (act === "settings") this.app.openIndicatorSettings(this, ind);
@@ -812,12 +821,14 @@ export class ChartPane {
     const uid = newUid();
     this.cfg.indicators.push({ uid, id, params });
     this.render(false);
+    this.app.syncToolbar();
     this.app.persist();
     return uid;
   }
   removeIndicator(uid) {
     this.cfg.indicators = this.cfg.indicators.filter((x) => x.uid !== uid);
     this.render(false);
+    this.app.syncToolbar();
     this.app.persist();
   }
 

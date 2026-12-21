@@ -25,6 +25,7 @@
                 const sym = (new URLSearchParams(location.search).get('symbol') || '').trim().toUpperCase();
                 // "US:" keeps a stock ticker from being read as a coin or a futures contract.
                 if (sym) target.searchParams.set('symbol', /^[A-Z]{1,5}$/.test(sym) ? `US:${sym}` : sym);
+                if (new URLSearchParams(location.search).get('fib') === '1') target.searchParams.set('fib', '1');
                 location.replace(target.href);
             } catch (e) {
                 document.title = 'Charts unavailable';

@@ -7,7 +7,7 @@ import {
   registerIndicator,
   compute,
 } from "../lib/indicators.js";
-import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
+import { parseTf, isIntraday, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { Holdings } from "./holdings.js";
@@ -86,6 +86,11 @@ class App {
     this.holdings.start();
     const linked = linkedSymbol(location.search);
     if (linked) {
+      // The dashboard's "Chart with fib targets" link adds fib=1.
+      if (new URLSearchParams(location.search).get("fib") === "1") {
+        if (!isIntraday(this.active.cfg.tf)) this.active.cfg.tf = "1m";
+        if (!this.fibOn()) this.toggleFib();
+      }
       history.replaceState(null, "", location.pathname); // a reload keeps the chart you moved on to
       this.setSymbol(linked);
     }
@@ -261,6 +266,7 @@ class App {
     };
     $("#symbolBtn").onclick = () => this.openSymbolSearch();
     $("#indicatorsBtn").onclick = () => this.openIndicatorPicker();
+    $("#fibBtn").onclick = () => this.toggleFib();
     $("#compareBtn").onclick = () =>
       this.openSymbolSearch(
         "",
@@ -298,6 +304,15 @@ class App {
             b,
           ),
         );
+    $("#copyBtn").onclick = async () => {
+      try {
+        const png = new Promise((done) => this.active.screenshot().toBlob(done));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        this.toast("Chart image copied.");
+      } catch (e) {
+        this.toast(`Couldn't copy the image: ${e.message}`, "err");
+      }
+    };
     $("#csvBtn").onclick = () => this.exportCsv();
     $("#themeBtn").onclick = () => {
       this.settings.theme = this.settings.theme === "dark" ? "light" : "dark";
@@ -322,7 +337,21 @@ class App {
     $("#tfCustom").classList.toggle("on", !TF_QUICK.includes(p.cfg.tf));
     $("#chartType").value = p.cfg.type;
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
+    $("#fibBtn").classList.toggle("on", this.fibOn());
     $("#replayBtn").classList.toggle("on", !!p.replay);
+  }
+
+  fibOn() {
+    return this.active.cfg.indicators.some((i) => i.id === "fib-targets" && !i.hidden);
+  }
+  toggleFib() {
+    const pane = this.active;
+    const on = this.fibOn();
+    pane.cfg.indicators = pane.cfg.indicators.filter((i) => i.id !== "fib-targets");
+    if (!on) return pane.addIndicator("fib-targets");
+    pane.render(false);
+    this.syncToolbar();
+    this.persist();
   }
 
   setTf(tf) {

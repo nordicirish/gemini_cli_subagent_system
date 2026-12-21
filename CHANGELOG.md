@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: one charting app; fib targets move to Quant Terminal (`quant-terminal/`, `static/`)
+- Clicking a dashboard row used to open a second, separate fib chart. It now opens **stock details** (Stock Inspector, filing risk, rhythm, Set alert, Ask Council, Execution Ticket) with **Chart** and **Chart with fib targets** buttons that open Quant Terminal.
+- Quant Terminal has a **Fib targets** toolbar button (the `Auto Fib Targets` indicator), a 3-point **Fib extension** drawing tool and a **Copy chart image** button. The levels are the same as before. The "next" target is now the nearest level above the price; the old chart always marked the day's high.
+- The dashboard's own chart code and its `lightweight-charts` CDN script are gone (`app.js?v=19.62`, `styles.css?v=19.30`).
+
 ### Feature: dashboard watchlist in Quant Terminal (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)
 - The terminal's right-hand panel now has a **My watchlist** section below **My holdings**, with each stock's price and day change. Click a stock to chart it. Stocks you hold are listed only under holdings.
 - `GET /api/chart_holdings` also returns the watchlist. It stays read-only: edit the list in the dashboard, and the terminal picks up changes within 30 seconds.

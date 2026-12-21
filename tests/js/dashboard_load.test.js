@@ -550,7 +550,6 @@ async function main() {
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) };
     };
     window.HTMLCanvasElement.prototype.getContext = () => null;
-    window.LightweightCharts = { createChart: () => ({}) };  // chart library stub (not exercised)
     window.EventSource = class { constructor() { this.onmessage = null; } close() {} };  // jsdom has no SSE
 
     const addScript = (code) => {
@@ -925,7 +924,7 @@ async function main() {
         assert.strictEqual(pill.textContent.trim(), 'Bearish · Volatile');
         assert.strictEqual(pill.getAttribute('data-regime'), 'BEAR_VOLATILE');
         assert(pill.classList.contains('regime-crisis'), 'BEAR_VOLATILE should map to regime-crisis');
-        assert(window.document.getElementById('chart-exec-plan-btn'), 'chart-exec-plan-btn missing from chart modal');
+        assert(window.document.getElementById('chart-exec-plan-btn'), 'chart-exec-plan-btn missing from stock details');
     });
 
     // Top alert bar (UX Stage 3): stationary, highest severity first, "+N more" → Alerts view
@@ -2177,10 +2176,10 @@ async function main() {
     const execClosed = !s1Exec.classList.contains('active');
     const chartStillOpen = s1Chart.classList.contains('active');
     s1Chart.classList.remove('active');
-    check('Stage 1: Escape closes the Execution Ticket only, leaving the chart it was opened from', () => {
+    check('Stage 1: Escape closes the Execution Ticket only, leaving the stock details it was opened from', () => {
         assert.strictEqual(s1Exec.getAttribute('role'), 'dialog');
         assert.strictEqual(execClosed, true, 'Esc should close the Execution Ticket');
-        assert.strictEqual(chartStillOpen, true, 'Esc on the ticket must not also close the chart');
+        assert.strictEqual(chartStillOpen, true, 'Esc on the ticket must not also close the stock details');
     });
 
     // ── UX Stage 2: table comprehension & plain-English labels ──
@@ -2791,16 +2790,26 @@ async function main() {
     window.renderTable(s5State.tickers, s5State);
     const s5Rebuilt = s5RowOf() !== s5FirstRow;
     const s5FocusKept = window.document.activeElement === s5RowOf();
-    const s5OrigOpen = window.openChartModal;
+    window.openStockDetails('NVDA');
+    const s5Overlay = window.document.getElementById('chart-modal-overlay');
+    const s5Links = ['details-chart-link', 'details-fib-link'].map((id) => window.document.getElementById(id).getAttribute('href'));
+    const s5Opened1 = s5Overlay.classList.contains('active');
+    window.closeStockDetails();
+    check('Stock details has no chart of its own; its links open Quant Terminal, with or without fib targets', () => {
+        assert(s5Opened1 && !s5Overlay.classList.contains('active'), 'details should open and close');
+        assert.deepStrictEqual(s5Links, ['open_charts.html?symbol=NVDA', 'open_charts.html?symbol=NVDA&fib=1']);
+        assert(!window.document.getElementById('chart-container'), 'the old fib chart should be gone');
+    });
+    const s5OrigOpen = window.openStockDetails;
     let s5Opened = null;
-    window.openChartModal = (sym) => { s5Opened = sym; };
+    window.openStockDetails = (sym) => { s5Opened = sym; };
     s5RowOf().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    window.openChartModal = s5OrigOpen;
-    check('Stage 5: 3s refresh keeps keyboard focus, skips identical re-renders, Enter opens the chart', () => {
+    window.openStockDetails = s5OrigOpen;
+    check('Stage 5: 3s refresh keeps keyboard focus, skips identical re-renders, Enter opens stock details', () => {
         assert.strictEqual(s5SkippedIdentical, true, 'identical data must not rebuild the table');
         assert.strictEqual(s5Rebuilt, true, 'changed data should rebuild the rows');
         assert.strictEqual(s5FocusKept, true, 'focus should return to the same ticker row after a refresh');
-        assert.strictEqual(s5Opened, 'NVDA', 'Enter on a focused row should open its chart');
+        assert.strictEqual(s5Opened, 'NVDA', 'Enter on a focused row should open its details');
     });
 
     // Advisory open-weight LLM filing read (sec_nlp llm_* fields): escaped, labelled, disagreement flagged

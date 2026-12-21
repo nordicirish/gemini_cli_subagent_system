@@ -3,6 +3,8 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
+import { fibTargets } from "./fib.js";
+
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
 
@@ -2533,6 +2535,16 @@ export const INDICATORS = [
     calc: (bars, p) => ({
       rangeProfile: { from: p.from, to: p.to, rows: p.rows, width: p.width, valueArea: p.valueArea },
     }),
+  },
+  {
+    // Extension targets above the latest up-move, found automatically (lib/fib.js).
+    id: "fib-targets",
+    name: "Auto Fib Targets",
+    group: "Trend",
+    overlay: true,
+    inputs: [{ key: "length", label: "Bars to scan (above 1h)", type: "int", default: 120, min: 5 }],
+    outputs: [],
+    calc: (bars, p) => fibTargets(bars, p.length),
   },
   {
     id: "patterns",

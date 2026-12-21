@@ -1,6 +1,8 @@
 // Drawing tools, rendered as a Lightweight Charts series primitive. Points are stored as
 // { time (UTC seconds), price } so drawings stay put when you change timeframe.
 
+import { FIB_TARGETS, extensionPrice } from "../lib/fib.js";
+
 export const TOOLS = [
   { id: "cursor", label: "Cursor", icon: '<path d="M5 3l14 7-6 2-2 6z"/>' },
   {
@@ -56,6 +58,12 @@ export const TOOLS = [
     label: "Fib retracement",
     points: 2,
     icon: '<path d="M3 5h18M3 10h18M3 14h18M3 19h18" stroke-dasharray="2 2"/>',
+  },
+  {
+    id: "fibext",
+    label: "Fib extension (click low, high, then pullback low)",
+    points: 3,
+    icon: '<path d="M3 20l6-10 4 5"/><path d="M13 4h8M13 9h8M13 15h8" stroke-dasharray="2 2"/>',
   },
   {
     id: "measure",
@@ -297,6 +305,25 @@ export class DrawingLayer {
         ctx.setLineDash([]);
         break;
       }
+      case "fibext": {
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = d.color || COLORS.fib;
+        line(a.x, a.y, b.x, b.y);
+        if (c) {
+          line(b.x, b.y, c.x, c.y);
+          ctx.setLineDash([]);
+          for (const { ratio, color: levelColor } of FIB_TARGETS) {
+            const p = extensionPrice(a.price, b.price, c.price, ratio);
+            const y = this.y(p);
+            if (y == null) continue;
+            ctx.strokeStyle = ctx.fillStyle = levelColor;
+            line(c.x, y, size.width, y);
+            label(`${ratio} (${price(p)})`, c.x + 4, y - 8);
+          }
+        }
+        ctx.setLineDash([]);
+        break;
+      }
       case "measure": {
         const up = b.price >= a.price;
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "0.15)";
@@ -405,7 +432,7 @@ export class DrawingLayer {
         y: this.y(p.price),
       }));
       if (pts.some((p) => p.x == null || p.y == null)) continue;
-      const [a, b] = pts;
+      const [a, b, c] = pts;
       let dist = Infinity;
       if (d.type === "hline") dist = Math.abs(y - a.y);
       else if (d.type === "hray")
@@ -416,6 +443,8 @@ export class DrawingLayer {
           x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
+      else if (d.type === "fibext")
+        dist = Math.min(segDist(a, b), segDist(b, c));
       else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&

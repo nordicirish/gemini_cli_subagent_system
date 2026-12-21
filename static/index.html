@@ -7,14 +7,13 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.28">
+    <link rel="stylesheet" href="styles.css?v=19.30">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
 </head>
@@ -1180,62 +1179,23 @@
             <div class="modal-header chart-modal-header">
                 <div class="chart-modal-title">
                     <span id="chart-modal-ticker" class="chart-ticker-label">—</span>
-                    <div class="chart-indicator-legend">
-                        <span class="legend-item"><span class="legend-dot" style="background:#f85149;"></span>EMA
-                            9</span>
-                        <span class="legend-item"><span class="legend-dot" style="background:#2962ff;"></span>EMA
-                            30</span>
-                        <span class="legend-item"><span class="legend-dot" style="background:#ffffff;"></span>EMA
-                            200</span>
-                        <span class="legend-item"><span class="legend-dot"
-                                style="background:#ff9800;"></span>VWAP</span>
-                        <span class="legend-item"><span class="legend-dot" style="background:#3fb950;"></span>VWAP
-                            Bands</span>
-                        <span class="legend-item"><span class="legend-dot" style="background:#2962ff;"></span>Vol
-                            (20)</span>
-                    </div>
                 </div>
-                <div class="chart-fib-toolbar" id="chart-fib-toolbar">
-                    <button id="chart-fib-auto-btn" class="chart-tool-btn active" title="Auto Fib">🎯 Auto Fib</button>
-                    <button id="chart-fib-pick-btn" class="chart-tool-btn" title="Pick 3 Points">✏️ Pick 3
-                        Points</button>
-                    <button id="chart-fib-clear-btn" class="chart-tool-btn btn-clear" title="Clear">✕ Clear</button>
-                </div>
-                <button class="modal-close" id="chart-modal-close">&times;</button>
-            </div>
-            <div id="chart-fib-status-bar" class="chart-fib-status-bar">
-                <span id="chart-fib-mode-text">Mode: Auto Intraday Fib Extension</span>
-                <span id="chart-fib-anchors-text">—</span>
+                <button class="modal-close" id="chart-modal-close" aria-label="Close">&times;</button>
             </div>
             <div id="chart-inspector-strip" class="chart-inspector-strip" aria-label="Stock inspector" aria-live="off"></div>
-            <div id="chart-container" class="chart-container"></div>
-            <div id="chart-fib-hud" class="chart-fib-hud">
-                <div class="chart-fib-hud-header">
-                    <span class="fib-hud-title">🎯 Trend-Based Fibonacci Extension Resistance Targets</span>
-                    <span id="chart-fib-hud-impulse" class="fib-hud-impulse">Impulse: —</span>
-                </div>
-                <div id="chart-fib-levels-grid" class="chart-fib-levels-grid">
-                    <!-- Dynamic HUD cards injected by JS -->
-                </div>
-            </div>
             <div class="chart-modal-footer">
-                <span id="chart-modal-meta" class="chart-meta-label">Loading chart data...</span>
-                <div style="display:flex;align-items:center;gap:10px;">
-                    <span class="chart-meta-label" style="color:var(--text-dim, #8b949e);">1m · US/Eastern
-                        (NYSE/NASDAQ)</span>
-                    <button id="chart-exec-plan-btn" type="button" class="chart-copy-btn" style="display:none;"
-                        title="Open Execution &amp; Risk Ticket">⚡ Execution Ticket</button>
-                    <button id="chart-copy-img-btn" class="chart-copy-btn"
-                        title="Copy chart image to clipboard — paste directly into Gemini">
-                        📋 Copy Image
-                    </button>
-                </div>
+                <button id="chart-exec-plan-btn" type="button" class="chart-copy-btn" style="display:none;"
+                    title="Open Execution &amp; Risk Ticket">⚡ Execution Ticket</button>
+                <a id="details-chart-link" class="chart-copy-btn" target="quant-terminal"
+                    title="Open this stock in Quant Terminal">📈 Chart</a>
+                <a id="details-fib-link" class="chart-copy-btn" target="quant-terminal"
+                    title="Open this stock in Quant Terminal with Fibonacci targets drawn">🎯 Chart with fib targets</a>
             </div>
         </div>
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.61"></script>
+    <script src="app.js?v=19.62"></script>
     <script src="modern_ui.js?v=18.90"></script>
 </body>
 

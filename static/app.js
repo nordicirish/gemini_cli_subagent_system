@@ -45,7 +45,7 @@ const MACRO_SUBTITLES = {
     'GDX': 'Gold Miners'
 };
 let latestTickersMap = {};
-let _chartInspectorSym = ''; // ticker shown in the chart modal's Stock Inspector strip
+let _chartInspectorSym = ''; // ticker shown in the stock details panel
 
 function updateVolatilityRegimePill(state) {
     const pill = document.getElementById('volatility-regime-pill');
@@ -1377,7 +1377,7 @@ function renderTable(tickers, state) {
         const safeSym = _escAlertHtml(sym);
         const plainSig = _plainSignalFor(row);
         return `
-            <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" title="Open ${safeSym} chart &amp; inspector (click or Enter) · drag to reorder">
+            <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" title="Open ${safeSym} details (click or Enter) · drag to reorder">
                 <td class="ticker-cell ${row._isScout ? 'is-scout' : ''}" data-sec-ticker="${safeSym}">
                     <span class="ticker-symbol ${dayColor}">${safeSym}</span>
                     <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
@@ -1537,7 +1537,7 @@ function renderTable(tickers, state) {
 
     _writeTableBody(html);
     prefetchSecDilutionBadges([...heldRows, ...watchRows, ...scoutRows].map(r => r && r.ticker));
-    // Keep the chart's Stock Inspector strip live while the chart is open.
+    // Keep the Stock Inspector live while the details panel is open.
     const chartOverlay = document.getElementById('chart-modal-overlay');
     if (_chartInspectorSym && chartOverlay && chartOverlay.classList.contains('active')) {
         _renderChartInspector(_chartInspectorSym);
@@ -1579,7 +1579,7 @@ function _writeTableBody(html) {
 _initRowDragging(dTableBody);
 _initRowDragging(document.getElementById('portfolio-positions-body'));
 
-// Enter / Space on a focused row opens that ticker's chart & inspector.
+// Enter / Space on a focused row opens that ticker's details.
 if (dTableBody && !dTableBody._gemRowKeysBound) {
     dTableBody._gemRowKeysBound = true;
     dTableBody.addEventListener('click', (e) => {
@@ -1593,8 +1593,8 @@ if (dTableBody && !dTableBody._gemRowKeysBound) {
             return;
         }
         const row = target.closest('tr.chart-clickable[data-ticker]');
-        if (row && dTableBody.contains(row) && typeof openChartModal === 'function') {
-            openChartModal(row.dataset.ticker);
+        if (row && dTableBody.contains(row) && typeof openStockDetails === 'function') {
+            openStockDetails(row.dataset.ticker);
         }
     });
     dTableBody.addEventListener('keydown', (e) => {
@@ -1602,7 +1602,7 @@ if (dTableBody && !dTableBody._gemRowKeysBound) {
         const row = e.target && e.target.matches && e.target.matches('tr[data-ticker]') ? e.target : null;
         if (!row) return;
         e.preventDefault();
-        openChartModal(row.getAttribute('data-ticker'));
+        openStockDetails(row.getAttribute('data-ticker'));
     });
 }
 
@@ -1617,9 +1617,9 @@ if (!document._gemDelegatedActionsBound) {
             if (typeof ackAlertEvent === 'function') ackAlertEvent(ackBtn.dataset.ackEventId);
             return;
         }
-        const chartBtn = target.closest('[data-chart-ticker]');
-        if (chartBtn) {
-            if (typeof openChartModal === 'function') openChartModal(chartBtn.dataset.chartTicker);
+        const detailsBtn = target.closest('[data-details-ticker]');
+        if (detailsBtn) {
+            openStockDetails(detailsBtn.dataset.detailsTicker);
             return;
         }
         const watchDelBtn = target.closest('[data-watch-delete-index]');
@@ -2078,7 +2078,7 @@ function renderWatchlist(list) {
             : '';
         html += `
             <div class="watch-tag">
-                <button type="button" class="positions-ticker-btn" data-chart-ticker="${safeTicker}" title="Open ${safeTicker} chart">${safeTicker}</button>
+                <button type="button" class="positions-ticker-btn" data-details-ticker="${safeTicker}" title="Open ${safeTicker} details">${safeTicker}</button>
                 <span class="watch-tag-right">
                     <span class="watch-tag-quote">${pxHtml}${chgHtml}</span>
                     <button type="button" class="delete-btn" data-watch-delete-index="${index}" aria-label="Remove ${safeTicker}" title="Remove from watchlist">&times;</button>
@@ -4564,7 +4564,7 @@ function renderPositionsTable(positions) {
         const todayTxt = f.todayPct === null ? '—' : `${f.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(f.todayPct).toFixed(2)}%`;
         return `
             <tr draggable="${draggable}" data-ticker="${sym}"${rowAttrs}>
-                <td><button type="button" class="positions-ticker-btn" data-chart-ticker="${sym}" title="Open ${sym} chart">${sym}</button>${unsavedTag}</td>
+                <td><button type="button" class="positions-ticker-btn" data-details-ticker="${sym}" title="Open ${sym} details">${sym}</button>${unsavedTag}</td>
                 <td class="num">${f.shares === null ? '—' : f.shares.toLocaleString('en-US')}</td>
                 <td class="num">${_posMoney(f.price, '$')}${_priceBasisTag(p)}</td>
                 <td class="num">${_posTwoLine(_posMoney(f.wac, '€'), f.wacUsd === null ? '' : _posMoney(f.wacUsd, '$'))}</td>
@@ -5370,8 +5370,8 @@ function _briefActionClick(actionType, arg) {
         }
     } else if (actionType === 'plan' && arg) {
         openExecutionPlanModal(arg);
-    } else if (actionType === 'chart' && arg) {
-        openChartModal(arg);
+    } else if (actionType === 'details' && arg) {
+        openStockDetails(arg);
     } else if (actionType === 'discovery') {
         if (Array.isArray(_lastQuantScoutCandidates) && _lastQuantScoutCandidates.length > 0 && typeof openScoutRankingsModal === 'function') {
             openScoutRankingsModal();
@@ -5433,7 +5433,7 @@ function renderActionBrief(state, analytics) {
 
     // 3. SEC Filing / Dilution Risk (Colab SEC NLP + Live 72h EDGAR warnings)
     // Only tickers the owner holds or watches count. The Colab bundle can carry stale or scout
-    // symbols, and secDilutionCache fills for any ticker whose chart/inspector was opened.
+    // symbols, and secDilutionCache fills for any ticker whose details were opened.
     const trackedSet = new Set(heldSet);
     if (_currentWatchlistSet instanceof Set) _currentWatchlistSet.forEach((t) => trackedSet.add(t));
     const isTracked = (sym) => trackedSet.has(String(sym || '').trim().toUpperCase());
@@ -5464,7 +5464,7 @@ function renderActionBrief(state, analytics) {
             title: `Filing Risk Notice (${safeSym})`,
             desc: `${riskSyms.length} stock(s) show dilution or financing filing risk. Review filings before sizing up.`,
             btnLabel: `Review ${safeSym}`,
-            action: heldSet.has(top.sym) ? 'plan' : 'chart',
+            action: heldSet.has(top.sym) ? 'plan' : 'details',
             arg: safeSym,
         });
     }
@@ -5848,7 +5848,7 @@ function renderScoutRankingsModal() {
                 </td>
                 <td>
                     <div class="scout-action-cell">
-                        <button type="button" class="glow-btn outline mini scout-modal-chart-btn" data-chart-ticker="${sym}" title="Open 1m Chart">📈</button>
+                        <a class="glow-btn outline mini scout-modal-chart-btn" href="open_charts.html?symbol=${encodeURIComponent(rawSym)}" target="quant-terminal" title="Open ${sym} in Quant Terminal" aria-label="Open ${sym} in Quant Terminal">📈</a>
                     </div>
                 </td>
             </tr>
@@ -6252,10 +6252,6 @@ if (dScoutModalTbody) {
             promoteQuantScoutTicker(addBtn.getAttribute('data-scout-ticker'), addBtn);
             return;
         }
-        const chartBtn = ev.target && ev.target.closest ? ev.target.closest('.scout-modal-chart-btn') : null;
-        if (chartBtn && typeof openChartModal === 'function') {
-            openChartModal(chartBtn.getAttribute('data-chart-ticker'));
-        }
     });
 }
 
@@ -6272,294 +6268,28 @@ window.promoteQuantScoutTicker = promoteQuantScoutTicker;
 
 
 
-// ─── Chart Modal: TradingView Lightweight Charts Integration ───
+// ─── Stock details (opens from a table row or ticker; charts live in Quant Terminal) ───
 
-// Registry of open chart instances (symbol -> { chart, candleSeries })
-const chartInstances = {};
-
-// Registry of latest captured screenshots (symbol -> base64 PNG string, no prefix)
-const chartScreenshots = {};
-
-// Fib Extension State
-let activeFibPriceLines = [];
-let activeFibMarkers = [];
-let activeFibState = null;
-let fibPickingMode = false;
-let fibPickPoints = [];
-
-// DOM refs for the chart modal
 const dChartModalOverlay = document.getElementById('chart-modal-overlay');
 const dChartModalClose   = document.getElementById('chart-modal-close');
 const dChartModalTicker  = document.getElementById('chart-modal-ticker');
-const dChartModalMeta    = document.getElementById('chart-modal-meta');
-const dChartContainer    = document.getElementById('chart-container');
 
 if (dChartModalClose) {
-    dChartModalClose.addEventListener('click', closeChartModal);
+    dChartModalClose.addEventListener('click', closeStockDetails);
 }
 if (dChartModalOverlay) {
     dChartModalOverlay.addEventListener('click', (e) => {
-        if (e.target === dChartModalOverlay) closeChartModal();
+        if (e.target === dChartModalOverlay) closeStockDetails();
     });
 }
-// ESC key closes chart modal too
+// ESC closes it too
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && dChartModalOverlay && dChartModalOverlay.classList.contains('active')) {
-        closeChartModal();
+        closeStockDetails();
     }
 });
 
-/**
- * Automatically detects intraday swing points from 1m OHLCV bars:
- * PA: Session Low (impulse origin)
- * PB: Impulse High
- * PC: Pullback Floor (retracement low)
- */
-function detectIntradaySwings(bars) {
-    if (!bars || bars.length < 5) return null;
-
-    let maxHigh = -Infinity, maxHighIdx = -1;
-    let minLow = Infinity, minLowIdx = -1;
-
-    for (let i = 0; i < bars.length; i++) {
-        if (bars[i].high > maxHigh) {
-            maxHigh = bars[i].high;
-            maxHighIdx = i;
-        }
-        if (bars[i].low < minLow) {
-            minLow = bars[i].low;
-            minLowIdx = i;
-        }
-    }
-
-    let pA = 0, pB = 0, pC = 0;
-    let idxA = 0, idxB = 0, idxC = 0;
-
-    if (minLowIdx < maxHighIdx) {
-        idxA = minLowIdx;
-        pA = bars[idxA].low;
-        idxB = maxHighIdx;
-        pB = bars[idxB].high;
-
-        if (idxB < bars.length - 1) {
-            let postLow = Infinity, postLowIdx = idxB;
-            for (let j = idxB; j < bars.length; j++) {
-                if (bars[j].low < postLow) {
-                    postLow = bars[j].low;
-                    postLowIdx = j;
-                }
-            }
-            idxC = postLowIdx;
-            pC = postLow;
-        } else {
-            idxC = bars.length - 1;
-            pC = Math.min(bars[idxC].low, bars[idxC].close);
-        }
-    } else {
-        let bestImpulse = 0;
-        let bA = 0, bB = 0;
-        let bIdxA = 0, bIdxB = 0;
-
-        for (let i = 0; i < bars.length - 2; i++) {
-            for (let j = i + 1; j < bars.length; j++) {
-                const imp = bars[j].high - bars[i].low;
-                if (imp > bestImpulse) {
-                    bestImpulse = imp;
-                    bIdxA = i;
-                    bIdxB = j;
-                    bA = bars[i].low;
-                    bB = bars[j].high;
-                }
-            }
-        }
-
-        if (bestImpulse > 0) {
-            idxA = bIdxA; pA = bA;
-            idxB = bIdxB; pB = bB;
-            if (idxB < bars.length - 1) {
-                let postLow = Infinity, postLowIdx = idxB;
-                for (let j = idxB; j < bars.length; j++) {
-                    if (bars[j].low < postLow) {
-                        postLow = bars[j].low;
-                        postLowIdx = j;
-                    }
-                }
-                idxC = postLowIdx; pC = postLow;
-            } else {
-                idxC = bars.length - 1; pC = bars[idxC].low;
-            }
-        } else {
-            idxA = minLowIdx; pA = minLow;
-            idxB = Math.min(bars.length - 1, minLowIdx + 1); pB = Math.max(pA + 0.05, bars[idxB].high);
-            idxC = bars.length - 1; pC = bars[idxC].close;
-        }
-    }
-
-    if (pB - pA <= 0) {
-        pB = pA + Math.max(0.05, pA * 0.02);
-    }
-
-    return { pA, pB, pC, idxA, idxB, idxC };
-}
-
-/**
- * Render Trend-Based Fibonacci Extension price lines, markers, and HUD.
- */
-function renderFibExtension(pA, pB, pC, candleSeries, bars, idxA = null, idxB = null, idxC = null) {
-    if (!candleSeries || !bars || bars.length === 0) return;
-
-    // Remove previous price lines
-    activeFibPriceLines.forEach(line => {
-        try { candleSeries.removePriceLine(line); } catch (_) {}
-    });
-    activeFibPriceLines = [];
-
-    const impulse = pB - pA;
-    if (impulse <= 0) return;
-
-    const curPrice = bars[bars.length - 1].close;
-
-    // Daily trading peak ratios (optimized for tight, realistic intraday profit taking)
-    const ratioDefs = [
-        { ratio: 0.236, label: '0.236 Trim', role: 'Early Breakout Trim', color: '#80d8ff', style: 2, width: 1 },
-        { ratio: 0.382, label: '0.382 Trim', role: 'Conservative Day Trim', color: '#ffb74d', style: 2, width: 1 },
-        { ratio: 0.500, label: '0.500 Mid', role: '50% Measured Expansion', color: '#ffd54f', style: 2, width: 1 },
-        { ratio: 0.618, label: '0.618 Golden', role: 'Golden Ratio Trim', color: '#4caf50', style: 0, width: 2 },
-        { ratio: 0.786, label: '0.786 Ext', role: '78.6% Extension', color: '#26a69a', style: 2, width: 1 },
-        { ratio: 1.000, label: '1.000 Move', role: '100% Measured Move', color: '#40c4ff', style: 0, width: 2 },
-        { ratio: 1.272, label: '1.272 Exp', role: '127.2% Expansion Peak', color: '#e040fb', style: 2, width: 1 },
-        { ratio: 1.618, label: '1.618 Max', role: 'Max Daily Momentum Target', color: '#ff5252', style: 0, width: 2 }
-    ];
-
-    const levels = [];
-    let nextRes = null;
-    let nextResIdx = -1;
-
-    // If current price is below the Daily Peak (PB), PB is the immediate resistance ceiling
-    if (pB > curPrice) {
-        const pbDist = Number((((pB - curPrice) / curPrice) * 100).toFixed(1));
-        const pbDistStr = `${pbDist >= 0 ? '+' : ''}${pbDist}%`;
-        const pLine = candleSeries.createPriceLine({
-            price: pB,
-            color: '#ff5252',
-            lineWidth: 2,
-            lineStyle: 0, // Solid
-            axisLabelVisible: true,
-            title: `Daily Peak $${pB.toFixed(2)} (${pbDistStr})`
-        });
-        activeFibPriceLines.push(pLine);
-
-        levels.push({
-            ratio: 'Peak',
-            label: 'Daily Peak',
-            role: 'Day High Retest (Peak)',
-            price: pB,
-            distPct: pbDist,
-            distStr: pbDistStr,
-            color: '#ff5252'
-        });
-        nextRes = pB;
-        nextResIdx = 0;
-    }
-
-    ratioDefs.forEach((def) => {
-        const lvlPrice = Number((pC + (def.ratio * impulse)).toFixed(2));
-        const distPct = Number((((lvlPrice - curPrice) / curPrice) * 100).toFixed(1));
-        const distStr = `${distPct >= 0 ? '+' : ''}${distPct}%`;
-
-        const pLine = candleSeries.createPriceLine({
-            price: lvlPrice,
-            color: def.color,
-            lineWidth: def.width,
-            lineStyle: def.style,
-            axisLabelVisible: true,
-            title: `${def.label} $${lvlPrice.toFixed(2)} (${distStr})`
-        });
-        activeFibPriceLines.push(pLine);
-
-        levels.push({
-            ratio: def.ratio,
-            label: def.label,
-            role: def.role,
-            price: lvlPrice,
-            distPct: distPct,
-            distStr: distStr,
-            color: def.color
-        });
-
-        if (lvlPrice > curPrice && nextRes === null) {
-            nextRes = lvlPrice;
-            nextResIdx = levels.length - 1;
-        }
-    });
-
-    // Set markers on candles
-    const markers = [];
-    if (idxA !== null && bars[idxA]) {
-        markers.push({ time: bars[idxA].time, position: 'belowBar', color: '#4caf50', shape: 'arrowUp', text: `A: Low $${pA.toFixed(2)}` });
-    }
-    if (idxB !== null && bars[idxB]) {
-        markers.push({ time: bars[idxB].time, position: 'aboveBar', color: '#ff5252', shape: 'arrowDown', text: `B: High $${pB.toFixed(2)}` });
-    }
-    if (idxC !== null && bars[idxC]) {
-        markers.push({ time: bars[idxC].time, position: 'belowBar', color: '#2962ff', shape: 'arrowUp', text: `C: Floor $${pC.toFixed(2)}` });
-    }
-    try {
-        candleSeries.setMarkers(markers);
-        activeFibMarkers = markers;
-    } catch (_) {}
-
-    // Update Status Bar & HUD
-    const dAnchorsText = document.getElementById('chart-fib-anchors-text');
-    const dImpulseText = document.getElementById('chart-fib-hud-impulse');
-    const dGrid = document.getElementById('chart-fib-levels-grid');
-
-    if (dAnchorsText) {
-        dAnchorsText.textContent = `A: $${pA.toFixed(2)} | B: $${pB.toFixed(2)} | C: $${pC.toFixed(2)} | Impulse: $${impulse.toFixed(2)}`;
-    }
-    if (dImpulseText) {
-        dImpulseText.textContent = `Impulse: $${impulse.toFixed(2)} ($${pA.toFixed(2)} → $${pB.toFixed(2)} | Floor $${pC.toFixed(2)})`;
-    }
-
-    if (dGrid) {
-        dGrid.innerHTML = levels.map((lvl, idx) => {
-            const isNext = (idx === nextResIdx);
-            const ratioStr = typeof lvl.ratio === 'number' ? lvl.ratio.toFixed(3) : lvl.ratio;
-            return `
-                <div class="fib-level-card ${isNext ? 'next-target' : ''}">
-                    <div class="fib-card-ratio">
-                        <span>${ratioStr}</span>
-                        ${isNext ? '<span class="next-tag">NEXT</span>' : ''}
-                    </div>
-                    <div class="fib-card-price" style="color:${lvl.color}">$${lvl.price.toFixed(2)}</div>
-                    <div class="fib-card-dist ${lvl.distPct >= 0 ? 'positive' : 'negative'}">${lvl.distStr}</div>
-                    <div class="fib-card-role" title="${lvl.role}">${lvl.label}</div>
-                </div>
-            `;
-        }).join('');
-    }
-
-    // Save active state for composite screenshot export
-    activeFibState = {
-        pA, pB, pC, impulse, levels, nextRes, nextResIdx, curPrice
-    };
-}
-
-let _activeChartResizeObserver = null;
-
-function _disconnectChartResizeObserver() {
-    if (_activeChartResizeObserver) {
-        try { _activeChartResizeObserver.disconnect(); } catch (_) {}
-        _activeChartResizeObserver = null;
-    }
-}
-
-/**
- * Open the chart modal for a given symbol.
- * Fetches 1m OHLCV bars, builds the Lightweight Charts instance,
- * and overlays EMA 9, EMA 30, EMA 200, VWAP, VWAP Session Bands, and Volume (with 20 SMA).
- */
-// ─── Stock Inspector (chart modal header strip) ───
+// ─── Stock Inspector strip ───
 // Shows every live metric for the clicked ticker with plain-English hints, so Simple-mode users
 // get the full 14-column picture in one click. Values come from latestTickersMap (same data as
 // the table); missing values show "—".
@@ -6738,7 +6468,7 @@ function _chartInspectorAction(action, sym) {
         return;
     }
     const row = latestTickersMap && latestTickersMap[ticker];
-    closeChartModal();
+    closeStockDetails();
     if (action === 'alert') {
         setWorkspaceView('alerts');
         const tickerInput = document.getElementById('alert-ticker-input');
@@ -6770,638 +6500,27 @@ if (!window._gemInspectorBound) {
     });
 }
 
-let _chartModalReqId = 0;
-
-async function openChartModal(symbol) {
-    if (!dChartModalOverlay || !dChartContainer || typeof LightweightCharts === 'undefined') {
-        console.warn('[Chart] Lightweight Charts library not loaded yet.');
-        return;
-    }
-    const reqId = ++_chartModalReqId;
+function openStockDetails(symbol) {
+    if (!dChartModalOverlay) return;
     _renderChartInspector(symbol);
-
-    // Destroy any previously active chart instance before rendering a new symbol
-    Object.keys(chartInstances).forEach((k) => {
-        try { chartInstances[k].chart.remove(); } catch (_) {}
-        delete chartInstances[k];
-    });
-
-    // Reset Fib state
-    activeFibPriceLines = [];
-    activeFibMarkers = [];
-    activeFibState = null;
-    fibPickingMode = false;
-    fibPickPoints = [];
-
-    // Show modal with loading state
     dChartModalTicker.textContent = symbol;
-    dChartModalMeta.textContent = 'Loading chart data...';
-    dChartContainer.innerHTML = '<div class="chart-loading">Fetching 1m bars...</div>';
-    const dChartExecBtn = document.getElementById('chart-exec-plan-btn');
-    if (dChartExecBtn) {
-        const heldPositions = (_lastQuantAnalytics && Array.isArray(_lastQuantAnalytics.positions))
-            ? _lastQuantAnalytics.positions
-            : [];
-        const isHeldChart = heldPositions.some((p) => String(p.ticker || '').toUpperCase() === symbol.toUpperCase());
-        if (isHeldChart) {
-            dChartExecBtn.style.display = 'inline-flex';
-            dChartExecBtn.onclick = () => {
-                closeChartModal();
-                openExecutionPlanModal(symbol);
-            };
-        } else {
-            dChartExecBtn.style.display = 'none';
-            dChartExecBtn.onclick = null;
-        }
-    }
+    const charts = `open_charts.html?symbol=${encodeURIComponent(symbol)}`;
+    document.getElementById('details-chart-link').href = charts;
+    document.getElementById('details-fib-link').href = `${charts}&fib=1`;
+    const execBtn = document.getElementById('chart-exec-plan-btn');
+    const held = ((_lastQuantAnalytics && _lastQuantAnalytics.positions) || [])
+        .some((p) => String(p.ticker || '').toUpperCase() === symbol.toUpperCase());
+    execBtn.style.display = held ? 'inline-flex' : 'none';
+    execBtn.onclick = () => {
+        closeStockDetails();
+        openExecutionPlanModal(symbol);
+    };
     openModal(dChartModalOverlay);
-
-    try {
-        const res = await fetch(`${API_BASE}/intraday/${encodeURIComponent(symbol)}`);
-        const data = await res.json();
-        if (reqId !== _chartModalReqId) return;
-        const bars = data.bars || [];
-        const warmupCloses = data.warmup_closes || [];
-
-        if (bars.length === 0) {
-            const detail = data && data.error ? ` (${_escAlertHtml(String(data.error))})` : '';
-            dChartContainer.innerHTML = `<div class="chart-loading">No intraday data available${detail}.</div>`;
-            dChartModalMeta.textContent = data && data.error ? `Chart error: ${data.error}` : 'No data returned for this symbol.';
-            return;
-        }
-
-        // Clear loading state
-        dChartContainer.innerHTML = '';
-
-        // Build Lightweight Charts instance matching TradingView template
-        const chart = LightweightCharts.createChart(dChartContainer, {
-            width:  dChartContainer.clientWidth  || 920,
-            height: dChartContainer.clientHeight || 500,
-            layout: {
-                background: { color: '#111520' },
-                textColor:  '#9598a1',
-                fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-                fontSize: 11
-            },
-            localization: {
-                locale: 'en-US',
-                timeFormatter: (time) => {
-                    const d = new Date(time * 1000);
-                    return d.toLocaleTimeString('en-US', {
-                        timeZone: 'America/New_York',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false
-                    });
-                },
-                dateFormatter: (time) => {
-                    const d = new Date(time * 1000);
-                    return d.toLocaleDateString('en-US', {
-                        timeZone: 'America/New_York',
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                    });
-                }
-            },
-            grid: {
-                vertLines: { color: 'rgba(255, 255, 255, 0.04)' },
-                horzLines: { color: 'rgba(255, 255, 255, 0.04)' }
-            },
-            crosshair: {
-                mode: LightweightCharts.CrosshairMode.Normal,
-                vertLine: { color: '#758696', width: 1, style: 3, labelBackgroundColor: '#2a2e39' },
-                horzLine: { color: '#758696', width: 1, style: 3, labelBackgroundColor: '#2a2e39' },
-            },
-            rightPriceScale: {
-                borderColor: '#2a2e39',
-                scaleMargins: { top: 0.1, bottom: 0.25 },
-            },
-            timeScale: {
-                borderColor: '#2a2e39',
-                timeVisible: true,
-                secondsVisible: false,
-                tickMarkFormatter: (time) => {
-                    const d = new Date(time * 1000);
-                    return d.toLocaleTimeString('en-US', {
-                        timeZone: 'America/New_York',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false
-                    });
-                }
-            }
-        });
-
-        // ─── Volume Histogram & Volume 20 SMA ───
-        const volumeSeries = chart.addHistogramSeries({
-            priceFormat: { type: 'volume' },
-            priceScaleId: 'vol',
-        });
-        chart.priceScale('vol').applyOptions({
-            scaleMargins: { top: 0.78, bottom: 0.02 },
-            borderVisible: false,
-        });
-        volumeSeries.setData(bars.map(b => ({
-            time:  b.time,
-            value: b.volume,
-            color: b.close >= b.open ? 'rgba(8, 153, 129, 0.55)' : 'rgba(242, 54, 69, 0.55)'
-        })));
-
-        // Compute Volume 20 SMA
-        const volSmaData = [];
-        for (let i = 0; i < bars.length; i++) {
-            const start = Math.max(0, i - 19);
-            const slice = bars.slice(start, i + 1);
-            const avgVol = slice.reduce((s, b) => s + b.volume, 0) / slice.length;
-            volSmaData.push({ time: bars[i].time, value: avgVol });
-        }
-        const volSmaSeries = chart.addLineSeries({
-            priceScaleId: 'vol',
-            color: '#2962ff',
-            lineWidth: 1.5,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            crosshairMarkerVisible: false,
-        });
-        volSmaSeries.setData(volSmaData);
-
-        // ─── Candlestick series ───
-        const candleSeries = chart.addCandlestickSeries({
-            upColor:          '#3fb950',
-            downColor:        '#f85149',
-            borderUpColor:    '#3fb950',
-            borderDownColor:  '#f85149',
-            wickUpColor:      '#3fb950',
-            wickDownColor:    '#f85149',
-            priceLineVisible: false
-        });
-        candleSeries.setData(bars);
-
-        // ─── Moving Averages (EMA 9, EMA 30, EMA 200) ───
-        const closes = bars.map(b => b.close);
-        const times  = bars.map(b => b.time);
-        const allCloses = [...warmupCloses, ...closes];
-        const warmupLen = warmupCloses.length;
-
-        function computeEMA(allC, period) {
-            if (!allC || allC.length === 0) return [];
-            const k = 2 / (period + 1);
-            let ema = allC[0];
-            const result = [ema];
-            for (let i = 1; i < allC.length; i++) {
-                ema = allC[i] * k + ema * (1 - k);
-                result.push(ema);
-            }
-            return result;
-        }
-
-        function emaToSeries(emaValues, times, warmupLen) {
-            const todayEma = emaValues.slice(warmupLen);
-            const series = [];
-            for (let i = 0; i < todayEma.length && i < times.length; i++) {
-                if (todayEma[i] != null && !isNaN(todayEma[i])) {
-                    series.push({ time: times[i], value: todayEma[i] });
-                }
-            }
-            return series;
-        }
-
-        const ema9Data   = emaToSeries(computeEMA(allCloses, 9),   times, warmupLen);
-        const ema30Data  = emaToSeries(computeEMA(allCloses, 30),  times, warmupLen);
-        const ema200Data = emaToSeries(computeEMA(allCloses, 200), times, warmupLen);
-
-        // EMA 9 — Red
-        const ema9Series = chart.addLineSeries({
-            color: '#f85149',
-            lineWidth: 1.5,
-            priceLineVisible: false,
-            lastValueVisible: true,
-        });
-        ema9Series.setData(ema9Data);
-
-        // EMA 30 — Blue
-        const ema30Series = chart.addLineSeries({
-            color: '#2962ff',
-            lineWidth: 1.5,
-            priceLineVisible: false,
-            lastValueVisible: true,
-        });
-        ema30Series.setData(ema30Data);
-
-        // EMA 200 — Solid White
-        const ema200Series = chart.addLineSeries({
-            color: '#ffffff',
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: true,
-        });
-        ema200Series.setData(ema200Data);
-
-        // ─── VWAP with Session Standard Deviation Bands ───
-        function computeVWAPBands(bars) {
-            let cumPV = 0, cumVol = 0;
-            const vwapList = [];
-            const upperList = [];
-            const lowerList = [];
-
-            // First pass: VWAP baseline
-            for (let i = 0; i < bars.length; i++) {
-                const b = bars[i];
-                const tp = (b.high + b.low + b.close) / 3;
-                cumPV += tp * b.volume;
-                cumVol += b.volume;
-                const v = cumVol > 0 ? cumPV / cumVol : tp;
-                vwapList.push(v);
-            }
-
-            // Second pass: Cumulative volume-weighted variance for standard deviation
-            let cumVar = 0;
-            let cumV = 0;
-            for (let i = 0; i < bars.length; i++) {
-                const b = bars[i];
-                const tp = (b.high + b.low + b.close) / 3;
-                const v = vwapList[i];
-                cumV += b.volume;
-                cumVar += b.volume * Math.pow(tp - v, 2);
-                const stdev = cumV > 0 ? Math.sqrt(cumVar / cumV) : 0;
-                
-                upperList.push({ time: b.time, value: v + 1.25 * stdev });
-                lowerList.push({ time: b.time, value: Math.max(0, v - 1.25 * stdev) });
-            }
-
-            const centerList = bars.map((b, i) => ({ time: b.time, value: vwapList[i] }));
-            return { centerList, upperList, lowerList };
-        }
-
-        const { centerList, upperList, lowerList } = computeVWAPBands(bars);
-
-        // Center VWAP Baseline (Orange #ff9800)
-        const vwapCenterSeries = chart.addLineSeries({
-            color: '#ff9800',
-            lineWidth: 1.5,
-            lineStyle: LightweightCharts.LineStyle.Solid,
-            priceLineVisible: false,
-            lastValueVisible: true,
-            crosshairMarkerVisible: true,
-        });
-        vwapCenterSeries.setData(centerList);
-
-        // Upper VWAP Band (green, dashed)
-        const vwapUpperSeries = chart.addLineSeries({
-            color: '#3fb950',
-            lineWidth: 1,
-            lineStyle: LightweightCharts.LineStyle.Dashed,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            crosshairMarkerVisible: false,
-        });
-        vwapUpperSeries.setData(upperList);
-
-        // Lower VWAP Band (green, dashed)
-        const vwapLowerSeries = chart.addLineSeries({
-            color: '#3fb950',
-            lineWidth: 1,
-            lineStyle: LightweightCharts.LineStyle.Dashed,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            crosshairMarkerVisible: false,
-        });
-        vwapLowerSeries.setData(lowerList);
-
-        // Fit view
-        chart.timeScale().fitContent();
-
-        // Store instance for screenshot capture + image copy
-        chartInstances[symbol] = { chart, candleSeries };
-
-        // ─── Setup Fib Toolbar & Auto Fib ───
-        const dFibAutoBtn = document.getElementById('chart-fib-auto-btn');
-        const dFibPickBtn = document.getElementById('chart-fib-pick-btn');
-        const dFibClearBtn = document.getElementById('chart-fib-clear-btn');
-        const dFibModeText = document.getElementById('chart-fib-mode-text');
-        const dFibAnchorsText = document.getElementById('chart-fib-anchors-text');
-
-        const runAutoFib = () => {
-            fibPickingMode = false;
-            fibPickPoints = [];
-            if (dFibAutoBtn) dFibAutoBtn.classList.add('active');
-            if (dFibPickBtn) dFibPickBtn.classList.remove('active');
-            if (dFibModeText) dFibModeText.textContent = 'Mode: Auto Intraday Fib Extension';
-
-            const swings = detectIntradaySwings(bars);
-            if (swings) {
-                renderFibExtension(swings.pA, swings.pB, swings.pC, candleSeries, bars, swings.idxA, swings.idxB, swings.idxC);
-            } else if (dFibAnchorsText) {
-                dFibAnchorsText.textContent = 'Insufficient bars for auto swing detection';
-            }
-        };
-
-        if (dFibAutoBtn) dFibAutoBtn.onclick = runAutoFib;
-
-        if (dFibPickBtn) {
-            dFibPickBtn.onclick = () => {
-                fibPickingMode = true;
-                fibPickPoints = [];
-                if (dFibAutoBtn) dFibAutoBtn.classList.remove('active');
-                if (dFibPickBtn) dFibPickBtn.classList.add('active');
-                if (dFibModeText) dFibModeText.textContent = 'Mode: Pick Point 1 (Swing Low A)';
-                if (dFibAnchorsText) dFibAnchorsText.textContent = 'Click on chart for Point 1 (Swing Low A)';
-            };
-        }
-
-        if (dFibClearBtn) {
-            dFibClearBtn.onclick = () => {
-                fibPickingMode = false;
-                fibPickPoints = [];
-                if (dFibAutoBtn) dFibAutoBtn.classList.remove('active');
-                if (dFibPickBtn) dFibPickBtn.classList.remove('active');
-                if (dFibModeText) dFibModeText.textContent = 'Mode: Cleared';
-                if (dFibAnchorsText) dFibAnchorsText.textContent = 'No active Fib lines';
-                const dGrid = document.getElementById('chart-fib-levels-grid');
-                if (dGrid) dGrid.innerHTML = '';
-                const dImp = document.getElementById('chart-fib-hud-impulse');
-                if (dImp) dImp.textContent = 'Impulse: —';
-                activeFibPriceLines.forEach(line => {
-                    try { candleSeries.removePriceLine(line); } catch (_) {}
-                });
-                activeFibPriceLines = [];
-                try { candleSeries.setMarkers([]); } catch (_) {}
-                activeFibState = null;
-            };
-        }
-
-        // Subscribe to chart clicks for 3-point picking
-        chart.subscribeClick((param) => {
-            if (!fibPickingMode || !param || !param.point || !param.time) return;
-            let price = null;
-            try {
-                price = candleSeries.coordinateToPrice(param.point.y);
-            } catch (_) {}
-            if (!price && param.seriesData && param.seriesData.get(candleSeries)) {
-                price = param.seriesData.get(candleSeries).close;
-            }
-            if (!price) return;
-
-            let barIdx = bars.findIndex(b => b.time === param.time);
-            if (barIdx === -1) barIdx = bars.length - 1;
-
-            fibPickPoints.push({ price: Number(price.toFixed(2)), time: param.time, idx: barIdx });
-
-            if (fibPickPoints.length === 1) {
-                if (dFibModeText) dFibModeText.textContent = 'Mode: Pick Point 2 (Impulse High B)';
-                if (dFibAnchorsText) dFibAnchorsText.textContent = `Point A: $${fibPickPoints[0].price} | Click Point 2 (Impulse High B)...`;
-            } else if (fibPickPoints.length === 2) {
-                if (dFibModeText) dFibModeText.textContent = 'Mode: Pick Point 3 (Pullback Floor C)';
-                if (dFibAnchorsText) dFibAnchorsText.textContent = `A: $${fibPickPoints[0].price} | B: $${fibPickPoints[1].price} | Click Point 3 (Floor C)...`;
-            } else if (fibPickPoints.length === 3) {
-                const ptA = fibPickPoints[0];
-                const ptB = fibPickPoints[1];
-                const ptC = fibPickPoints[2];
-
-                if (dFibModeText) dFibModeText.textContent = 'Mode: Manual 3-Point Fib';
-                renderFibExtension(ptA.price, ptB.price, ptC.price, candleSeries, bars, ptA.idx, ptB.idx, ptC.idx);
-                fibPickingMode = false;
-                fibPickPoints = [];
-            }
-        });
-
-        // Default to Auto Fib immediately on chart open
-        runAutoFib();
-
-        // Update footer with exchange time (ET)
-        const formatNY = (ts) => new Date(ts * 1000).toLocaleTimeString('en-US', {
-            timeZone: 'America/New_York',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false
-        });
-        const firstBar = bars[0];
-        const lastBar  = bars[bars.length - 1];
-        const firstTime = formatNY(firstBar.time);
-        const lastTime  = formatNY(lastBar.time);
-        dChartModalMeta.textContent = `${bars.length} bars · ${firstTime} – ${lastTime} ET`;
-
-        // Wire up the "📋 Copy Image" button in the modal footer
-        const dCopyChartBtn = document.getElementById('chart-copy-img-btn');
-        if (dCopyChartBtn) {
-            dCopyChartBtn.onclick = () => copyCurrentChartImage(symbol, dCopyChartBtn);
-        }
-
-        // Handle resize (disconnect any prior observer before attaching a new one)
-        _disconnectChartResizeObserver();
-        const resizeObserver = new ResizeObserver(() => {
-            if (chartInstances[symbol]) {
-                chart.applyOptions({
-                    width:  dChartContainer.clientWidth,
-                    height: dChartContainer.clientHeight
-                });
-            }
-        });
-        resizeObserver.observe(dChartContainer);
-        _activeChartResizeObserver = resizeObserver;
-        if (chartInstances[symbol]) {
-            chartInstances[symbol].resizeObserver = resizeObserver;
-        }
-
-    } catch (err) {
-        console.error('[Chart] Failed to load chart data:', err);
-        dChartContainer.innerHTML = '<div class="chart-loading">Failed to load chart data.</div>';
-        dChartModalMeta.textContent = 'Error fetching data.';
-    }
 }
 
-/**
- * Close the chart modal and clean up the active chart instance.
- */
-function closeChartModal() {
+function closeStockDetails() {
     _chartInspectorSym = '';
-    _disconnectChartResizeObserver();
     closeModal(dChartModalOverlay);
-    const sym = dChartModalTicker ? dChartModalTicker.textContent : null;
-    if (sym && chartInstances[sym]) {
-        if (chartInstances[sym].resizeObserver) {
-            try { chartInstances[sym].resizeObserver.disconnect(); } catch (_) {}
-        }
-        try { chartInstances[sym].chart.remove(); } catch (_) {}
-        delete chartInstances[sym];
-    }
-    activeFibPriceLines = [];
-    activeFibMarkers = [];
-    activeFibState = null;
-    fibPickingMode = false;
-    fibPickPoints = [];
-    if (dChartContainer) dChartContainer.innerHTML = '';
-}
-
-/**
- * Capture a screenshot of a specific chart instance, store in chartScreenshots,
- * and stream it to the backend endpoint /api/save_chart_screenshots.
- * @param {string} symbol
- */
-async function captureChartScreenshot(symbol) {
-    const instance = chartInstances[symbol];
-    if (!instance || !instance.chart) return;
-    try {
-        const canvas = instance.chart.takeScreenshot();
-        if (!canvas) return;
-        const dataUrl = canvas.toDataURL('image/png');
-        // Strip data URI prefix for clean storage
-        const rawB64 = dataUrl.replace(/^data:image\/png;base64,/, '');
-        chartScreenshots[symbol] = rawB64;
-
-        // Stream screenshot to backend for Gemini Multimodal prompt ingestion
-        await fetch(`${API_BASE}/save_chart_screenshots`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ screenshots: { [symbol]: rawB64 } })
-        });
-    } catch (e) {
-        console.warn(`[Chart] Screenshot capture/stream failed for ${symbol}:`, e);
-    }
-}
-
-/**
- * Capture and stream screenshots for all currently open chart instances.
- * Called automatically at end of each pollData() cycle.
- */
-function captureAllChartScreenshots() {
-    Object.keys(chartInstances).forEach(sym => captureChartScreenshot(sym));
-}
-
-/**
- * Copy the current chart image to clipboard as a PNG and formatted markdown text.
- * Composites the Resistance Targets HUD table directly onto the chart canvas.
- * @param {string} symbol
- * @param {HTMLElement} btn
- */
-async function copyCurrentChartImage(symbol, btn) {
-    const instance = chartInstances[symbol];
-    if (!instance || !instance.chart) {
-        console.warn('[Chart] No active chart instance for', symbol);
-        return;
-    }
-    const originalText = btn ? btn.textContent : '';
-    try {
-        if (btn) { btn.textContent = 'Copying...'; btn.disabled = true; }
-
-        const srcCanvas = instance.chart.takeScreenshot();
-        if (!srcCanvas) throw new Error('takeScreenshot returned null');
-
-        // Create composite canvas matching original dimensions
-        const compCanvas = document.createElement('canvas');
-        compCanvas.width = srcCanvas.width;
-        compCanvas.height = srcCanvas.height;
-        const ctx = compCanvas.getContext('2d');
-
-        // 1. Draw base chart screenshot
-        ctx.drawImage(srcCanvas, 0, 0);
-
-        let markdownTargets = `### ${symbol} · Trend-Based Fibonacci Extension Resistance Targets\n\n`;
-
-        // 2. Draw stylized Resistance Targets HUD overlay onto canvas if activeFibState exists
-        if (activeFibState && activeFibState.levels && activeFibState.levels.length > 0) {
-            const state = activeFibState;
-            markdownTargets += `**Anchors:** A=$${state.pA.toFixed(2)} | B=$${state.pB.toFixed(2)} | C=$${state.pC.toFixed(2)} | Impulse=$${state.impulse.toFixed(2)}\n\n`;
-            markdownTargets += `| Level | Ratio | Target Price | Distance | Role |\n`;
-            markdownTargets += `| :--- | :--- | :--- | :--- | :--- |\n`;
-            state.levels.forEach(lvl => {
-                const nextMarker = (lvl.price === state.nextRes) ? ' 🎯 NEXT' : '';
-                const ratioStr = typeof lvl.ratio === 'number' ? lvl.ratio.toFixed(3) : lvl.ratio;
-                markdownTargets += `| ${lvl.label}${nextMarker} | ${ratioStr} | $${lvl.price.toFixed(2)} | ${lvl.distStr} | ${lvl.role} |\n`;
-            });
-
-            // Draw HUD overlay card at top-left
-            const hudX = 16;
-            const hudY = 16;
-            const hudW = 330;
-            const hudH = 36 + (state.levels.length * 20) + 10;
-
-            ctx.save();
-            ctx.fillStyle = 'rgba(19, 23, 34, 0.94)';
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-            ctx.lineWidth = 1;
-            if (typeof ctx.roundRect === 'function') {
-                ctx.beginPath();
-                ctx.roundRect(hudX, hudY, hudW, hudH, 8);
-                ctx.fill();
-                ctx.stroke();
-            } else {
-                ctx.fillRect(hudX, hudY, hudW, hudH);
-                ctx.strokeRect(hudX, hudY, hudW, hudH);
-            }
-
-            // Title
-            ctx.fillStyle = '#58a6ff';
-            ctx.font = 'bold 12px Inter, sans-serif';
-            ctx.fillText(`🎯 ${symbol} Fib Resistance Targets`, hudX + 12, hudY + 20);
-
-            // Subtitle / Anchors
-            ctx.fillStyle = '#8b949e';
-            ctx.font = '10px monospace';
-            ctx.fillText(`A:$${state.pA.toFixed(2)}  B:$${state.pB.toFixed(2)}  C:$${state.pC.toFixed(2)}  Imp:$${state.impulse.toFixed(2)}`, hudX + 12, hudY + 34);
-
-            // Level Rows
-            let rowY = hudY + 52;
-            state.levels.forEach((lvl, idx) => {
-                const isNext = (idx === state.nextResIdx);
-                if (isNext) {
-                    ctx.fillStyle = 'rgba(255, 215, 0, 0.15)';
-                    ctx.fillRect(hudX + 8, rowY - 12, hudW - 16, 18);
-                }
-
-                // Level Label
-                ctx.fillStyle = isNext ? '#ffd700' : '#e6edf3';
-                ctx.font = isNext ? 'bold 10px Inter, sans-serif' : '10px Inter, sans-serif';
-                ctx.fillText(lvl.label, hudX + 12, rowY);
-
-                // Price
-                ctx.fillStyle = lvl.color || '#ffffff';
-                ctx.font = 'bold 11px monospace';
-                ctx.fillText(`$${lvl.price.toFixed(2)}`, hudX + 175, rowY);
-
-                // Distance %
-                ctx.fillStyle = lvl.distPct >= 0 ? '#4caf50' : '#ff5252';
-                ctx.font = '10px monospace';
-                ctx.fillText(lvl.distStr, hudX + 245, rowY);
-
-                if (isNext) {
-                    ctx.fillStyle = '#ffd700';
-                    ctx.font = 'bold 9px sans-serif';
-                    ctx.fillText('NEXT', hudX + 295, rowY);
-                }
-
-                rowY += 20;
-            });
-            ctx.restore();
-        }
-
-        // Convert canvas to Blob
-        const blob = await new Promise((resolve, reject) =>
-            compCanvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/png')
-        );
-
-        // Write both image/png AND text/plain markdown to clipboard
-        try {
-            const textBlob = new Blob([markdownTargets], { type: 'text/plain' });
-            await navigator.clipboard.write([
-                new ClipboardItem({
-                    'image/png': blob,
-                    'text/plain': textBlob
-                })
-            ]);
-        } catch (clipErr) {
-            // Fallback to image-only clipboard write if text/plain dual-item is unsupported
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        }
-
-        if (btn) { btn.textContent = '✅ Copied!'; }
-        setTimeout(() => { if (btn) { btn.textContent = originalText; btn.disabled = false; } }, 1800);
-    } catch (e) {
-        console.error('[Chart] Image copy failed:', e);
-        if (btn) { btn.textContent = '❌ Failed'; }
-        setTimeout(() => { if (btn) { btn.textContent = originalText; btn.disabled = false; } }, 2000);
-    }
 }
 
 /**
