@@ -341,6 +341,27 @@ class TestDeterministicMandatesAndTrackers(unittest.TestCase):
         self.assertEqual(stale_out["positions"][0]["triggered_mandates"], [])
         self.assertEqual(stale_out["positions"][0]["tranches"], {})
 
+    def test_mandate_40_fires_only_above_12pct_vwap_extension(self):
+        t0 = datetime(2026, 11, 24, 13, 0, tzinfo=NY_TZ)
+        ids = {}
+        for dist in (12.0, 12.5):
+            state = {"status": "OPEN", "tickers": [_tick("UMAC", 11.25, vwap=10.0, dist_vwap=dist, rsi=90.0)]}
+            out = AnalyticsEngine().evaluate(state, ssot=self.ssot, fx_info=self.fx, ny_dt=t0)
+            ids[dist] = {m["rule_id"] for m in out["positions"][0]["triggered_mandates"]}
+        self.assertNotIn("MANDATE_40", ids[12.0])  # rule: "exceeds +12.0%"
+        self.assertIn("MANDATE_40", ids[12.5])
+
+    def test_enh_253_rvol_deceleration_starts_above_3(self):
+        t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)
+        flags = {}
+        for start in (2.8, 3.4):
+            engine = AnalyticsEngine()
+            for i, rvol in enumerate((start, 2.0, 1.2)):
+                engine.record_tick([_tick("UMAC", 10.0, rvol=rvol)], "OPEN", ny_dt=t0 + timedelta(minutes=5 * i))
+            flags[start] = engine._get_tracker_snapshot("UMAC")["rvol_decelerating_3x"]
+        self.assertFalse(flags[2.8])  # rule: from > 3.0 to < 1.50
+        self.assertTrue(flags[3.4])
+
     def test_enh_258_requires_genuine_double_top_pullback_and_separation(self):
         t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)
 

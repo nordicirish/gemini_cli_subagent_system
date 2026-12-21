@@ -23,7 +23,7 @@ def compute_merton_from_history(
     history_map: Dict[str, pd.DataFrame],
     tickers: Sequence[str],
     gamma: float = 3.0,
-    r: float = 0.04,
+    r: float = 0.045,  # rules.md > System Thresholds > RISK_FREE_RATE
 ) -> Dict[str, Any]:
     """Computes annualized Merton optimal weights and Sharpe stats with memoization."""
     global _MERTON_CACHE_KEY, _MERTON_CACHE_VAL

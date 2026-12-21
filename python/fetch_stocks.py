@@ -7139,7 +7139,7 @@ def get_ssot_json_payload():
     return sanitize_json_payload(get_global_state_snapshot())
 
 
-def compute_merton_allocation(gamma=3.0, r=0.04):
+def compute_merton_allocation(gamma=3.0, r=0.045):  # rules.md > System Thresholds > RISK_FREE_RATE
     try:
         from merton_optimizer import compute_merton_from_history
     except ImportError:

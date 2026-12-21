@@ -252,7 +252,8 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Id:** GATE_LIQ_01
   - **Authority:** CANONICAL
   - **Block If:**
-    - volume < 100000
+    - volume < LIQUIDITY_REQUIREMENTS.hard_floor_shares
+    - avg_dollar_volume_5d <= LIQUIDITY_REQUIREMENTS.min_dollar_volume_5d AND rvol <= LIQUIDITY_REQUIREMENTS.min_relative_volume
     - implied_spread_percent > SPREAD_CEILING
     - abs(distance_from_vwap) > VWAP_EXECUTION_BLOCK
   - **Esa Refinement:** In deferred-tax environments, liquidity depth is the ONLY meaningful cost. Prioritize tickers with < 0.5% bid-ask spreads for high-frequency rebalancing.

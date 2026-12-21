@@ -673,7 +673,8 @@ class AnalyticsEngine:
                         win.append(rvol)
                         if len(win) > 3:
                             del win[:-3]
-                    if len(win) == 3 and win[0] > win[1] > win[2] and win[0] >= 2.0 and win[2] < 1.5:
+                    # ENH_253: rVol decelerating from > 3.0 to < 1.50 across 3 consecutive turns
+                    if len(win) == 3 and win[0] > win[1] > win[2] and win[0] > 3.0 and win[2] < 1.5:
                         st["rvol_decelerating_3x"] = True
                     else:
                         st["rvol_decelerating_3x"] = False
@@ -900,7 +901,7 @@ class AnalyticsEngine:
                 "detail": f"RSI > 75 sustained for {tracker['rsi_overbought_minutes']:.0f}m (>= 240m timer).",
             })
 
-        if dist_vwap is not None and dist_vwap >= 12.0 and rsi > 85.0:
+        if dist_vwap is not None and dist_vwap > 12.0 and rsi > 85.0:  # MANDATE_40: exceeds +12.0%
             mandates.append({
                 "rule_id": "MANDATE_40",
                 "action": "MANDATORY_15PCT_SWEEP_TRIM",
