@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: Bonds pill / rates + credit stress feed restored (`python/bond_stress.py`, `static/app.js`)
+- **Cause:** FRED's public CSV download (`fred.stlouisfed.org/graph/fredgraph.csv`) was answering HTTP 403 from its CDN (Akamai) on and off; every server run on 2026-12-20/21 was blocked, so `rates_credit_stress` stayed UNAVAILABLE and rule A-3 added no new-buy cap.
+- **10Y yield** now comes from the US Treasury daily par yield curve CSV ("10 Yr" column, no key; the previous year's file is added while the current year has fewer than 21 days).
+- **HY spread** (`BAMLH0A0HYM2`) now comes from the official FRED API with the Owner's free key (`FRED_API_KEY` in the environment or the gitignored repo-root `.env`; must be 32 lowercase letters/digits). The key is passed as a request parameter and never appears in logs, errors (request exceptions are reduced to their type), the status endpoint or the DATA_PACKET. Without a key the old CSV download is tried and the error says how to add one.
+- Each series reports its source in `/api/analytics/bond_stress`; the pill tooltip names both sources (`app.js?v=19.60`).
+- Live check 2026-12-21: 10Y 5.04% → 4.98% (-6 bp), HY OAS 3.52% → 3.71% (+19 bp) over 20 trading days: **CALM**.
+
 ### Security: scout gets live web search with only the date and sector (`python/fetch_stocks.py`, `prompts/scout_prompt.txt`)
 - The sector scout now runs on the web-search-only `gem-news` agent. `build_scout_prompt` sends the scout template plus a SCAN CONTEXT block with only the New York date/time and the sector name; it no longer reads the SSoT or sends held tickers, watched tickers, scout categories or the MANDATE_11 / Anti-Hallucination rules excerpt (which were Council rules, not scouting rules, and would have pushed the prompt past the 4 KB web-search limit). The prompt is about 2.4 KB.
 - Sector names must match `^[A-Z0-9][A-Z0-9 &/,.'-]{0,59}$` before any search.

@@ -1,14 +1,19 @@
 """
 Rates + Credit Stress monitor (informational dashboard signal only).
 
-Flags when the US 10-year Treasury yield (FRED `DGS10`) and the US High Yield option-adjusted
+Flags when the US 10-year Treasury yield (`DGS10`) and the US High Yield option-adjusted
 spread (FRED `BAMLH0A0HYM2`, ICE BofA) are rising together. Rising yields alone usually mean
 growth / inflation repricing; rising credit spreads alone mean risk aversion. Both rising at
 once means bonds AND credit are selling off, which historically precedes equity stress.
 
-Data comes from FRED's public CSV endpoint (no API key, zero secrets sent). Observations are
-daily and dated (no time of day); FRED publishes them with a one-business-day lag. A background
-thread refreshes every REFRESH_INTERVAL_SECONDS and keeps the last good snapshot on failure.
+Sources (2026-12-21: FRED's public CSV download is intermittently blocked by its CDN with HTTP 403):
+- 10Y yield: the US Treasury's daily par yield curve CSV ("10 Yr" column; no key). It is the same
+  constant-maturity yield FRED republishes as DGS10.
+- HY spread: the official FRED API (api.stlouisfed.org) with the Owner's free key, read from the
+  FRED_API_KEY environment variable or the gitignored repo-root .env. The key is never logged and never
+  appears in errors, status or the DATA_PACKET. Without a key, the old public CSV download is tried.
+Observations are daily and dated (no time of day). A background thread refreshes every
+REFRESH_INTERVAL_SECONDS and keeps the last good snapshot on failure.
 
 This module is read-only advisory context. A compact summary (council_summary) is attached to
 the Council DATA_PACKET and subagent prehydration as `rates_credit_stress`; it does not feed
@@ -19,6 +24,9 @@ When data is missing or stale the state is UNAVAILABLE (fail closed, never CALM)
 import csv
 import datetime
 import io
+import json
+import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -26,6 +34,18 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}"
+FRED_API_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_API_KEY_ENV = "FRED_API_KEY"
+_FRED_KEY_RE = re.compile(r"^[a-z0-9]{32}$")
+_REPO_ENV_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+TREASURY_CSV_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
+    "{year}/all?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv"
+)
+TREASURY_10Y_COLUMN = "10 Yr"
+SOURCE_TREASURY = "US Treasury daily yield curve"
+SOURCE_FRED_API = "FRED API"
+SOURCE_FRED_CSV = "FRED public CSV"
 YIELD_SERIES = "DGS10"
 SPREAD_SERIES = "BAMLH0A0HYM2"
 SERIES_LABELS = {
@@ -72,6 +92,7 @@ class SeriesSnapshot:
     series_id: str
     observations: Tuple[Observation, ...]  # oldest first
     fetched_at_utc: str
+    source: str = SOURCE_FRED_CSV
 
 
 _lock = threading.Lock()
@@ -90,7 +111,7 @@ def _iso_z(dt: datetime.datetime) -> str:
 
 def _parse_value(raw: str) -> Optional[Decimal]:
     text = (raw or "").strip()
-    if text in ("", "."):  # FRED marks holidays / missing prints with "."
+    if text in ("", ".", "N/A"):  # FRED marks holidays / missing prints with "."; Treasury may use N/A
         return None
     try:
         value = Decimal(text)
@@ -123,9 +144,123 @@ def parse_fred_csv(text: str, series_id: str) -> Tuple[Observation, ...]:
     return tuple(Observation(d, by_date[d]) for d in sorted(by_date))
 
 
-def _http_get(url: str, timeout: float):
+def parse_treasury_csv(text: str) -> Tuple[Observation, ...]:
+    """Parses the Treasury daily par yield curve CSV (header `Date,...,"10 Yr",...`; dates MM/DD/YYYY)."""
+    reader = csv.reader(io.StringIO(text))
+    header = [h.strip() for h in (next(reader, None) or [])]
+    if not header or header[0] != "Date" or TREASURY_10Y_COLUMN not in header:
+        raise BondStressError(f"Unexpected Treasury CSV header: {header[:3]!r}")
+    col = header.index(TREASURY_10Y_COLUMN)
+    by_date: Dict[datetime.date, Decimal] = {}
+    for row in reader:
+        if len(row) <= col or not row[0].strip():
+            continue
+        try:
+            obs_date = datetime.datetime.strptime(row[0].strip(), "%m/%d/%Y").date()
+        except ValueError as e:
+            raise BondStressError(f"Invalid Treasury date {row[0]!r}") from e
+        value = _parse_value(row[col])
+        if value is not None:
+            by_date[obs_date] = value
+    return tuple(Observation(d, by_date[d]) for d in sorted(by_date))
+
+
+def parse_fred_api_json(text: str, series_id: str) -> Tuple[Observation, ...]:
+    """Parses FRED API `series/observations` JSON ({"observations": [{"date", "value"}, ...]})."""
+    try:
+        payload = json.loads(text)
+    except ValueError as e:
+        raise BondStressError(f"FRED API returned invalid JSON for {series_id}") from e
+    rows = payload.get("observations") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise BondStressError(f"FRED API returned no observations list for {series_id}")
+    by_date: Dict[datetime.date, Decimal] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise BondStressError(f"Invalid FRED API observation for {series_id}")
+        try:
+            obs_date = datetime.date.fromisoformat(str(row.get("date") or "").strip())
+        except ValueError as e:
+            raise BondStressError(f"Invalid FRED API date {row.get('date')!r}") from e
+        value = _parse_value(str(row.get("value") or ""))
+        if value is not None:
+            by_date[obs_date] = value
+    if not by_date:
+        raise BondStressError(f"No observations returned for {series_id}")
+    return tuple(Observation(d, by_date[d]) for d in sorted(by_date))
+
+
+def load_fred_api_key(env_path: Optional[str] = None) -> Optional[str]:
+    """FRED_API_KEY from the environment, else from the gitignored repo-root .env. Returns None unless it is a
+    well-formed FRED key (32 lowercase letters/digits). Never logs or returns the key in any message."""
+    candidates: List[str] = [os.environ.get(FRED_API_KEY_ENV, "")]
+    path = env_path or _REPO_ENV_PATH
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if line.startswith("export "):
+                    line = line[len("export "):].strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                name, value = line.split("=", 1)
+                if name.strip() == FRED_API_KEY_ENV:
+                    candidates.append(value.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    for candidate in candidates:
+        key = (candidate or "").strip()
+        if _FRED_KEY_RE.match(key):
+            return key
+    return None
+
+
+def _http_get(url: str, timeout: float, params: Optional[Dict[str, str]] = None):
     import requests
-    return requests.get(url, timeout=timeout, headers={"User-Agent": "gem-dashboard/1.0"})
+    return requests.get(url, params=params, timeout=timeout, headers={"User-Agent": "gem-dashboard/1.0"})
+
+
+def _fetch_treasury_10y(timeout: float = 15.0) -> SeriesSnapshot:
+    """10Y yield from the Treasury's per-year CSV; adds the previous year while the current one is too short."""
+    today = _utc_now().date()
+    merged: Dict[datetime.date, Decimal] = {}
+    for year in (today.year, today.year - 1):
+        resp = _http_get(TREASURY_CSV_URL.format(year=year), timeout)
+        status = getattr(resp, "status_code", None)
+        if status != 200:
+            raise BondStressError(f"Treasury HTTP {status if status is not None else '?'} for {year}")
+        for obs in parse_treasury_csv(resp.text):
+            merged[obs.date] = obs.value
+        if len(merged) >= LOOKBACK_OBS + 1:
+            break
+    if not merged:
+        raise BondStressError("No Treasury 10Y observations returned")
+    observations = tuple(Observation(d, merged[d]) for d in sorted(merged))
+    return SeriesSnapshot(YIELD_SERIES, observations, _iso_z(_utc_now()), SOURCE_TREASURY)
+
+
+def _fetch_fred_api(series_id: str, api_key: str, timeout: float = 15.0) -> SeriesSnapshot:
+    start = (_utc_now().date() - datetime.timedelta(days=FETCH_CALENDAR_DAYS)).isoformat()
+    params = {"series_id": series_id, "api_key": api_key, "file_type": "json", "observation_start": start}
+    try:
+        resp = _http_get(FRED_API_URL, timeout, params=params)
+    except Exception as e:  # the exception text may contain the request URL (and so the key): never pass it on
+        raise BondStressError(f"FRED API request failed for {series_id} ({type(e).__name__})") from None
+    status = getattr(resp, "status_code", None)
+    if status != 200:
+        raise BondStressError(f"FRED API HTTP {status if status is not None else '?'} for {series_id}")
+    return SeriesSnapshot(series_id, parse_fred_api_json(resp.text, series_id), _iso_z(_utc_now()), SOURCE_FRED_API)
+
+
+def _fetch_spread() -> SeriesSnapshot:
+    """HY spread from the FRED API with the Owner's key; without a key, the (intermittently blocked) CSV."""
+    api_key = load_fred_api_key()
+    if api_key:
+        return _fetch_fred_api(SPREAD_SERIES, api_key)
+    try:
+        return fetch_series(SPREAD_SERIES)
+    except BondStressError as e:
+        raise BondStressError(f"{e} (no FRED API key: add {FRED_API_KEY_ENV} to .env)") from None
 
 
 def fetch_series(series_id: str, timeout: float = 10.0) -> SeriesSnapshot:
@@ -142,9 +277,10 @@ def refresh(log: Optional[Callable[[str], None]] = None) -> bool:
     """Fetches both series; a failed series keeps its last good snapshot. True if all succeeded."""
     global _last_error
     errors: List[str] = []
+    fetchers = {YIELD_SERIES: _fetch_treasury_10y, SPREAD_SERIES: _fetch_spread}
     for series_id in (YIELD_SERIES, SPREAD_SERIES):
         try:
-            snap = fetch_series(series_id)
+            snap = fetchers[series_id]()
             with _lock:
                 _latest[series_id] = snap
         except Exception as e:  # network, HTTP, or validation failure
@@ -194,6 +330,7 @@ def _series_change(snap: Optional[SeriesSnapshot], today: datetime.date) -> Tupl
         "prior_date": prior.date.isoformat(),
         "change_bp": _bp(latest.value - prior.value),
         "fetched_at_utc": snap.fetched_at_utc,
+        "source": snap.source,
     }, None
 
 
@@ -231,7 +368,7 @@ def get_status() -> Dict[str, Any]:
         "warning": {"yield_bp": str(WARNING_YIELD_BP), "spread_bp": str(WARNING_SPREAD_BP)},
     }
     base = {
-        "source": "FRED (St. Louis Fed)",
+        "source": "US Treasury (10Y yield) + FRED (HY spread)",
         "lookback_obs": LOOKBACK_OBS,
         "thresholds": thresholds,
         "series": series_out,

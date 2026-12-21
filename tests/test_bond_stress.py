@@ -70,6 +70,58 @@ class BondStateMixin:
                 sid, bond_stress.parse_fred_csv(_csv(sid, vals, end), sid), "2026-12-02T15:00:00Z")
 
 
+class TestTreasuryAndFredApiParsers(unittest.TestCase):
+    def test_treasury_csv_reads_the_10y_column(self):
+        text = ('Date,"1 Mo","10 Yr","30 Yr"\n12/18/2026,4.31,4.98,5.37\n12/17/2026,4.31,4.99,5.38\n'
+                '12/16/2026,4.30,N/A,5.30\n')
+        obs = bond_stress.parse_treasury_csv(text)
+        self.assertEqual([(o.date.isoformat(), o.value) for o in obs],
+                         [("2026-12-17", Decimal("4.99")), ("2026-12-18", Decimal("4.98"))])
+
+    def test_treasury_csv_rejects_bad_header_dates_and_values(self):
+        for text in ('Date,"1 Mo"\n12/18/2026,4.31\n', 'Day,"10 Yr"\n12/18/2026,4.98\n',
+                     'Date,"10 Yr"\n2026-12-18,4.98\n', 'Date,"10 Yr"\n12/18/2026,abc\n', 'Date,"10 Yr"\n12/18/2026,99\n'):
+            with self.assertRaises(BondStressError, msg=text):
+                bond_stress.parse_treasury_csv(text)
+
+    def test_fred_api_json(self):
+        text = json.dumps({"observations": [{"date": "2026-12-16", "value": "3.70"}, {"date": "2026-12-17", "value": "."},
+                                            {"date": "2026-12-18", "value": "3.71"}]})
+        obs = bond_stress.parse_fred_api_json(text, "BAMLH0A0HYM2")
+        self.assertEqual([o.value for o in obs], [Decimal("3.70"), Decimal("3.71")])
+        for bad in ("not json", "{}", json.dumps({"observations": []}), json.dumps({"observations": [{"date": "x", "value": "1"}]}),
+                    json.dumps({"error_code": 400, "error_message": "Bad Request"})):
+            with self.assertRaises(BondStressError):
+                bond_stress.parse_fred_api_json(bad, "BAMLH0A0HYM2")
+
+
+class TestFredApiKey(unittest.TestCase):
+    KEY = "0123456789abcdef0123456789abcdef"
+
+    def _env_file(self, text):
+        import tempfile
+        fd, path = tempfile.mkstemp(suffix=".env")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(os.remove, path)
+        return path
+
+    def test_environment_wins_then_env_file(self):
+        path = self._env_file(f'OTHER=1\nFRED_API_KEY="{"f" * 32}"\n')
+        with patch.dict(os.environ, {"FRED_API_KEY": self.KEY}):
+            self.assertEqual(bond_stress.load_fred_api_key(path), self.KEY)
+        with patch.dict(os.environ, {"FRED_API_KEY": ""}):
+            self.assertEqual(bond_stress.load_fred_api_key(path), "f" * 32)
+            self.assertEqual(bond_stress.load_fred_api_key(self._env_file(f"export FRED_API_KEY={self.KEY}\n")), self.KEY)
+
+    def test_missing_or_malformed_key_is_none(self):
+        with patch.dict(os.environ, {"FRED_API_KEY": ""}):
+            self.assertIsNone(bond_stress.load_fred_api_key(os.path.join(os.path.dirname(__file__), "no_such.env")))
+            for bad in ("FRED_API_KEY=\n", "FRED_API_KEY=short\n", f"FRED_API_KEY={self.KEY.upper()}\n",
+                        f"# FRED_API_KEY={self.KEY}\n", f"FRED_API_KEY={self.KEY}x\n"):
+                self.assertIsNone(bond_stress.load_fred_api_key(self._env_file(bad)), bad)
+
+
 class TestParseFredCsv(unittest.TestCase):
     def test_parses_decimals_and_skips_missing_prints(self):
         text = "observation_date,DGS10\n2026-11-26,.\n2026-11-27,4.10\n2026-11-30,\n2026-12-01,4.15\n"
@@ -157,22 +209,101 @@ class TestGetStatus(BondStateMixin, unittest.TestCase):
         self.assertIn("only 10 observations", status["reason"])
 
 
-class TestRefresh(BondStateMixin, unittest.TestCase):
-    def test_refresh_fetches_both_series(self):
-        urls = []
+def _treasury_csv(values, end=LATEST_DATE):
+    """Treasury daily yield curve CSV (newest first, MM/DD/YYYY) with the 10Y in the "10 Yr" column."""
+    dates, d = [], end
+    while len(dates) < len(values):
+        if d.weekday() < 5:
+            dates.append(d)
+        d -= datetime.timedelta(days=1)
+    rows = ['Date,"1 Mo","2 Yr","10 Yr","30 Yr"']
+    for dt, v in zip(dates, reversed(values)):
+        rows.append(f"{dt.strftime('%m/%d/%Y')},4.30,4.80,{v},5.40")
+    return "\n".join(rows) + "\n"
 
-        def fake_get(url, timeout):
-            urls.append(url)
-            sid = bond_stress.YIELD_SERIES if "DGS10" in url else bond_stress.SPREAD_SERIES
-            vals = _ramp("4.00", "4.30") if sid == bond_stress.YIELD_SERIES else _ramp("3.00", "3.60")
-            return SimpleNamespace(status_code=200, text=_csv(sid, vals))
+
+def _fred_api_json(values, end=LATEST_DATE):
+    csv_text = _csv(bond_stress.SPREAD_SERIES, values, end)
+    obs = [{"date": line.split(",")[0], "value": line.split(",")[1]} for line in csv_text.strip().splitlines()[1:]]
+    return json.dumps({"observations": obs})
+
+
+FAKE_KEY = "0123456789abcdef0123456789abcdef"
+
+
+class TestRefresh(BondStateMixin, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        key = patch("bond_stress.load_fred_api_key", return_value=FAKE_KEY)
+        key.start()
+        self.addCleanup(key.stop)
+
+    def test_refresh_uses_treasury_and_fred_api(self):
+        calls = []
+
+        def fake_get(url, timeout, params=None):
+            calls.append((url, params))
+            if url.startswith("https://home.treasury.gov/"):
+                return SimpleNamespace(status_code=200, text=_treasury_csv(_ramp("4.00", "4.30")))
+            return SimpleNamespace(status_code=200, text=_fred_api_json(_ramp("3.00", "3.60")))
 
         with patch("bond_stress._http_get", side_effect=fake_get):
             self.assertTrue(bond_stress.refresh())
-        self.assertEqual(len(urls), 2)
-        self.assertTrue(all(u.startswith("https://fred.stlouisfed.org/") and "cosd=2026-10-03" in u for u in urls))
-        self.assertTrue(all("api_key" not in u for u in urls))
-        self.assertEqual(bond_stress.get_status()["state"], "WARNING")
+        self.assertEqual([u.split("/")[2] for u, _ in calls], ["home.treasury.gov", "api.stlouisfed.org"])
+        self.assertIn("/2026/", calls[0][0])
+        self.assertEqual(calls[1][1], {"series_id": "BAMLH0A0HYM2", "api_key": FAKE_KEY, "file_type": "json",
+                                       "observation_start": "2026-10-03"})
+        status = bond_stress.get_status()
+        self.assertEqual(status["state"], "WARNING")
+        self.assertEqual(status["series"]["DGS10"]["source"], bond_stress.SOURCE_TREASURY)
+        self.assertEqual(status["series"]["BAMLH0A0HYM2"]["source"], bond_stress.SOURCE_FRED_API)
+        self.assertNotIn(FAKE_KEY, json.dumps(status))
+        self.assertNotIn(FAKE_KEY, json.dumps(bond_stress.council_summary()))
+
+    def test_treasury_adds_previous_year_early_in_january(self):
+        years = []
+        jan = datetime.datetime(2027, 1, 6, 15, 0, tzinfo=UTC)
+
+        def fake_get(url, timeout, params=None):
+            year = url.split("daily-treasury-rates.csv/")[1].split("/")[0]
+            years.append(year)
+            if year == "2027":
+                return SimpleNamespace(status_code=200, text=_treasury_csv(["4.40", "4.41", "4.42"], datetime.date(2027, 1, 5)))
+            return SimpleNamespace(status_code=200, text=_treasury_csv(_ramp("4.00", "4.30"), datetime.date(2026, 12, 31)))
+
+        with patch("bond_stress._utc_now", return_value=jan), patch("bond_stress._http_get", side_effect=fake_get):
+            snap = bond_stress._fetch_treasury_10y()
+        self.assertEqual(years, ["2027", "2026"])
+        self.assertEqual(snap.observations[-1].date, datetime.date(2027, 1, 5))
+        self.assertGreaterEqual(len(snap.observations), bond_stress.LOOKBACK_OBS + 1)
+
+    def test_fred_api_errors_never_carry_the_key(self):
+        def boom(url, timeout, params=None):
+            raise OSError(f"connection failed for {url}?api_key={params['api_key']}")
+
+        for side_effect in (boom, lambda url, timeout, params=None: SimpleNamespace(status_code=400, text="")):
+            with self.assertRaises(BondStressError) as ctx:
+                with patch("bond_stress._http_get", side_effect=side_effect):
+                    bond_stress._fetch_fred_api("BAMLH0A0HYM2", FAKE_KEY)
+            self.assertNotIn(FAKE_KEY, str(ctx.exception))
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertTrue(ctx.exception.__suppress_context__ or ctx.exception.__context__ is None)
+
+    def test_without_key_spread_falls_back_to_csv_and_says_how_to_fix(self):
+        def fake_get(url, timeout, params=None):
+            if url.startswith("https://home.treasury.gov/"):
+                return SimpleNamespace(status_code=200, text=_treasury_csv(_ramp("4.00", "4.30")))
+            self.assertTrue(url.startswith("https://fred.stlouisfed.org/graph/fredgraph.csv"))
+            return SimpleNamespace(status_code=403, text="")
+
+        with patch("bond_stress.load_fred_api_key", return_value=None), \
+             patch("bond_stress._http_get", side_effect=fake_get):
+            self.assertFalse(bond_stress.refresh())
+        status = bond_stress.get_status()
+        self.assertEqual(status["state"], "UNAVAILABLE")
+        self.assertTrue(status["series"]["DGS10"]["available"])
+        self.assertIn("FRED HTTP 403", status["last_error"])
+        self.assertIn("add FRED_API_KEY to .env", status["last_error"])
 
     def test_failed_refresh_keeps_last_good_snapshot(self):
         self._load(_ramp("4.00", "4.30"), _ramp("3.00", "3.60"))
@@ -181,7 +312,8 @@ class TestRefresh(BondStateMixin, unittest.TestCase):
             self.assertFalse(bond_stress.refresh(log=logs.append))
         status = bond_stress.get_status()
         self.assertEqual(status["state"], "WARNING")
-        self.assertIn("FRED HTTP 503", status["last_error"])
+        self.assertIn("Treasury HTTP 503", status["last_error"])
+        self.assertIn("FRED API HTTP 503", status["last_error"])
         self.assertTrue(logs and "FRED refresh failed" in logs[0])
 
     def test_network_exception_is_contained(self):

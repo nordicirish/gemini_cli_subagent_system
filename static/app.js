@@ -2927,7 +2927,7 @@ function updateMacroCalendarPill(macroCal) {
     pill.title = `${macroCal.shield_active ? 'Macro shield active: trailing-stop distance cut by 50% ahead of this event · ' : ''}${upcomingLines}`;
 }
 
-// Rates + Credit Stress pill: 10Y Treasury yield vs High Yield spread (FRED, daily). Informational only.
+// Rates + Credit Stress pill: 10Y Treasury yield (US Treasury) vs High Yield spread (FRED API), daily. Informational only.
 const BOND_STRESS_LABELS = {
     CALM: { cls: 'bond-stress-calm', text: '🏦 Calm' },
     WATCH: { cls: 'bond-stress-watch', text: '⚠️ Watch' },
@@ -2961,7 +2961,7 @@ function updateBondStressPill(status) {
     const n = data.lookback_obs || 20;
     const th = data.thresholds || {};
     const lines = [
-        `Over the last ${n} trading days (FRED, daily):`,
+        `Over the last ${n} trading days (daily; 10Y from the US Treasury, spread from FRED):`,
         `10Y Treasury yield: ${y.prior_pct}% → ${y.latest_pct}% (${_signedBp(y.change_bp)}, as of ${y.latest_date})`,
         `High Yield spread: ${s.prior_pct}% → ${s.latest_pct}% (${_signedBp(s.change_bp)}, as of ${s.latest_date})`,
         `Watch: yield ≥ +${(th.watch || {}).yield_bp}bp and spread ≥ +${(th.watch || {}).spread_bp}bp · Warning: yield ≥ +${(th.warning || {}).yield_bp}bp and spread ≥ +${(th.warning || {}).spread_bp}bp`,
@@ -2997,7 +2997,7 @@ async function refreshBondStressPill() {
 }
 
 refreshBondStressPill();
-// FRED data is daily; the server refreshes every 6h. Re-poll every 10 minutes while visible.
+// Treasury and FRED data are daily; the server refreshes every 6h. Re-poll every 10 minutes while visible.
 setInterval(() => {
     if (document.visibilityState === 'visible') refreshBondStressPill();
 }, 10 * 60 * 1000);

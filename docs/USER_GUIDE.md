@@ -31,12 +31,12 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
 1. Open **`http://127.0.0.1:8000`** — you land on **Today**.
 2. Check the **alert bar** at the very top. It shows the two most serious alerts and a **+N more → Alerts** link; it disappears when nothing needs attention.
 3. Glance at **Mood** (e.g. `Bullish · Calm`, `Bearish · Volatile`) and the **Macro** pill, which warns before big releases (Fed decisions, jobs report, CPI) and notes when stops are tightened for them.
-   Next to it, the **Bonds** pill shows whether the 10-year Treasury yield and the high-yield credit spread (the extra yield junk bonds pay over Treasuries) are **both rising**. Each is compared with its value 20 trading days earlier, using St. Louis Fed (FRED) daily data:
+   Next to it, the **Bonds** pill shows whether the 10-year Treasury yield and the high-yield credit spread (the extra yield junk bonds pay over Treasuries) are **both rising**. Each is compared with its value 20 trading days earlier, using daily data: the yield from the US Treasury and the spread from the St. Louis Fed (FRED):
    - **🏦 Calm**: they are not both rising meaningfully.
    - **⚠️ Watch**: the yield is up at least 0.10 percentage points **and** the spread is up at least 0.15.
    - **🚨 Rates + spreads ↑**: the yield is up at least 0.25 **and** the spread is up at least 0.50. Bonds and credit are selling off at the same time, which has often come before stock-market stress.
 
-   Hover over the pill to see both moves and their dates. FRED publishes a day late, so the pill shows the previous business day's close. It shows **🏦 —** when the data is missing or stale. The AI Council sees the same reading. Under your rule **A-3**, new buys are limited while bonds and credit are under stress:
+   Hover over the pill to see both moves and their dates. FRED publishes the spread a day late, so the pill can show the previous business day's close. It shows **🏦 —** when the data is missing or stale. The spread needs your free FRED API key: create one at fredaccount.stlouisfed.org (**API Keys**) and add the line `FRED_API_KEY=your_key` to the `.env` file in the GEM folder, then restart GEM. Without a key GEM tries FRED's public download, which is often blocked. The AI Council sees the same reading. Under your rule **A-3**, new buys are limited while bonds and credit are under stress:
    - **Watch**: new buys are capped at 75% of normal size.
    - **Warning**: new buys are capped at 50%, and breakout and episodic-pivot buys are blocked. Those setups show as blocked in the Opportunities panel and on the watchlist.
 
