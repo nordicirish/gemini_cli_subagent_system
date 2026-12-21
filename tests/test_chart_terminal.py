@@ -70,7 +70,7 @@ class TestChartTerminal(unittest.TestCase):
         rows = ct.holdings_for_charts(positions, [{"ticker": "AKAM", "effective_stop_price": 97.71}])
         self.assertEqual(rows, [
             {"symbol": "US:AKAM", "shares": Decimal("71"), "break_even_usd": Decimal("100.4854"), "stop_usd": Decimal("97.71")},
-            {"symbol": "BRK-B", "shares": Decimal("2"), "break_even_usd": None, "stop_usd": None},
+            {"symbol": "US:BRK-B", "shares": Decimal("2"), "break_even_usd": None, "stop_usd": None},
         ])
 
     def test_chart_holdings_endpoint_includes_the_watchlist_and_council_fib_levels(self):
@@ -79,11 +79,11 @@ class TestChartTerminal(unittest.TestCase):
         with patch.object(web_server, "_load_live_analytics_context", return_value=({"tickers": tickers},)), \
                 patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value={"positions": []}), \
                 patch.object(web_server.ANALYTICS_ENGINE, "build_execution_plan", return_value={"trailing_stop_audit": []}), \
-                patch.object(web_server, "get_watch_list", return_value=["NVDA", "BRK-B", "NVDA"]):
+                patch.object(web_server, "get_watch_list", return_value=["NVDA", "BRK-B", "^VIX", "NVDA"]):
             res = web_server.get_chart_holdings()
         self.assertEqual(json.loads(res.body), {
             "holdings": [],
-            "watchlist": ["US:NVDA", "BRK-B"],
+            "watchlist": ["US:NVDA", "US:BRK-B", "YAHOO:^VIX"],
             "fib": {"US:UMAC": {"mode": "RETRACEMENT", "next": 12.2, "levels": [{"ratio": 0.236, "price": 12.2}]}},
         })
 

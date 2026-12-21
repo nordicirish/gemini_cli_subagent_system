@@ -8,8 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: findings from the independent chart review (`quant-terminal/`, `python/chart_terminal.py`)
+- Council levels, break-even and stop lines now also appear for class shares (BRK-B) and indices (^VIX); their symbols did not match the terminal's.
+- A level the price has already passed is no longer labelled "Next", scrolling back in history no longer flattens the chart, and switching **Fib targets** off and on keeps its settings.
+- `lib/quant.js` is now `lib/quant-checks.js`: Edge's blocking list stopped the old name from loading, which left the terminal blank.
+
 ### Fix: no Fibonacci levels until a live price arrives (`python/fetch_stocks.py`)
-- Just after startup, `fib_forecast` could be worked out from an old stored candle (UMAC showed $8.82-$12.20 with the stock near $12.10). Without a live price it now returns no levels, so the Council, Fib column, alerts and charts never see stale ones. The level formulas are unchanged.
+- Just after startup, `fib_forecast` could be worked out from an old stored candle (UMAC showed $8.82-$12.20 with the stock near $12.10). It now returns no levels until there is a live price and this session's high and low; a stored candle is used only if it belongs to the latest session that has opened. The level formulas are unchanged.
 
 ### Change: Quant Terminal's fib targets now match the Council (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)
 - **Fib targets** draws the dashboard's own `fib_forecast` levels and next level, the ones the Council, Fib column and trade plans use. `GET /api/chart_holdings` returns them (read-only); the calculation is unchanged.

@@ -9,6 +9,8 @@ import os
 import sys
 import json
 import unittest
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -41,6 +43,7 @@ class TestInvestmentRegression(unittest.TestCase):
         with (
             patch.dict(cache.history, {"UMAC": unrelated_live_history}),
             patch.dict(cache.day_high), patch.dict(cache.day_low), patch.dict(cache.day_open),
+            patch.object(fetch_stocks, "last_opened_session_date", return_value=date(2026, 6, 15)),
         ):
             # No live session values for UMAC: anchors come from the fixed history (restored on exit)
             for session_cache in (cache.day_high, cache.day_low, cache.day_open):
@@ -59,7 +62,7 @@ class TestInvestmentRegression(unittest.TestCase):
         self.assertAlmostEqual(res["daily_peak_atr"], 26.26, places=2)
         self.assertAlmostEqual(res["daily_peak_target"], 26.83, places=2)
 
-    def test_no_fib_levels_without_a_live_price(self):
+    def test_no_fib_levels_without_a_live_price_and_todays_range(self):
         """Just after startup only an old stored candle exists; its range must not become today's levels."""
         import pandas as pd
         from unittest.mock import patch
@@ -68,9 +71,27 @@ class TestInvestmentRegression(unittest.TestCase):
             {"Open": [8.0], "High": [9.36], "Low": [7.94], "Close": [9.0], "Volume": [1000]},
             index=[pd.Timestamp("2026-11-24 15:00:00+00:00", tz="UTC")],
         )
-        with patch.dict(fetch_stocks.cache.history, {"UMAC": old}):
-            res = fetch_stocks.calculate_fib_forecast("UMAC", 0.0, None)
-        self.assertEqual((res["mode"], res["levels"], res["pB"], res["next_resistance"]), ("NONE", [], 0.0, 0.0))
+        cache = fetch_stocks.cache
+        with (
+            patch.dict(cache.history, {"UMAC": old}),
+            patch.dict(cache.day_high), patch.dict(cache.day_low),
+            patch.object(fetch_stocks, "last_opened_session_date", return_value=date(2026, 11, 25)),
+        ):
+            for session_cache in (cache.day_high, cache.day_low):
+                session_cache.pop("UMAC", None)
+            for price in (0.0, 12.10):  # 12.10: a price arrived before today's high and low
+                res = fetch_stocks.calculate_fib_forecast("UMAC", price, None)
+                self.assertEqual((res["mode"], res["levels"], res["pB"], res["next_resistance"]), ("NONE", [], 0.0, 0.0))
+
+    def test_last_opened_session_date(self):
+        ny = ZoneInfo("America/New_York")
+        for now, want in (
+            (datetime(2026, 12, 21, 9, 30, tzinfo=ny), date(2026, 12, 21)),  # Monday, at the open
+            (datetime(2026, 12, 21, 9, 29, tzinfo=ny), date(2026, 12, 18)),  # before it: Friday
+            (datetime(2026, 12, 20, 12, 0, tzinfo=ny), date(2026, 12, 18)),  # Sunday
+            (datetime(2026, 12, 25, 12, 0, tzinfo=ny), date(2026, 12, 24)),  # Christmas
+        ):
+            self.assertEqual(fetch_stocks.last_opened_session_date(now), want)
 
     def test_exhausted_means_an_outsized_day_not_just_near_the_high(self):
         from unittest.mock import patch
@@ -103,6 +124,7 @@ class TestInvestmentRegression(unittest.TestCase):
         with (
             patch.dict(cache.history, {"UMAC": hist_df}),
             patch.dict(cache.day_high), patch.dict(cache.day_low), patch.dict(cache.day_open),
+            patch.object(fetch_stocks, "last_opened_session_date", return_value=date(2026, 11, 24)),
         ):
             for session_cache in (cache.day_high, cache.day_low, cache.day_open):
                 session_cache.pop("UMAC", None)
@@ -139,6 +161,7 @@ class TestInvestmentRegression(unittest.TestCase):
         with (
             patch.dict(cache.history, {"AMZN": hist_df}),
             patch.dict(cache.day_high), patch.dict(cache.day_low), patch.dict(cache.day_open),
+            patch.object(fetch_stocks, "last_opened_session_date", return_value=date(2026, 11, 24)),
         ):
             for session_cache in (cache.day_high, cache.day_low, cache.day_open):
                 session_cache.pop("AMZN", None)
@@ -174,6 +197,7 @@ class TestInvestmentRegression(unittest.TestCase):
         with (
             patch.dict(cache.history, {"NVDA": hist_df}),
             patch.dict(cache.day_high), patch.dict(cache.day_low), patch.dict(cache.day_open),
+            patch.object(fetch_stocks, "last_opened_session_date", return_value=date(2026, 11, 24)),
         ):
             for session_cache in (cache.day_high, cache.day_low, cache.day_open):
                 session_cache.pop("NVDA", None)

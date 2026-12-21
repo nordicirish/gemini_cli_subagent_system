@@ -26,8 +26,11 @@ _start_lock = threading.Lock()
 
 
 def _chart_symbol(ticker: str) -> str:
+    """The id Quant Terminal gives this ticker (resolve() in quant-terminal/lib/providers.js), so lookups match."""
+    if ticker.startswith("^"):
+        return f"YAHOO:{ticker}"
     # "US:" keeps a stock ticker from being read as a coin or a futures contract.
-    return f"US:{ticker}" if re.fullmatch(r"[A-Z]{1,5}", ticker) else ticker
+    return f"US:{ticker}" if re.fullmatch(r"[A-Z]{1,5}([-.][A-Z])?", ticker) else ticker
 
 
 def watchlist_for_charts(tickers: List[str]) -> List[str]:

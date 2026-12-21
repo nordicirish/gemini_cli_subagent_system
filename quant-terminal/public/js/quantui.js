@@ -1,6 +1,6 @@
 // The gold "Bonus: quant checks" box under a strategy tester result.
 import { esc, fmtPct } from "./api.js";
-import { quantChecks } from "../lib/quant.js";
+import { quantChecks } from "../lib/quant-checks.js";
 
 export function mountQuantChecks(el, result) {
   el.innerHTML = `<div class="gold-box">

@@ -347,8 +347,9 @@ class App {
   toggleFib() {
     const pane = this.active;
     const on = this.fibOn();
-    pane.cfg.indicators = pane.cfg.indicators.filter((i) => i.id !== "fib-targets");
-    if (!on) return pane.addIndicator("fib-targets");
+    const mine = pane.cfg.indicators.filter((i) => i.id === "fib-targets");
+    if (!mine.length) return pane.addIndicator("fib-targets");
+    for (const ind of mine) ind.hidden = on; // hidden, not removed, so its settings are kept
     pane.render(false);
     this.syncToolbar();
     this.persist();

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { councilTargets, extensionPrice, fibTargets, findSwing, scanStart } from "../public/lib/fib.js";
-import { labelled } from "../public/js/fib-targets.js";
+import { FibTargets, labelled } from "../public/js/fib-targets.js";
 import { compute } from "../public/lib/indicators.js";
 
 const OPEN = Date.UTC(2026, 11, 21, 14, 30) / 1000;
@@ -52,6 +52,18 @@ test("the Council's levels are shown as given, with its own next level", () => {
   assert.equal(t.next.name, "High", "not the nearest: the dashboard's choice");
   assert.equal(t.note, "Council targets");
   assert.equal(councilTargets(umac, { mode: "RETRACEMENT", next: null, levels }).fibTargets.note, "Council recovery levels");
+});
+
+test("a level the price has already passed is never called next", () => {
+  const { fibTargets: t } = councilTargets(umac, { mode: "EXTENSION", next: 10, levels: [{ ratio: 1, price: 9 }, { ratio: 2.618, price: 10 }] });
+  assert.equal(t.next, null);
+  assert.equal(t.levels.length, 2);
+});
+
+test("the next target only stretches the price scale while the latest bar is on screen", () => {
+  const ft = new FibTargets({ shown: new Array(3000) }, { levels: [], next: { price: 97 } });
+  assert.equal(ft.autoscaleInfo(0, 100), null);
+  assert.deepEqual(ft.autoscaleInfo(2900, 3005), { priceRange: { minValue: 97, maxValue: 97 } });
 });
 
 test("crowded labels give way to the next target", () => {

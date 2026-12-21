@@ -1871,6 +1871,22 @@ def get_market_status(ny_dt=None):
         return "AFTER-HOURS"
     return "CLOSED"
 
+def last_opened_session_date(ny_now=None):
+    """The New York date of the latest regular session that has opened: today from 09:30 on a trading day."""
+    ny_now = ny_now or datetime.now(ZoneInfo("America/New_York"))
+    day = ny_now.date() if ny_now.time() >= time(9, 30) else ny_now.date() - timedelta(days=1)
+    while day.weekday() >= 5 or is_market_holiday(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def _is_current_session_candle(stamp) -> bool:
+    ts = pd.Timestamp(stamp)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("America/New_York")
+    return ts.date() >= last_opened_session_date()
+
+
 def classify_market_numeric(val):
     """
     Classifies a market numeric value into:
@@ -6814,8 +6830,8 @@ def calculate_fib_forecast(
     open_p = float(open_price or cache.day_open.get(symbol, 0.0) or 0.0)
     atr_val = float(atr or 0.0)
 
-    # Fallback to latest candle in hist_df if live session cache is not populated
-    if hist_df is not None and not hist_df.empty:
+    # Fallback to the latest candle in hist_df if live session cache is not populated, but never an older session's
+    if hist_df is not None and not hist_df.empty and _is_current_session_candle(hist_df.index[-1]):
         latest_row = hist_df.iloc[-1]
         if day_h <= 0 and 'High' in latest_row:
             day_h = float(latest_row['High'])
@@ -6823,6 +6839,9 @@ def calculate_fib_forecast(
             day_l = float(latest_row['Low'])
         if open_p <= 0 and 'Open' in latest_row:
             open_p = float(latest_row['Open'])
+
+    # Without a live price or this session's range (e.g. just after startup), any levels would be guesses.
+    range_known = p > 0 and day_h > 0 and day_l > 0
 
     # If current price exceeds day_h, update day_h
     if p > 0:
@@ -6833,8 +6852,7 @@ def calculate_fib_forecast(
         if open_p <= 0:
             open_p = p
 
-    # Without a live price (e.g. just after startup) the range could only come from an old candle.
-    if p <= 0:
+    if not range_known:
         return {
             "mode": "NONE",
             "pA": 0.0, "pB": 0.0, "pC": 0.0,

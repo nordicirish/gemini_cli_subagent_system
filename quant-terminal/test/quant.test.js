@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { normCdf, normInv, psr, expectedMaxSharpe, pbo, monteCarlo, quantChecks } from '../public/lib/quant.js';
+import { normCdf, normInv, psr, expectedMaxSharpe, pbo, monteCarlo, quantChecks } from '../public/lib/quant-checks.js';
 import { EXAMPLE_STRATEGIES } from '../public/lib/backtest.js';
 
 const bars = JSON.parse(readFileSync(new URL('./fixtures/btc-1d.json', import.meta.url), 'utf8'));

@@ -33,10 +33,10 @@ export class FibTargets {
   paneViews() {
     return [this._view];
   }
-  // Keeps the next target in view.
-  autoscaleInfo() {
+  // Keeps the next target in view while the latest bar is on screen, not when scrolled back in history.
+  autoscaleInfo(start, end) {
     const p = this.t.next?.price;
-    return p ? { priceRange: { minValue: p, maxValue: p } } : null;
+    return p && end >= this.pane.shown.length - 1 ? { priceRange: { minValue: p, maxValue: p } } : null;
   }
 
   draw(ctx, size) {

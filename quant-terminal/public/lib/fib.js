@@ -54,18 +54,20 @@ function measured(levels, last) {
   return levels.sort((x, y) => x.price - y.price);
 }
 
-// `council` is { mode, next, levels: [{ ratio, price }] } from the dashboard. Its choice of next level is kept.
+// `council` is { mode, next, levels: [{ ratio, price }] } from the dashboard. Its choice of next level is kept,
+// unless the price has already passed it (the dashboard names the last level once every one is exceeded).
 export function councilTargets(bars, council) {
+  const last = bars.at(-1).close;
   const levels = measured(
     council.levels.map(({ ratio, price }) => ({
       name: ratio === "HOD" ? "High" : String(ratio),
       color: ratio === "HOD" ? "#ff5252" : FIB_TARGETS.find((t) => t.ratio === ratio)?.color || "#ab47bc",
       price,
     })),
-    bars.at(-1).close,
+    last,
   );
   const note = council.mode === "RETRACEMENT" ? "Council recovery levels" : "Council targets";
-  return { fibTargets: { levels, next: levels.find((l) => l.price === council.next) || null, from: bars[scanStart(bars, 20)].time, note } };
+  return { fibTargets: { levels, next: levels.find((l) => l.price === council.next && l.price > last) || null, from: bars[scanStart(bars, 20)].time, note } };
 }
 
 export function fibTargets(bars, length = 120) {

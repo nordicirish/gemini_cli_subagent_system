@@ -20,7 +20,7 @@ import * as info from "./lib/market-info.js";
 import { holdings } from "./lib/holdings.js";
 import { registerIndicator, INDICATORS } from "./public/lib/indicators.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
-import { quantChecks } from "./public/lib/quant.js";
+import { quantChecks } from "./public/lib/quant-checks.js";
 import { parseTf } from "./public/lib/series.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
 import { assertSafeWebhookUrl } from "./lib/webhook-guard.js";
