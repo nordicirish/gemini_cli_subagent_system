@@ -1526,28 +1526,37 @@
 <a name="enh_256"></a>
 ### [MANDATE_51 / ENH_256] ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS
 - **Status:** ACTIVE
-- **Rule ID:** MANDATE_51 / ENH_256
+- **Rule ID:** MANDATE_51 / ENH_256 (part 1 of 2; part 2 is MANDATE_51_B)
 - **Classification:** SYSTEMIC_ARCHITECTURAL_MANDATE
-- **Content:** Establishes and codifies the four non-negotiable software design principles and multi-agent architectural patterns governing all systems, tools, engines, and automated/manual workflows across the Council:
+- **Content:** Establishes and codifies the five non-negotiable software design principles and multi-agent architectural patterns governing all systems, tools, engines, and automated/manual workflows across the Council. Principles 1, 2 and 4 are below; principles 3 (Uniform Strategy Interface) and 5 (State Machine Idempotency) are in [MANDATE_51_B](#mandate_51_b).
   1. **Fail-Fast Invariant Enforcement (Data Integrity):**
      - Silent defaults and speculative fallbacks (e.g., defaulting missing ticker quotes, prices, or volume to `0.0`, swallowing parser exceptions, or fabricating data) are strictly prohibited.
      - When any required input field, price anchor, math proof (MANDATE_06), or schema structure is corrupted or missing, the system and engines MUST fail fast: trigger an explicit `CRITICAL_SCHEMA_VIOLATION`, `DATA_CORRUPTION_VETO`, or `HARD_HALT`. Outlier interpolation artifacts exceeding boundary tolerances (e.g. gamma flip price > 15% on equities or > 5% on indices per ENH_262) must be quarantined immediately to prevent SSoT corruption. No speculative inference or downstream trade formulation is permitted on corrupted data.
   2. **Hub-and-Spoke Output Consolidation (Systemic Single-Pass / MANDATE_22):**
      - Sub-agents (`bullish_gem`, `red_team_gem`, `neutral_gem`, `data_analyst`, `macro_sentinel`, `regime_engine`, `strategy_engine`, `rule_enforcer_engine`, `execution`) operate strictly as internal, isolated spokes in the deliberation pipeline emitting structured JSON assessments.
      - The Terminal Orchestrator (`terminal.md`) is the sole authorized Hub permitted to emit user-facing Markdown synthesis and the unified `EXECUTION_PAYLOAD`. Sub-engines are strictly barred from emitting external JSON streams or free-form execution commands.
+  4. **Sequential Circuit Breaker Pipeline (Chain of Responsibility):**
+     - The validation and risk review pipeline follows a strict priority chain:
+       `Macro Sentinel (MVP / Macro Shield)` $\to$ `Regime & Strategy Router` $\to$ `Adversarial Red Team (5-Day Event Risk / Flaw Score)` $\to$ `Rule Enforcer (Hard Invariant Veto)` $\to$ `Execution Fiduciary`.
+     - Any individual circuit breaker in the chain possesses absolute, un-bypassable veto power. Downstream execution formulation immediately halts upon a triggered circuit breaker.
+- **Justification:** Eliminates architectural entropy, prevents speculative model drift, and guarantees that multi-agent consensus adheres to predictable, deterministic engineering contracts.
+- **Cross-Reference:** `antigravity.md` (Section -1.1), `terminal.md` (Hub-and-Spoke), `rule_enforcer_engine.md` (Circuit Breaker), `regime_engine.md` (Strategy Router).
+
+<a name="mandate_51_b"></a>
+### [MANDATE_51_B] ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS (Part 2)
+- **Status:** ACTIVE
+- **Rule ID:** MANDATE_51_B (part 2 of MANDATE_51 / ENH_256)
+- **Classification:** SYSTEMIC_ARCHITECTURAL_MANDATE
+- **Content:** Principles 3 and 5 of the five MANDATE_51 design principles (principles 1, 2 and 4 are in [MANDATE_51](#mandate_51)):
   3. **Uniform Strategy Interface Specification (Strategy Pattern):**
      - Every trading setup and quantitative strategy (e.g., Momentum Breakouts, High Tight Flags, Pullback Continuations, Mean-Reversion, Episodic Pivots, Parabolic Shorts) must implement a uniform algorithmic contract:
        - *Standard Inputs:* `(Price, EMA20, EMA50, VWAP, ATR, rVol, Net_GEX, Market_Regime)`
        - *Standard Output Telemetry:* `(Setup_Tag, Permissibility_Gate, Risk_Unit_R, Stop_Distance_ATR, Target_Ladder, Forensic_Math_Proof)`
      - Strategies are modular plug-ins: strategy permissibility is exclusively governed by the `regime_engine` routing matrix without mutating underlying execution pipelines.
-  4. **Sequential Circuit Breaker Pipeline (Chain of Responsibility):**
-     - The validation and risk review pipeline follows a strict priority chain:
-       `Macro Sentinel (MVP / Macro Shield)` $\to$ `Regime & Strategy Router` $\to$ `Adversarial Red Team (5-Day Event Risk / Flaw Score)` $\to$ `Rule Enforcer (Hard Invariant Veto)` $\to$ `Execution Fiduciary`.
-     - Any individual circuit breaker in the chain possesses absolute, un-bypassable veto power. Downstream execution formulation immediately halts upon a triggered circuit breaker.
   5. **State Machine Idempotency (Atomic Persistence / ENH_31-S / ENH_31-P):**
      - State mutations resulting from `EXECUTION_PAYLOAD` directives must be idempotent: executing state synchronization multiple times against identical payloads must result in identical state without duplicate allocations, orphaned positions, or corrupted cash ledgers.
 - **Justification:** Eliminates architectural entropy, prevents speculative model drift, and guarantees that multi-agent consensus adheres to predictable, deterministic engineering contracts.
-- **Cross-Reference:** `antigravity.md` (Section -1.1), `terminal.md` (Hub-and-Spoke), `rule_enforcer_engine.md` (Circuit Breaker), `regime_engine.md` (Strategy Router), `strategy_engine.md` (Strategy Interface), `state_validation_router.md` (State Idempotency).
+- **Cross-Reference:** `regime_engine.md` (Strategy Router), `strategy_engine.md` (Strategy Interface), `state_validation_router.md` (State Idempotency).
 
 ---
 

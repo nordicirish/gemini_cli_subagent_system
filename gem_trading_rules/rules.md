@@ -128,7 +128,7 @@
 - [ENH_253](rules_reference.md#enh_253): PARABOLIC_VOLUME_EXHAUSTION_HARVEST
 - [ENH_254](rules_reference.md#enh_254): TREND_BASED_FIBONACCI_PROFIT_TAKING_TRANCHES
 - [ENH_255](rules_reference.md#enh_255): DAILY_TRADING_PEAK_FIBONACCI_AND_TRIM_OPTIMIZATION
-- [ENH_256](rules_reference.md#enh_256): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS
+- [ENH_256](rules_reference.md#enh_256): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS (See MANDATE_51 / MANDATE_51_B)
 - [ENH_258](#enh_258): DOUBLE_TOP_INTRADAY_CEILING_TRIM
 - [ENH_259](rules_reference.md#enh_259): PRE_EVENT_GEX_DEGRADATION_SENTINEL
 - [ENH_261](rules_reference.md#enh_261): RTH_SESSION_GATE_FOR_GAMMA_CASCADES (MANDATE_52 Pre-Market Protection)
@@ -190,7 +190,8 @@
 - [MANDATE_48](#mandate_48): INDEX_SHORT_GAMMA_LOCK
 - [MANDATE_49](#mandate_49): POST_BREAKTHROUGH_TECHNICAL_CEILING_HARVEST
 - [MANDATE_50](#mandate_50): MIDDAY_BASING_LOOP_BREAKER
-- [MANDATE_51](rules_reference.md#mandate_51): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS
+- [MANDATE_51](rules_reference.md#mandate_51): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS (principles 1, 2, 4)
+- [MANDATE_51_B](rules_reference.md#mandate_51_b): ARCHITECTURAL_DESIGN_PATTERNS_AND_SYSTEM_INVARIANTS Part 2 (principles 3, 5)
 - [MANDATE_52](rules_reference.md#mandate_52): MECHANICAL_GAMMA_CASCADE_OVERRIDE
 - [MANDATE_53](rules_reference.md#mandate_53): OPPORTUNITY_COST_ALPHA_ROTATION
 - [MANDATE_54](#mandate_54): SSR_PROXIMITY_LIQUIDATION
@@ -294,7 +295,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 ## Context Write Protocol
 - **Target:** Gemini-Gem-Context-SSOT
 - **Method:** FORCE_WRITE
-- **Rule:** MANDATE_51 (State Machine Idempotency / Atomic Persistence)
+- **Rule:** MANDATE_51_B (State Machine Idempotency / Atomic Persistence)
 
 ## Score Protocol (ENH_251 Unified Gradient)
 - **Authority:** CANONICAL — Gemini_Gem_Technical_Validator MUST reference this protocol.
