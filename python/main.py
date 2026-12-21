@@ -105,6 +105,10 @@ def main():
     bond_stress.start_background_refresher(log=framework.log)
     tools.start_market_daemon(suppress_daemon_stdout=True)
 
+    # Conversations left by a stopped or crashed GEM process hold portfolio data: delete them now.
+    from agent_framework import AGY_CONVERSATION_JANITOR
+    AGY_CONVERSATION_JANITOR.sweep_leftovers(getattr(framework.antigravity_runner, "agy_path", None))
+
     chat = framework.create_chat_session(sys_instruction, terminal_tools, orchestrator_model)
 
     while True:

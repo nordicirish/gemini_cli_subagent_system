@@ -22,6 +22,16 @@ _active_tool_cancel_check: contextvars.ContextVar[Optional[Callable[[], bool]]] 
 )
 
 
+_active_allowed_tools: contextvars.ContextVar[Optional[Set[str]]] = contextvars.ContextVar(
+    "active_allowed_tools", default=None
+)
+
+
+def get_active_allowed_tools() -> Optional[Set[str]]:
+    """Returns the running turn's tool allowlist, or None if the turn has no extra limit."""
+    return _active_allowed_tools.get()
+
+
 def get_active_tool_cancel_check() -> Optional[Callable[[], bool]]:
     """Returns the active turn's cancel_check callback inside dispatched tool execution."""
     return _active_tool_cancel_check.get()
@@ -235,8 +245,12 @@ class ToolDispatcher:
                 break
 
             log(f"[ToolDispatcher] Starting turn {turn_count}/{effective_max_turns}...")
-            with execution_role_context(agent_role):
-                response = session.send_message(current_message)
+            allowed_token = _active_allowed_tools.set(allowed_tool_names)
+            try:
+                with execution_role_context(agent_role):
+                    response = session.send_message(current_message)
+            finally:
+                _active_allowed_tools.reset(allowed_token)
 
             # Capture text content
             turn_texts: List[str] = []

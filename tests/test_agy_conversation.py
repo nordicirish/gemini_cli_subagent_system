@@ -12,7 +12,10 @@ S5b: resumable agy conversation for the Council orchestrator and cleanup of agy'
 
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -59,6 +62,131 @@ class TestJanitor(unittest.TestCase):
             self.assertFalse(janitor.delete_now([CONV_A]))
         self.assertIn("could not delete", warn.call_args[0][0])
         self.assertFalse(af.AgyConversationJanitor().delete_now([CONV_A]))  # no agy path known yet
+
+    def _agy_store(self):
+        root = tempfile.mkdtemp(prefix="gem_agy_data_")
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "conversations"))
+        for conv in (CONV_A, CONV_B):
+            os.makedirs(os.path.join(root, "brain", conv, ".system_generated", "logs"))
+            with open(os.path.join(root, "brain", conv, ".system_generated", "logs", "transcript.jsonl"), "w") as f:
+                f.write("{}")
+        target = patch.object(af, "agy_data_dir", return_value=root)
+        target.start()
+        self.addCleanup(target.stop)
+        return root
+
+    def _clean(self, returncode, ids):
+        janitor = af.AgyConversationJanitor()
+        janitor.agy_path = "agy.exe"
+        done = SimpleNamespace(returncode=returncode, stdout="", stderr="not found")
+        with patch("agent_framework.subprocess.run", return_value=done), patch.object(af.llm_logger, "warning"):
+            return janitor.delete_now(ids)
+
+    def test_transcript_folder_is_removed_with_its_conversation_only(self):
+        root = self._agy_store()
+        self.assertTrue(self._clean(0, [CONV_A, "..", "bogus"]))
+        self.assertEqual(os.listdir(os.path.join(root, "brain")), [CONV_B])   # nobody else's folder is touched
+
+    def test_failed_clean_keeps_the_folder_of_a_live_conversation(self):
+        root = self._agy_store()
+        with open(os.path.join(root, "conversations", f"{CONV_A}.db"), "w") as f:
+            f.write("live")
+        self.assertFalse(self._clean(1, [CONV_A, CONV_B]))
+        self.assertEqual(os.listdir(os.path.join(root, "brain")), [CONV_A])   # B was already gone from agy
+
+    def test_one_unknown_id_does_not_keep_the_others(self):
+        root = self._agy_store()
+        janitor = af.AgyConversationJanitor()
+        janitor.agy_path = "agy.exe"
+
+        def clean(cmd, **_kwargs):
+            return SimpleNamespace(returncode=0 if cmd[4:] == [CONV_A] else 1, stdout="", stderr="not found")
+
+        with patch("agent_framework.subprocess.run", side_effect=clean), patch.object(af.llm_logger, "warning"):
+            self.assertFalse(janitor.delete_now([CONV_A, CONV_B]))
+        self.assertEqual(janitor.deleted, 1)
+        self.assertEqual(os.listdir(os.path.join(root, "brain")), [])
+
+    def _workspace(self):
+        ws = os.path.join(tempfile.mkdtemp(prefix="gem_agy_ws_"), "ws")
+        self.addCleanup(shutil.rmtree, os.path.dirname(ws), True)
+        target = patch.object(af, "agy_workspace_dir", return_value=ws)
+        target.start()
+        self.addCleanup(target.stop)
+        return ws + "_open"
+
+    def test_leftovers_of_a_stopped_process_are_deleted_at_the_next_start(self):
+        root, markers = self._agy_store(), self._workspace()
+        dead = subprocess.Popen([sys.executable, "-c", ""])
+        dead.wait()
+        janitor = af.AgyConversationJanitor()
+        with patch.object(af.os, "getpid", return_value=dead.pid):
+            janitor.track(CONV_A)
+        janitor.track(CONV_B)                                             # this running process
+        janitor.track("../escape")
+        self.assertEqual(sorted(os.listdir(markers)), [CONV_A, CONV_B])
+        with patch.object(janitor, "delete_later") as delete_later:
+            self.assertEqual(janitor.sweep_leftovers("agy.exe"), 1)
+        delete_later.assert_called_once_with(CONV_A, agy_path="agy.exe")
+        self.assertIn(CONV_A, os.listdir(markers))                         # noted until really gone
+        self.assertTrue(self._clean(0, [CONV_A]))
+        self.assertEqual(os.listdir(markers), [CONV_B])
+        self.assertEqual(os.listdir(os.path.join(root, "brain")), [CONV_B])
+
+    def test_sweep_ignores_unnoted_conversations_and_drops_stale_notes(self):
+        self._agy_store()                                                 # A and B exist in agy, neither noted
+        markers = self._workspace()
+        janitor = af.AgyConversationJanitor()
+        gone = "99999999-2222-3333-4444-555555555555"
+        with patch.object(af.os, "getpid", return_value=0):
+            janitor.track(gone)
+        with patch.object(janitor, "delete_later") as delete_later:
+            self.assertEqual(janitor.sweep_leftovers("agy.exe"), 0)
+        delete_later.assert_not_called()
+        self.assertEqual(os.listdir(markers), [])
+
+    def test_failed_folder_removal_is_retried_next_start(self):
+        self._agy_store()
+        markers = self._workspace()
+        af.AgyConversationJanitor().track(CONV_A)
+        with patch.object(af.shutil, "rmtree", side_effect=OSError("locked")):
+            self._clean(0, [CONV_A])
+        self.assertEqual(os.listdir(markers), [CONV_A])
+
+    def test_running_process_check(self):
+        self.assertTrue(af._process_is_running(os.getpid()))
+        self.assertFalse(af._process_is_running(0))
+
+    def test_cancelled_and_timed_out_runs_delete_their_conversation(self):
+        script = ("import json,time,sys\n"
+                  f"print(json.dumps({{'event':'init','conversation_id':'{CONV_A}','init':{{'agent':'gem-council'}}}}),flush=True)\n"
+                  "time.sleep(60)\n")
+        markers = self._workspace()
+        real_popen = subprocess.Popen
+
+        def fake_agy(_cmd, **kwargs):
+            kwargs.pop("cwd")
+            return real_popen([sys.executable, "-c", script], **kwargs)
+
+        for streaming in (True, False):
+            for resumed in (None, CONV_A):
+                for stop in ("timeout", "cancel"):
+                    started = time.monotonic()
+                    kwargs = {"timeout": 1.5} if stop == "timeout" else {"cancel_check": lambda t=started: time.monotonic() - t > 1.5}
+                    if streaming:
+                        kwargs["on_text_delta"] = lambda _t: None
+                    with patch("agent_framework.subprocess.Popen", side_effect=fake_agy), \
+                         patch.object(af.AGY_CONVERSATION_JANITOR, "delete_later") as delete_later:
+                        with self.assertRaises((TimeoutError, RuntimeError)):
+                            af.AntigravityAgentRunner(agy_path="agy.exe").run_prompt(
+                                "Q", conversation_id=resumed, keep_conversation=True, **kwargs)
+                    label = (streaming, resumed, stop)
+                    if resumed:
+                        delete_later.assert_not_called()                   # its session still owns it
+                    else:
+                        self.assertEqual([c.args[0] for c in delete_later.call_args_list], [CONV_A], label)
+        self.assertEqual(os.listdir(markers), [CONV_A])
 
     def test_background_batching(self):
         janitor = af.AgyConversationJanitor()

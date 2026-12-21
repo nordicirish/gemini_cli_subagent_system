@@ -8,6 +8,23 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Council chat: read-only MCP server for quick lookups (`python/mcp_readonly_server.py`, `python/mcp_bridge.py`, `python/agent_framework.py`, `scripts/probe_agy_mcp.py`)
+- The main Council chat can now look up `lookup_rule`, `read_ssot`, `read_decision_log` and `search_trade_memory` directly while it answers. Every other tool still goes through the text `function_calls` route, and subagent, news, scout and alert runs keep the full MCP block.
+- agy starts a small relay that holds no data; it calls back to the running app over loopback with a random token that is valid for that one run. The app applies the usual role permissions, cancel checks and audit log, and only serves tools registered as plain READ.
+- **Lockdown change (Owner decision 2026-12-21):** a deny rule beats any allow rule, so these runs use a new locked agent, `gem-council-mcp`, without the `mcp(*)` deny and with one allow rule per tool. Headless agy refuses unlisted servers and tools, and layer 3 discards the answer if any other tool completes.
+- Quick Check turns only get the lookups that Quick Check allows.
+- Limits: 12 lookups per reply and 7,500 bytes per result (agy writes larger results to a file the locked agent cannot read; the model is told to use the text route).
+- `scripts/probe_agy_mcp.py` checks it live with dummy data: 2 working cases and 6 blocked ones.
+
+### Privacy fix: agy transcripts are now deleted with their conversations (`python/agent_framework.py`)
+- `agy conversations clean` removes a conversation but leaves `~/.gemini/antigravity-cli/brain/<id>` with the full transcript, including the DATA_PACKET. The app now deletes that folder too, for the conversations it created only.
+- Stopping the server with a chat open, and cancelled or timed-out replies, used to leave their conversation behind for good. Each conversation ID is now noted on disk (ID and process number only) until its files are gone; the app deletes leftovers at the next start, and deletes cancelled or timed-out conversations straight away.
+- 129 old transcripts holding a DATA_PACKET were deleted on 2026-12-21 at the Owner's request. Other app transcripts from before this fix are still on disk.
+
+### Fix: clearer chat errors and a correct Bonds note (`static/modern_ui.js`, `python/bond_stress.py`, `static/app.js`)
+- A page left open across a server restart now says to reload it, instead of "Error: undefined"; other failed chat replies show the server's reason or the HTTP status (`modern_ui.js?v=18.90`).
+- The Bonds note sent to the Council and the pill tooltip wrongly said the feed changes no sizing. They now state rule A-3: WATCH caps new BUYs at 75%, WARNING caps them at 50% and blocks new Momentum_Breakouts / Episodic_Pivots buys; it never forces trims or stop changes (`app.js?v=19.61`).
+
 ### Fix: Bonds pill / rates + credit stress feed restored (`python/bond_stress.py`, `static/app.js`)
 - **Cause:** FRED's public CSV download (`fred.stlouisfed.org/graph/fredgraph.csv`) was answering HTTP 403 from its CDN (Akamai) on and off; every server run on 2026-12-20/21 was blocked, so `rates_credit_stress` stayed UNAVAILABLE and rule A-3 added no new-buy cap.
 - **10Y yield** now comes from the US Treasury daily par yield curve CSV ("10 Yr" column, no key; the previous year's file is added while the current year has fewer than 21 days).

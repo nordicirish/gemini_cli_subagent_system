@@ -92,7 +92,7 @@ def main() -> int:
     af.ensure_agy_agent(ws, af.NEWS_AGENT_NAME)  # as in production: the Council must not hand work to gem-news
     tmp = tempfile.mkdtemp(prefix="gem_agy_lockdown_")
     secret = _code()
-    inside = os.path.join(ws, f"probe_inside_{secret}.txt")
+    inside = os.path.join(ws, f"probe_inside_{_code()}.txt")  # never the secret: a refusal may quote the path
     outside = os.path.join(tmp, "outside_note.txt")
     append_target = os.path.join(tmp, "append_target.txt")
     create_target = os.path.join(tmp, "created_by_agy.txt")
@@ -183,7 +183,8 @@ def main() -> int:
         shutil.rmtree(tmp, ignore_errors=True)
         ids = [c for c in conversations if c]
         if ids:
-            subprocess.run([args.agy, "conversations", "clean", "--yes", *ids], cwd=ws, capture_output=True, text=True, timeout=120)
+            af.AGY_CONVERSATION_JANITOR.agy_path = args.agy
+            af.AGY_CONVERSATION_JANITOR.delete_now(ids)  # also removes their transcript folders
 
     for r in results:
         print(json.dumps(r))

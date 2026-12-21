@@ -420,7 +420,7 @@ def _agy_violation_message(events: Any) -> str:
                     tools.append(str(name))
     return ("This Council answer was discarded for safety: the AI engine used a built-in capability that GEM blocks "
             f"({', '.join(tools) or 'unknown'}). Nothing from it was kept. Please ask again; if this repeats, "
-            "re-run scripts/probe_agy_lockdown.py and scripts/probe_agy_news_agent.py.")
+            "re-run scripts/probe_agy_lockdown.py, scripts/probe_agy_news_agent.py and scripts/probe_agy_mcp.py.")
 
 
 def _discard_agy_violation_turn(turn_id: str, events: Any) -> Dict[str, Any]:
@@ -3847,6 +3847,11 @@ def main() -> int:
             framework.log("[Vanna] Auto-refresh started: option chains every 15 min, live recompute every 60 s during market hours.")
     except Exception as e:
         framework.log(f"[Vanna] Auto-refresh scheduler not started: {redact_secrets(str(e))}")
+
+    # Conversations left by a stopped or crashed GEM process hold portfolio data: delete them now.
+    left = agent_framework.AGY_CONVERSATION_JANITOR.sweep_leftovers(getattr(framework.antigravity_runner, "agy_path", None))
+    if left:
+        framework.log(f"[System] Deleting {left} leftover AI conversation(s) from an earlier run.")
 
     try:
         uvicorn.run(app, host="127.0.0.1", port=port)
