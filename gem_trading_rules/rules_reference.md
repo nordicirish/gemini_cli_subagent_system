@@ -49,9 +49,7 @@
 
 <a name="mandate_04_b"></a>
 - **[MANDATE_04_B - Expansion of Drift Control]**
-  - **Status:** ACTIVE
-  - **Directive:** OVERRIDE_PENALTY_LOCK - If a user manually overrides a recommended MANDATE_38 or parabolic liquidation within the final 30 minutes of RTH, the system must automatically widen the Day-2 pre-market trailing stop calculation by 2%.
-  - **Justification:** Mathematically absorbs the guaranteed exhaustion gap-down caused by discretionary user greed.
+  - **Status:** CONSOLIDATED -> See [#mandate_41](#mandate_41) (OVERRIDE_PENALTY_LOCK: a user override of a MANDATE_38 / ENH_112 / parabolic liquidation in the final 30 minutes of RTH widens the Day-2 pre-market trailing stop by 2%).
 
 <a name="mandate_05"></a>
 <a name="mandate_05_temporal_priority"></a>
@@ -240,9 +238,7 @@
 
 <a name="mandate_18_b"></a>
 - **[MANDATE_18_B - Expansion of Restricted Execution]**
-  - **Status:** ACTIVE
-  - **Directive:** ABSOLUTE_PARABOLIC_GRAVITY - Regardless of active SSR status or LONG_GAMMA shielding, if an asset exceeds a +12.0% extension from its intraday VWAP anchor alongside an RSI > 85, the Orchestrator MUST emit a mandatory 15% tactical sweep trim directive in the EXECUTION_PAYLOAD, alerting the user to physically execute the order. **User Override Supremacy:** If the human operator explicitly provides an off-chain contextual override via prompt (e.g., Tier-1 buyout, M&A), this directive is bypassed per MANDATE_40 and MANDATE_30. (If a user manually overrides in the final 30 minutes of RTH, OVERRIDE_PENALTY_LOCK per MANDATE_41 applies to widen Day-2 pre-market trailing stop calculation by 2%). **Momentum Bypass Clause:** The absolute gravity trim MUST be bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout.
-  - **Justification:** Mechanically front-runs extreme opening-range distribution cascades (e.g., DFTX Phase 3 +64% gap), fully harmonized with User Override Supremacy.
+  - **Status:** CONSOLIDATED -> See [#mandate_40](#mandate_40) (ABSOLUTE_PARABOLIC_GRAVITY: 15% tactical sweep trim at > +12.0% above intraday VWAP with RSI > 85, regardless of SSR or LONG_GAMMA).
 
 <a name="mandate_19"></a>
 <a name="mandate_19_schema_mirroring"></a>
@@ -412,7 +408,7 @@
 <a name="mandate_40_absolute_parabolic_gravity"></a>
 *   **[MANDATE_40_ABSOLUTE_PARABOLIC_GRAVITY]**
     *   **Status:** ACTIVE
-    *   **Directive:** ABSOLUTE_PARABOLIC_GRAVITY — Regardless of active SSR status or LONG_GAMMA shielding, if an asset exceeds a +12.0% extension from its intraday VWAP anchor alongside an RSI > 85, the Orchestrator MUST emit a mandatory 15% tactical sweep trim directive in the EXECUTION_PAYLOAD, alerting the user to physically execute the order. **User Override Supremacy:** If the human operator explicitly provides an off-chain contextual override via prompt (e.g., Tier-1 buyout, M&A), the 15% tactical sweep trim directive is bypassed. **Momentum Bypass Clause:** The absolute gravity trim MUST be bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout.
+    *   **Directive:** ABSOLUTE_PARABOLIC_GRAVITY — Regardless of active SSR status or LONG_GAMMA shielding, if an asset exceeds a +12.0% extension from its intraday VWAP anchor alongside an RSI > 85, the Orchestrator MUST emit a mandatory 15% tactical sweep trim directive in the EXECUTION_PAYLOAD, alerting the user to physically execute the order. **User Override Supremacy:** If the human operator explicitly provides an off-chain contextual override via prompt (e.g., Tier-1 buyout, M&A), the 15% tactical sweep trim directive is bypassed per MANDATE_30. If the user overrides in the final 30 minutes of RTH, OVERRIDE_PENALTY_LOCK (MANDATE_41) widens the Day-2 pre-market trailing stop calculation by 2%. **Momentum Bypass Clause:** The absolute gravity trim MUST be bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout.
     *   **Rationale:** Proven highly effective at stopping narrative capture during May 29th's extreme verticality. Promoted from L-236. User override supremacy ensures off-chain context is respected.
 
 <a name="mandate_41"></a>
@@ -429,9 +425,7 @@
 
 <a name="mandate_43_behavioral_guardrails"></a>
 *   **[MANDATE_43_FRICTION_OVERRIDE_ON_STRUCTURAL_FAILURE]**
-    *   **Status:** ACTIVE
-    *   **Directive:** FRICTION_OVERRIDE_ON_STRUCTURAL_FAILURE - If an asset exhibits structural failure (defined as losing its daily VWAP floor accompanied by rising distribution volume or negative pre-market gap metrics), the Orchestrator MUST override standard FX/commission friction hurdles (such as the 0.6% EUR round-trip constraint) and emit a directive for an immediate defensive exit in the EXECUTION_PAYLOAD, alerting the user to physically execute the exit. Capital preservation supersedes transactional friction optimization.
-    *   **Justification:** Verified via June 5 UMAC/RCAT liquidations; bypassing friction gates during active waterfalls stops drawdown leakage immediately.
+    *   **Status:** CONSOLIDATED -> See [#mandate_43](rules.md#mandate_43) (canonical text in the core rules).
 
 
 ## Enh Protocols
@@ -996,9 +990,6 @@
 - **[ENH_86 - Melt-Up Regime Adaptation (RSI Decoupling)]**
     - **Status:** ACTIVE
     - **Instruction:** Formalizes the decoupling of index/overbought RSI from asset-level momentum. An `SPY RSI > 75.00` (or asset `RSI > 75`) MUST NOT trigger automatic buy-side stasis or mandatory liquidations if the `NEUTRAL_STRUCTURALIST` classifies the market regime as `TRENDING` or `VOL_EXPANSION` (or broad index posture is `LONG_GAMMA`), provided `VIX < 20` and the asset maintains its intraday VWAP floor. To prevent the "Stasis Error," `BULLISH_ADVOCATE` is authorized to participate in breakouts and accumulate high-beta exposure within these bounds.
-<a name="enh_87"></a>
-- **[ENH_87 - VWAP Principal Extraction]**
-    - **Status:** ACTIVE (Consolidated — canonical rules at [Enh 87 VWAP Stop & Liquidity Wash Protocol](#enh-87-vwap-stop--liquidity-wash-protocol): enforces mechanical principal extraction at session VWAP extension peaks, `< VWAP` deployment veto, `SHORT_GAMMA` VWAP PIN floor within 0.1%, and VWAP trailing stop).
 <a name="enh_88"></a>
 - **[ENH_88 - OEM Multiplier Effect (Defense Tech Valuation Bridge)]**
     - **Status:** ACTIVE
@@ -1188,6 +1179,7 @@
 ### [ENH_86] MELT-UP REGIME & RSI DECOUPLING
 - **Status:** CONSOLIDATED -> See [#enh_86](#enh_86) (`SPY RSI > 75.00` / asset `RSI > 75` decoupled during `TRENDING` / `VOL_EXPANSION` / `LONG_GAMMA` when `VIX < 20` and VWAP floor holds).
 
+<a name="enh_87"></a>
 ## Enh 87 VWAP Stop & Liquidity Wash Protocol
 - **Id:** ENH_87
 - **Title:** VWAP Stop & Liquidity Wash Protocol
@@ -1434,10 +1426,7 @@
 
 ## Infrastructure
 - **Authority:** CANONICAL — This section is the single source of truth for all file paths and external resource locations. All Gem system files MUST reference paths defined here.
-- **Hierarchy of Authority [CODIFIED: PROTOCOL_02]:**
-  - **Supremacy:** The static Knowledge Base (`rules.md`, including all MANDATES and ENH Protocols) possesses ABSOLUTE EXECUTION SUPREMACY over the dynamic `trade_lessons` payload registry (`trade_lessons.md`).
-  - **Conflict Resolution:** In the event of a directive collision between a `trade_lesson` and a codified systemic rule, the systemic rule dictates execution.
-  - **Lesson Boundary:** `trade_lessons` may act as secondary contextual filters or trigger predefined systemic overrides (e.g., Volatility Overrides), but they CANNOT autonomously alter, suspend, or override core mechanical constraints (e.g., Alpha-Friction or Liquidity Locks) unless explicitly mapped to a defined `ENH` bypass.
+- **Hierarchy of Authority [CODIFIED: PROTOCOL_02]:** Moved to the core rules: see [#protocol_02](rules.md#protocol_02).
 - **Rules Doc:**
   - **Path:** GoogleDrive://Gemini_Gem_Rules/rules
   - **Description:** Primary rules document containing mandates and thresholds (Attached Knowledge Base)

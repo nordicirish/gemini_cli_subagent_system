@@ -141,7 +141,7 @@
 - [MANDATE_02](rules_reference.md#mandate_02): WRITE_AUTHORITY (Terminal State Commit)
 - [MANDATE_03](rules_reference.md#mandate_03): VALIDATION_PROTOCOL (Risk & Regulatory Gates)
 - [MANDATE_04](rules_reference.md#mandate_04): DRIFT_CONTROL (Forensic Handshake Enforcement)
-- [MANDATE_04_B](rules_reference.md#mandate_04_b): OVERRIDE_PENALTY_LOCK
+- [MANDATE_04_B](rules_reference.md#mandate_04_b): OVERRIDE_PENALTY_LOCK (See MANDATE_41)
 - [MANDATE_05](rules_reference.md#mandate_05): TEMPORAL_PRIORITY (User Timestamp Override)
 - [MANDATE_06](rules_reference.md#mandate_06): COORDINATION (Technical Validator Sign-off)
 - [MANDATE_07](rules_reference.md#mandate_07): MODEL_TRANSPARENCY (Diagnostic Compute Visibility)
@@ -156,7 +156,7 @@
 - [MANDATE_16](rules_reference.md#mandate_16): STRUCTURAL_NEUTRALITY (Liquidity Lens)
 - [MANDATE_17](rules_reference.md#mandate_17): REGIME_SYNC (Dynamic Weighting & Meta-Arbiter)
 - [MANDATE_18](rules_reference.md#mandate_18): RESTRICTED_EXECUTION (Institutional ESA / Retail Constraints)
-- [MANDATE_18_B](rules_reference.md#mandate_18_b): Expansion of Restricted Execution (ABSOLUTE_PARABOLIC_GRAVITY)
+- [MANDATE_18_B](rules_reference.md#mandate_18_b): Expansion of Restricted Execution (ABSOLUTE_PARABOLIC_GRAVITY) (See MANDATE_40)
 - [MANDATE_19](rules_reference.md#mandate_19): SCHEMA_MIRRORING (Context vs. SSoT Parity)
 - [MANDATE_20](rules_reference.md#mandate_20): MACRO_VETO_POWER (Binary Risk-Off Override & Sovereign Hedge Exemption)
 - [MANDATE_21](rules_reference.md#mandate_21): USER_CONFIRMATION (Provisional Trade State)
@@ -230,6 +230,11 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 ## Anti Hallucination Core
 - **Missing Data Protocol:** If required input data is absent, output 'INSUFFICIENT_DATA' for that specific field and flag 'data_gap: true' in metadata.
   - **Proactive Search Mandate [CODIFIED: PROTOCOL_01]:** The terminal MUST proactively execute external web searches to locate and verify primary SEC filings (`sec_link`) and Government/DoW press releases (`dow_link`) when not explicitly provided in the payload. This protocol overrides the default 'INSUFFICIENT_DATA' fallback for these specific source links. Probabilistic or assumed URLs remain strictly prohibited; links must be verified via search prior to SSoT injection.
+<a name="protocol_02"></a>
+- **Hierarchy of Authority [CODIFIED: PROTOCOL_02]:**
+  - **Supremacy:** The static Knowledge Base (`rules.md` and `rules_reference.md`, including all MANDATES and ENH Protocols) possesses ABSOLUTE EXECUTION SUPREMACY over the dynamic `trade_lessons` payload registry (`trade_lessons.md`).
+  - **Conflict Resolution:** In the event of a directive collision between a `trade_lesson` and a codified systemic rule, the systemic rule dictates execution.
+  - **Lesson Boundary:** `trade_lessons` may act as secondary contextual filters or trigger predefined systemic overrides (e.g., Volatility Overrides), but they CANNOT autonomously alter, suspend, or override core mechanical constraints (e.g., Alpha-Friction or Liquidity Locks) unless explicitly mapped to a defined `ENH` bypass.
 
 ## Global Logic Gates
 <a name="enh_36"></a>
@@ -331,8 +336,14 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Value:** `precomputed_analytics.friction_hurdles.us_round_trip_pct` (1.13% at Nordea level 1, 1.09% at 2, 1.03% at 3, 0.85% at 4)
   - **Small Trades:** Nordea charges at least `friction_hurdles.min_fee_eur_per_trade` per order. When the order is small enough for that minimum to apply, the hurdle is 0.73% plus two minimum fees divided by the position in EUR (level 1: 2.33% on EUR 1,000). Use the higher figure.
   - **Precedence:** Any "0.85%" quoted elsewhere for this hurdle is the level 4 figure; use the live value.
-  - **Usage:** Total round-trip friction floor for the Nordea ESA on USD equities (0.60% round-trip FX conversion component [0.30% per leg] plus brokerage and ~0.13% spread; native EUR/OMXH equities are exempt from the 0.60% FX component under ENH_58).
+  - **Usage:** Total round-trip friction floor for the Nordea ESA on USD equities (0.60% round-trip FX conversion component [0.30% per leg] plus brokerage and ~0.13% spread; native EUR/OMXH equities are exempt from the 0.60% FX component under ENH_58). Minimum viable alpha per trade, and the round-trip cost for the Institutional ESA account (single value: there is no separate reduced or legacy hurdle).
   - **Status:** MASTER_CONSTANT
+  - **Used By:**
+    - bullish_gem
+    - execution
+    - ssot_storage
+    - fin_account_gate
+    - ENH_FIN_02
 - **VOLATILITY_REGIME_TELEMETRY:**
   - **Source Field:** `DATA_PACKET.tickers[*].volatility_regime` (`NORMAL` | `ELEVATED` | `HIGH_VOL` | `CRISIS`) paired with `rvol`, `gamma_flip_price`, and `net_gex_total`.
   - **Usage:** Authoritative live volatility state surfaced in the dashboard header pill and Regime Engine routing.
@@ -407,19 +418,6 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Used By:**
     - score_protocol
     - technical_validator
-- **Global Alpha Friction Hurdle:**
-  - **Value:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-  - **Dynamic Logic:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-  - **Usage:** Minimum viable alpha per trade to cover friction
-  - **Used By:**
-    - bullish_gem
-    - ENH_FIN_02
-- **Institutional ESA Alpha Friction:**
-  - **Value:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-  - **Usage:** Reduced friction threshold for Institutional ESA accounts
-  - **Used By:**
-    - bullish_gem
-    - execution
 - **Liquidity Requirements:**
   - **Value:**
     - **Min Dollar Volume 5D:** 2000000
@@ -471,13 +469,6 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Used By:**
     - ssot_storage
     - context_engine
-- **Global Alpha Friction Hurdle (Legacy Round Trip):**
-  - **Value:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-  - **Usage:** Nordea ESA round-trip cost
-  - **Used By:**
-    - ssot_storage
-    - fin_account_gate
-    - ENH_FIN_02
 - **Ost Lockout Time:**
   - **Value:** 14:30 ET
   - **Usage:** Post-this-time execution requires elevated ATR/rVol
