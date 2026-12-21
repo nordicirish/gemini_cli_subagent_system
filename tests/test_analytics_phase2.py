@@ -123,7 +123,7 @@ def _provider(hist, spy_closes=None):
 
 class TestBacktesterAndSecEdgar(unittest.TestCase):
     def test_decision_backtester_computes_forward_returns_and_hit_rate(self):
-        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"], utc=True)
+        idx = pd.to_datetime(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"]).tz_localize("America/New_York")
         hist = pd.DataFrame(
             {
                 "Open": [10.0, 10.5, 11.0, 10.8, 11.5, 12.0],
@@ -206,8 +206,19 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         res = backtest_decision_log(log, history_provider=_provider(live))
         self.assertEqual((res["evaluated_count"], res["pending_count"]), (0, 1))
 
+    def test_daily_bars_keep_their_exchange_date(self):
+        """Yahoo and the history cache stamp daily bars at midnight in the exchange's zone (New York for
+        stocks, Chicago for ^VIX); the cache reloads them as UTC. Each bar must keep its own trading date."""
+        from decision_backtester import _final_bars
+        days = ["2026-11-02", "2026-11-03", "2026-11-04"]
+        for tz in ("America/New_York", "America/Chicago"):
+            stamped = pd.to_datetime(days).tz_localize(tz)
+            for index in (stamped, stamped.tz_convert("UTC")):
+                _, dates = _final_bars(pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=index))
+                self.assertEqual([d.isoformat() for d in dates], days, f"{tz} {index.tz}")
+
     def test_amendment_a1_dedupes_and_excludes_simultaneous_conflicts(self):
-        idx = pd.to_datetime(["2026-11-27", "2026-11-28", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], utc=True)
+        idx = pd.to_datetime(["2026-11-27", "2026-11-28", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]).tz_localize("America/New_York")
         hist = pd.DataFrame({"Close": [9.57, 9.8, 10.0, 9.9, 10.2, 10.4]}, index=idx)
         log = [
             # One reply that both holds and trims UMAC -> excluded (cannot be right and wrong at once).
