@@ -71,6 +71,12 @@ class TestAgenticManifestsAndCeilings(unittest.TestCase):
         self.assertTrue(steward["onDemand"])
         self.assertIn("ON-DEMAND", steward["antigravity"]["description"])
         self.assertIn("ON-DEMAND", steward["claude"]["description"])
+        # Required before an agent commits rule or engine-instruction changes (Owner decision 2026-12-22).
+        for text in (steward["claude"]["description"], steward["antigravity"]["trigger"]):
+            self.assertIn("gem_trading_rules/", text)
+            self.assertIn("engine_instructions/", text)
+        agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("an agent MUST run `rules-steward-subagent` on the diff", agents_md)
         ag_manifest = (ROOT / ".agents" / "agents" / "rules-steward-subagent" / "agent.md").read_text(encoding="utf-8")
         cl_manifest = (ROOT / ".claude" / "agents" / "rules-steward-subagent.md").read_text(encoding="utf-8")
         for forbidden in ("write_file", "edit_file", "notebook_edit", "Edit", "Write", "NotebookEdit"):

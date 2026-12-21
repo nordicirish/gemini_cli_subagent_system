@@ -21,11 +21,13 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
+    import rules_integrity
     import target_tuner
     from atomic_io import atomic_read_json, atomic_update_json
     from rule_lookup import _candidate_anchors
     from tool_registry import TRUSTED_SYSTEM_ROLES, get_active_caller_role
 except ImportError:
+    from python import rules_integrity
     from python import target_tuner
     from python.atomic_io import atomic_read_json, atomic_update_json
     from python.rule_lookup import _candidate_anchors
@@ -612,7 +614,13 @@ class ImprovementProposalStore:
     def _apply_rule(self, record: Dict[str, Any], text: str) -> Dict[str, Any]:
         rules_dir = os.path.dirname(self.rules_path)
         approved_at = _utc_now_iso()
-        name, new_content, rule_id = merge_rule_change(self._read_rules(), record, text, approved_at)
+        before = self._read_rules()
+        name, new_content, rule_id = merge_rule_change(before, record, text, approved_at)
+        broken = rules_integrity.new_problems(before, {**before, name: new_content})
+        if broken:
+            raise ImprovementValidationError(
+                "Nothing was written: this change would break the rule files. " + " ".join(broken[:3])
+            )
         if self._rules_writer is not None:
             self._rules_writer(name, new_content)
         else:

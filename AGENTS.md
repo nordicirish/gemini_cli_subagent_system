@@ -26,7 +26,7 @@ Stable, always-loaded repository invariants. Keep this file under 200 lines and 
 - `engine_instructions/*.md` (exception: the main agent may make an edit the Owner asked for in chat; use the file edit tools so the hook prompts for consent each time, never a shell command)
 - `context/ssot.json`, `context/trade_lessons.json`, `context/decision_log.json`, `context/config.json`
 
-`gem_trading_rules/rules.md` (the always-loaded core: registries, guardrail and threshold sections, Risk & Liquidity, Execution Protocols) and `gem_trading_rules/rules_reference.md` (full text of every other rule, read by the Council through `lookup_rule`) are **not** protected (Owner decision 2026-12-02). Agents may edit them only when the Human Owner asks in chat. When adding, renaming, moving or retiring a rule, keep its entry in the `Enh Xx Registry` / `Mandate Registry` in `rules.md` in sync, linking `rules_reference.md#id` for rules that live there. `tests/test_rules_registry.py` enforces this. The Owner reviews every rule change in the git diff.
+`gem_trading_rules/rules.md` (the always-loaded core: registries, guardrail and threshold sections, Risk & Liquidity, Execution Protocols) and `gem_trading_rules/rules_reference.md` (full text of every other rule, read by the Council through `lookup_rule`) are **not** protected (Owner decision 2026-12-02). Agents may edit them only when the Human Owner asks in chat. When adding, renaming, moving or retiring a rule, keep its entry in the `Enh Xx Registry` / `Mandate Registry` in `rules.md` in sync, linking `rules_reference.md#id` for rules that live there. `tests/test_rules_registry.py` enforces this. `python/rules_integrity.py` (broken links, cut-off rules, undefined IDs, duplicate ACTIVE rules, heading format) runs on dashboard Apply and Publish and in `stage_gate.py`. Before committing any change to `gem_trading_rules/` or `engine_instructions/`, an agent MUST run `rules-steward-subagent` on the diff and report its verdict. The Owner reviews every rule change in the git diff.
 
 Outside an Owner-requested `rules.md` edit, never modify trading mandates, risk thresholds, indicator formulas, or position sizing, and never run global version-string replacements across protected files. Runtime artifacts (`context/*.db`, `cache/*.db`, `*.lock`, `*.restore_lock`, `*.cutover_lock`) must never be tracked or mutated outside authorised tests.
 
@@ -79,7 +79,7 @@ Canonical rules live in `docs/agents/`; runtime metadata in `docs/agents/roles.j
 - `independent-reviewer-subagent` — `docs/agents/independent-reviewer.md` (read-only)
 - `browser-subagent` — `docs/agents/browser-agent.md` (read-only)
 - `design-subagent` — `docs/agents/design-agent.md` (ON-DEMAND ONLY)
-- `rules-steward-subagent` — `docs/agents/rules-steward-agent.md` (ON-DEMAND ONLY, read-only)
+- `rules-steward-subagent` — `docs/agents/rules-steward-agent.md` (ON-DEMAND, plus required before committing rule/engine-instruction changes; read-only)
 
 **Delegation:** subagents never spawn further subagents. Read-only subagents may run in parallel; writing subagents (`python-engineer`, `testing`, `documentation`) run one at a time in the shared working tree. Subagents return structured summaries (verdict, `file:line` findings, commands with exit codes, ≤20 log lines), never raw logs or whole files.
 

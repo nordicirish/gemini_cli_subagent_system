@@ -1,6 +1,6 @@
 ---
 name: rules-steward-subagent
-description: ON-DEMAND ONLY when explicitly requested by the user. Read-only steward auditing gem_trading_rules/rules.md and engine_instructions/*.md for contradictions, DATA_PACKET parity, 175KB compaction fit, and output structure without editing Protocol 06 files.
+description: ON-DEMAND when explicitly requested by the user, and REQUIRED before an agent commits changes to gem_trading_rules/ or engine_instructions/. Read-only steward auditing gem_trading_rules/rules.md, rules_reference.md and engine_instructions/*.md for contradictions, DATA_PACKET parity, 175KB compaction fit, and output structure without editing Protocol 06 files.
 tools: Read, Glob, Grep, Bash
 model: opus
 effort: high

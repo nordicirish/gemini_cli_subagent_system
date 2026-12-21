@@ -147,6 +147,32 @@ def check_protected_assets(repo_root: Path, changed_files: Optional[Sequence[str
     }
 
 
+STEWARD_REVIEW_PATHS = ("gem_trading_rules/", "engine_instructions/")
+
+
+def check_rules_integrity(repo_root: Path, changed_files: Sequence[str]) -> Dict[str, Any]:
+    """Runs python/rules_integrity.py when the rule files changed, and asks for a rules-steward review
+    (required before an agent commits rule or engine-instruction changes, AGENTS.md section 3)."""
+    touched = [p for p in changed_files if p.startswith(STEWARD_REVIEW_PATHS)]
+    if not touched:
+        return {"ok": True, "checked": False, "problems": [], "steward_required": False}
+    problems: List[str] = []
+    checked = any(p.startswith("gem_trading_rules/") for p in touched)
+    if checked:
+        python_dir = str(repo_root / "python")
+        if python_dir not in sys.path:
+            sys.path.insert(0, python_dir)
+        import rules_integrity  # noqa: E402
+
+        texts = {}
+        for name in ("rules.md", "rules_reference.md"):
+            path = repo_root / "gem_trading_rules" / name
+            if path.exists():
+                texts[name] = path.read_text(encoding="utf-8")
+        problems = rules_integrity.check_rules(texts)
+    return {"ok": not problems, "checked": checked, "problems": problems, "steward_required": True}
+
+
 def check_artifact_hygiene(repo_root: Path, changed_files: Sequence[str]) -> Dict[str, Any]:
     """Verify zero tracked forbidden runtime/secret files and zero unauthorized stage reports."""
     ls_proc = _run(["git", "ls-files", "--", *TRACKED_FORBIDDEN_PATTERNS], repo_root, timeout=15)
@@ -412,6 +438,7 @@ def run_stage_gate(
     hygiene = check_artifact_hygiene(root, changed_files)
     governance = check_governance_and_ceilings(root)
     user_docs = check_user_docs_parity(root, changed_files)
+    rules_check = check_rules_integrity(root, changed_files)
 
     modules, js_scripts = select_test_targets(changed_files, mode=mode)
     command_results: List[Dict[str, Any]] = []
@@ -512,6 +539,7 @@ def run_stage_gate(
         and hygiene["ok"]
         and governance["ok"]
         and user_docs["ok"]
+        and rules_check["ok"]
         and tests_ok
         and compile_proc.returncode == 0
         and pip_ok
@@ -529,6 +557,7 @@ def run_stage_gate(
         "artifact_hygiene": hygiene,
         "governance": governance,
         "user_docs": user_docs,
+        "rules_integrity": rules_check,
         "selected_tests": {"unittest": modules, "js": js_scripts},
         "commands": command_results,
     }
@@ -563,6 +592,16 @@ def _format_human_summary(report: Dict[str, Any]) -> str:
         lines.append(f"  [BLOCKER] User docs failure: {user_docs}")
     for rem in user_docs.get("reminders") or ():
         lines.append(f"  [REMINDER] {rem}")
+    rules_check = report.get("rules_integrity") or {"ok": True, "checked": False, "problems": [], "steward_required": False}
+    if rules_check.get("checked"):
+        lines.append(f"Rules Integrity: {'PASS' if rules_check.get('ok', True) else 'FAIL'}")
+        for problem in rules_check.get("problems") or ():
+            lines.append(f"  [BLOCKER] {problem}")
+    if rules_check.get("steward_required"):
+        lines.append(
+            "  [REMINDER] Rule or engine-instruction files changed: run rules-steward-subagent "
+            "on this diff before committing (AGENTS.md section 3)."
+        )
     for cmd in report["commands"]:
         status = "PASS" if cmd["exit_code"] == 0 else f"FAIL (exit {cmd['exit_code']})"
         lines.append(f"  - {cmd['name']}: {status}")

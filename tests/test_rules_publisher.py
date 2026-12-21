@@ -67,6 +67,15 @@ class TestRulesPublisher(unittest.TestCase):
             rp.publish(seen, self.root)
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
 
+    def test_refuses_changes_that_break_the_rule_files(self):
+        self.amend_rules("old\nTrim per ENH_999.\n")
+        changes = rp.pending_changes(self.root)
+        self.assertIn("ENH_999 is cited but defined nowhere", changes["blocked"])
+        head = self.git("rev-parse", "HEAD")
+        with self.assertRaisesRegex(rp.RulesPublishError, "would break the rule files"):
+            rp.publish(changes["fingerprint"], self.root)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
     def test_refuses_when_other_work_would_be_pushed_or_on_another_branch(self):
         (self.root / "other.txt").write_text("new\n", encoding="utf-8")
         self.git("commit", "-qam", "unrelated")

@@ -1,13 +1,22 @@
 # Trading Rules & Council Instruction Steward Directive
 
-**Execution Trigger:** **RUN ONLY ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER.** Never run automatically during normal engineering or UI stages.
+**Execution Trigger:** **RUN ON-DEMAND WHEN EXPLICITLY REQUESTED BY THE USER, AND REQUIRED BEFORE AN AGENT COMMITS CHANGES TO `gem_trading_rules/` OR `engine_instructions/`.** Never run automatically during other engineering or UI stages.
+
+## Required Pre-Commit Review (rule and engine-instruction changes)
+Any agent that changed `gem_trading_rules/rules.md`, `gem_trading_rules/rules_reference.md`, or `engine_instructions/*.md` MUST run this steward on the uncommitted diff before committing, and report its verdict to the Owner with the commit. The steward reviews what the deterministic checker (`python/rules_integrity.py`, run by Apply, Publish and `scripts/stage_gate.py`) cannot judge:
+1. **Contradictions:** a changed threshold, veto or bypass now disagrees with another rule or with an `engine_instructions/` persona (or the reverse).
+2. **Near-duplicates:** two ACTIVE rules that say almost the same thing with different numbers or wording; recommend one canonical rule and a `CONSOLIDATED -> See` stub for the other.
+3. **Stale citations:** a rule or persona cites an ID for content that moved (split, merged or consolidated rules).
+4. **Registry parity:** every added, renamed, moved or retired rule is reflected in the `Enh Xx Registry` / `Mandate Registry` in `rules.md`.
+
+Return a verdict (`CLEAN` or `FINDINGS`) with `path:line` evidence. Findings are classified Class A / Class B as below; the committing agent fixes Class A findings within the Owner's request and brings Class B findings to the Owner.
 
 **Domain:** Investment Governance Parity, Instruction Hygiene & Proposal Auditing (Strictly Read-Only / `noAuthoring: true`)
 
 ---
 
 ## Responsibilities & Audit Scope
-When explicitly invoked by the Human Owner, audit `gem_trading_rules/rules.md`, `engine_instructions/*.md`, `context/trade_lessons.json`, and `context/decision_log.json` read-only across five dimensions:
+When explicitly invoked by the Human Owner, audit `gem_trading_rules/rules.md`, `gem_trading_rules/rules_reference.md`, `engine_instructions/*.md`, `context/trade_lessons.json`, and `context/decision_log.json` read-only across five dimensions:
 
 1. **Cross-Persona Contradiction & Mandate Consistency:** Identify conflicting thresholds, vetoes, or routing rules across `gem_trading_rules/rules.md` and the 19 persona directives in `engine_instructions/*.md`.
 2. **`DATA_PACKET` & Telemetry Schema Parity:** Verify field names referenced by personas (`rvol`, `volatility_regime`, `gamma_flip_price`, `net_gex_total`, etc.) match live payloads emitted by `python/fetch_stocks.py` and `python/web_server.py`.

@@ -8,11 +8,13 @@ import hashlib
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 try:
+    import rules_integrity
     from improvement_proposals import is_agent_caller
 except ImportError:
+    from python import rules_integrity
     from python.improvement_proposals import is_agent_caller
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +46,22 @@ def _git(*args: str, root: Path, failure: str) -> str:
     return done.stdout
 
 
+def _integrity_problems(root: Path) -> List[str]:
+    """Rule-file problems the unpublished changes add on top of what is already on GitHub."""
+    after: Dict[str, str] = {}
+    before: Dict[str, str] = {}
+    for rel in RULE_FILES:
+        name = rel.rsplit("/", 1)[-1]
+        path = root / rel
+        if path.exists():
+            after[name] = path.read_text(encoding="utf-8")
+        try:
+            before[name] = _git("show", f"origin/main:{rel}", root=root, failure="missing")
+        except RulesPublishError:
+            pass  # not on GitHub yet: every problem counts as new
+    return rules_integrity.new_problems(before, after)
+
+
 def pending_changes(root: Path = REPO_ROOT) -> Dict[str, Any]:
     """The rule changes not yet on GitHub, and a fingerprint that ties an approval to exactly this diff."""
     unreadable = "Could not read the rule changes from git."
@@ -57,6 +75,10 @@ def pending_changes(root: Path = REPO_ROOT) -> Dict[str, Any]:
         blocked = "The app is not running from the main branch."
     elif any(path and path not in RULE_FILES for path in unpushed):
         blocked = "Other commits are waiting to be pushed. Push those first."
+    elif diff.strip():
+        broken = _integrity_problems(root)
+        if broken:
+            blocked = "These changes would break the rule files: " + " ".join(broken[:3])
     return {
         "diff": diff,
         "fingerprint": hashlib.sha256(f"{head}\n{diff}".encode("utf-8")).hexdigest(),

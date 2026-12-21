@@ -119,6 +119,15 @@ class TestImprovementStore(unittest.TestCase):
                         self.store.apply(card["id"], edited_text=text)
         self.assertEqual(self.written, [])
 
+    def test_apply_is_refused_when_the_change_would_break_the_rule_files(self):
+        cards, _ = self._stage_changes('<rule id="1">\n### [MANDATE_48] LOCK\n- new\n</rule>', ("MANDATE_48", "x"))
+        broken = "### [MANDATE_48] LOCK\n- **Content:** Wait 5 minutes per ENH_999.\n- **Cap:** 25%"
+        with self.assertRaises(ip.ImprovementValidationError) as ctx:
+            self.store.apply(cards[0]["id"], edited_text=broken)
+        self.assertIn("ENH_999 is cited but defined nowhere", str(ctx.exception))
+        self.assertEqual(self.written, [])
+        self.assertEqual(self.store.list(turn_id="t1")[0]["status"], "pending")
+
     def test_apply_is_refused_when_the_rule_changed_since_the_proposal(self):
         cards, _ = self._stage_changes('<rule id="1">\n### [MANDATE_48] LOCK\n- new\n</rule>', ("MANDATE_48", "x"))
         with open(self.rules_path, "w", encoding="utf-8") as f:
