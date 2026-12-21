@@ -111,6 +111,29 @@ class TestInvestmentRegression(unittest.TestCase):
             self.assertGreater(res["daily_peak_target"], high)
         self.assertEqual(statuses, ["EXPANDING", "PEAK_EXHAUSTED"])
 
+    def test_vwap_over_extension_exhaustion_follows_mandate_40(self):
+        """ENH_255 VWAP over-extension = MANDATE_40: > +12.0% above intraday VWAP with RSI > 85."""
+        from unittest.mock import patch
+
+        cache = fetch_stocks.cache
+        statuses = {}
+        # ATR 1.20 keeps every session range under 1.5 ATR, and rVol 2.0 keeps the volume trigger off.
+        for low, rsi in ((10.00, 90), (10.00, 84), (10.36, 90), (10.30, 90)):
+            with (
+                patch.dict(cache.day_high, {"PARA": 11.50}), patch.dict(cache.day_low, {"PARA": low}),
+                patch.dict(cache.day_open, {"PARA": low}),
+            ):
+                res = fetch_stocks.calculate_fib_forecast(
+                    "PARA", 11.50, None, open_price=low, atr=1.20, rsi=rsi, rvol=2.0, vwap=low,
+                    session_change_pct=10.0, trend="UP",
+                )
+            self.assertGreaterEqual(11.50, res["t1_100"])
+            statuses[(low, rsi)] = res["daily_peak_status"]
+        self.assertEqual(statuses[(10.00, 90)], "PEAK_EXHAUSTED")  # +15.0%, RSI 90
+        self.assertNotEqual(statuses[(10.00, 84)], "PEAK_EXHAUSTED")  # +15.0%, RSI 84
+        self.assertNotEqual(statuses[(10.36, 90)], "PEAK_EXHAUSTED")  # +11.0%, RSI 90 (old 10% trigger)
+        self.assertNotEqual(statuses[(10.30, 90)], "PEAK_EXHAUSTED")  # +11.65%, RSI 90
+
     def test_fibonacci_bearish_pullback_uses_retracement_and_caps_at_hod(self):
         """Red/down sessions must emit Fib retracement resistance capped at HOD, never EXPANDING."""
         import pandas as pd
