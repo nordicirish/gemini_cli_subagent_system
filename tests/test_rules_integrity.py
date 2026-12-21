@@ -74,6 +74,36 @@ class TestRulesIntegrity(unittest.TestCase):
         self.assertEqual(ri.new_problems(before, after), ["ENH_404 is cited but defined nowhere in the rule files."])
         self.assertEqual(ri.new_problems(before, before), [])
 
+    def test_inline_threshold_must_match_system_thresholds(self):
+        core = CORE + "\n## System Thresholds\n- **Protective Exit Session Drop:**\n  - **Value:**\n    - **Normal:** -2.0\n    - **Stressed:** -1.0\n"
+        inline = REFERENCE.replace("See MANDATE_01.", "Threshold: PROTECTIVE_EXIT_SESSION_DROP (Dynamic: -2.0% Normal | {}% Stressed)")
+        self.assertEqual(ri.check_rules(_files(core=core, reference=inline.format("-1.0"))), [])
+        problems = ri.check_rules(_files(core=core, reference=inline.format("-1.5")))
+        self.assertEqual(problems, ["PROTECTIVE_EXIT_SESSION_DROP Stressed is -1.5% where it is restated inline, but System Thresholds says -1.0."])
+        stray_dot = REFERENCE.replace("See MANDATE_01.", "Threshold: PROTECTIVE_EXIT_SESSION_DROP (Dynamic: see . Stressed)")
+        self.assertEqual(ri.check_rules(_files(core=core, reference=stray_dot)), [])
+
+    def test_stub_summary_must_not_claim_more_than_its_target(self):
+        core = CORE.replace("\n\n## Execution", "\n- [MANDATE_40](rules_reference.md#mandate_40): THIRD\n\n## Execution")
+        third = '\n<a name="mandate_40"></a>\n## [MANDATE_40] THIRD\n- **Status:** ACTIVE\n- **Content:** Trim parabolic moves.\n'
+        stub = REFERENCE.replace(
+            "- **Status:** ACTIVE\n- **Content:** See MANDATE_01.",
+            "- **Status:** CONSOLIDATED -> See [#mandate_01](#mandate_01) (ENH_02 overrides of {} trims)",
+        ) + third
+        covered = stub.format("MANDATE_40").replace("Block entries below VWAP.", "Block entries below VWAP or a MANDATE_40 trim.")
+        self.assertEqual(ri.check_rules(_files(core=core, reference=covered)), [])
+        self.assertEqual(
+            ri.check_rules(_files(core=core, reference=stub.format("MANDATE_40"))),
+            ["ENH_02 says MANDATE_01 covers MANDATE_40, but MANDATE_01 does not mention it."],
+        )
+        prefix_only = stub.format("MANDATE_4").replace("Block entries below VWAP.", "Block entries below VWAP or a MANDATE_40 trim.")
+        prefix_only = prefix_only.replace("Trim parabolic moves.", "Trim parabolic moves.\n\n" + '<a name="mandate_4"></a>\n## [MANDATE_4] FOURTH\n- **Status:** ACTIVE\n- **Content:** Gate.\n')
+        core4 = core.replace("\n\n## Execution", "\n- [MANDATE_4](rules_reference.md#mandate_4): FOURTH\n\n## Execution")
+        self.assertEqual(
+            ri.check_rules(_files(core=core4, reference=prefix_only)),
+            ["ENH_02 says MANDATE_01 covers MANDATE_4, but MANDATE_01 does not mention it."],
+        )
+
     def test_crlf_files_are_handled(self):
         crlf = {k: v.replace("\n", "\r\n") for k, v in _files().items()}
         self.assertEqual(ri.check_rules(crlf), [])

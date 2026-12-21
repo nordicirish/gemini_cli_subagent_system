@@ -9,6 +9,10 @@ check_rules() returns plain-language problems (an empty list means the files are
   - every ENH_/MANDATE_ ID cited in either file is defined (anchor, gate **Id:** field, or migrated ID);
   - no two ACTIVE rules carry the same text;
   - every rule in rules_reference.md uses the `## [ID] Title` heading;
+  - a threshold restated inline ('NAME (Dynamic: ...)') matches its System Thresholds entry
+    (only that exact form, only thresholds whose System Thresholds label is in Title Case, and only
+    in the rule files: engine_instructions/ is not scanned);
+  - every rule ID a CONSOLIDATED / PROMOTED stub says its target covers is mentioned in that target;
   - the always-loaded core stays under its size limit.
 
 new_problems() returns only the problems an edit introduces, so a change is never blamed for older ones.
@@ -31,7 +35,9 @@ _ANCHOR_RE = re.compile(r'<a name="([^"]+)"></a>')
 _REGISTRY_RE = re.compile(r"^- \[([^\]]+)\]\((rules_reference\.md|rules\.md)?#([^)\s]+)\):", re.MULTILINE)
 _LINK_RE = re.compile(r"\]\(((?:rules_reference\.md|rules\.md)?)#([^)\s]+)\)")
 _CITED_ID_RE =re.compile(r"\b(?:ENH|MANDATE)_(?:FIN_)?\d+(?:_[A-Z](?![A-Za-z0-9]))?")
-_GATE_ID_RE = re.compile(r"\*\*Id:\*\*\s*`?([A-Z][A-Z0-9_]+)")
+_INLINE_THRESHOLD_RE = re.compile(r"\b([A-Z][A-Z0-9_]{3,}) \(Dynamic: ([^)]*)\)")
+_STUB_RE = re.compile(r"(?:CONSOLIDATED|PROMOTED_TO_MANDATE) -> See \[[^\]]*\]\((?:rules_reference\.md|rules\.md)?#([^)\s]+)\)(.*)")
+_GATE_ID_RE =re.compile(r"\*\*Id:\*\*\s*`?([A-Z][A-Z0-9_]+)")
 _MIGRATED_RE = re.compile(r"MIGRATED FROM ((?:ENH|MANDATE)_\d+)")
 _REFERENCE_HEADING_RE = re.compile(r"^## \[[^\]]+\] \S")
 _LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*[^*]+:\*\*)?\s*")
@@ -137,9 +143,65 @@ def check_rules(texts: Dict[str, str]) -> List[str]:
             first = _ANCHOR_RE.search(m.group(0)).group(1)
             problems.append(f"'{first}' in {REFERENCE_FILE} does not start with a '## [ID] Title' heading.")
 
+    problems.extend(_inline_threshold_problems(texts))
+    problems.extend(_stub_scope_problems(texts, index))
+
     size = len(core.encode("utf-8"))
     if size >= CORE_MAX_BYTES:
         problems.append(f"{CORE_FILE} is {size:,} bytes; the always-loaded core must stay under {CORE_MAX_BYTES:,}.")
+    return problems
+
+
+def _threshold_values(core: str, name: str) -> Dict[str, str]:
+    """Normal/Stressed (etc.) values of a System Thresholds entry such as '- **Protective Exit Session Drop:**'."""
+    label = name.replace("_", " ").title()
+    m = re.search(rf"^- \*\*{re.escape(label)}:\*\*\n((?:[ \t]+.*\n?)*)", core, re.MULTILINE)
+    if not m:
+        return {}
+    return {k.lower(): v for k, v in re.findall(r"^\s+- \*\*(\w+):\*\*\s*(-?[\d.]+)\s*$", m.group(1), re.MULTILINE)}
+
+
+def _inline_threshold_problems(texts: Dict[str, str]) -> List[str]:
+    """A threshold restated inline as 'NAME (Dynamic: -2.0% Normal | -1.0% Stressed)' must match System Thresholds."""
+    core = texts.get(CORE_FILE, "")
+    problems: List[str] = []
+    for text in texts.values():
+        for name, body in _INLINE_THRESHOLD_RE.findall(text):
+            master = _threshold_values(core, name)
+            if not master:
+                continue
+            for value, label in re.findall(r"(-?\d+(?:\.\d+)?)%?\s+(\w+)", body):
+                want = master.get(label.lower())
+                if want is not None and float(want) != float(value):
+                    problems.append(
+                        f"{name} {label} is {value}% where it is restated inline, but System Thresholds says {want}."
+                    )
+    return problems
+
+
+def _stub_scope_problems(texts: Dict[str, str], index: "_rl._Index") -> List[str]:
+    """Every rule ID a CONSOLIDATED / PROMOTED stub's summary names must also appear in the rule it points at."""
+    problems: List[str] = []
+    for own, text in texts.items():
+        for group in _anchor_groups(text):
+            if index.anchors.get(group[0], ("",))[0] != own:
+                continue
+            _, body = _rl._rule_text(index, group[0])
+            m = _STUB_RE.search(body)
+            if not m:
+                continue
+            target_anchor, summary = m.group(1), m.group(2)
+            if target_anchor not in index.anchors:
+                continue  # reported as a broken link above
+            _, target_body = _rl._rule_text(index, target_anchor)
+            own_ids = {c.upper() for c in group}
+            for token in sorted(set(_CITED_ID_RE.findall(summary))):
+                if token.upper() in own_ids or token.lower() == target_anchor:
+                    continue
+                if not re.search(rf"\b{re.escape(token)}(?![A-Za-z0-9_])", target_body):
+                    problems.append(
+                        f"{group[0].upper()} says {target_anchor.upper()} covers {token}, but {target_anchor.upper()} does not mention it."
+                    )
     return problems
 
 

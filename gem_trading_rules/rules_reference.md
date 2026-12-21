@@ -35,7 +35,7 @@
 
 <a name="mandate_04_b"></a>
 ## [MANDATE_04_B] Expansion of Drift Control
-- **Status:** CONSOLIDATED -> See [#mandate_41](#mandate_41) (OVERRIDE_PENALTY_LOCK: a user override of a MANDATE_38 / ENH_112 / parabolic liquidation in the final 30 minutes of RTH widens the Day-2 pre-market trailing stop by 2%).
+- **Status:** CONSOLIDATED -> See [#mandate_41](#mandate_41) (OVERRIDE_PENALTY_LOCK: a user override of a MANDATE_38 / MANDATE_40 / ENH_112 liquidation in the final 30 minutes of RTH widens the Day-2 pre-market trailing stop by 2%).
 
 <a name="mandate_05"></a>
 <a name="mandate_05_temporal_priority"></a>
@@ -413,7 +413,7 @@
 <a name="mandate_41"></a>
 ## [MANDATE_41] OVERRIDE_PENALTY_LOCK
 - **Status:** ACTIVE
-- **Directive:** OVERRIDE_PENALTY_LOCK - If a user manually overrides a recommended MANDATE_38 (Time-In-Overbought) or ENH_112 liquidation directive within the final 30 minutes of RTH, the system must automatically widen the Day-2 pre-market trailing stop calculation by 2% to absorb the mathematically guaranteed exhaustion gap-down without prematurely shaking out the core position.
+- **Directive:** OVERRIDE_PENALTY_LOCK - If a user manually overrides a recommended MANDATE_38 (Time-In-Overbought), MANDATE_40 (Absolute Parabolic Gravity) or ENH_112 liquidation directive within the final 30 minutes of RTH, the system must automatically widen the Day-2 pre-market trailing stop calculation by 2% to absorb the mathematically guaranteed exhaustion gap-down without prematurely shaking out the core position.
 - **Justification:** Forensic logs from 06-03 demonstrate severe portfolio vulnerability when automated defense algorithms are paused by user FOMO. Structural widening is required to absorb ensuing penalty volatility.
 
 <a name="mandate_42"></a>
@@ -482,7 +482,7 @@
 - **Status:** ACTIVE
 - **Rule ID:** MANDATE_53_OPPORTUNITY_COST_ALPHA_ROTATION
 - **Classification:** CAPITAL_ALLOCATION_MANDATE
-- **Content:** [MANDATE_53] OPPORTUNITY_COST_ALPHA_ROTATION - When active portfolio cash is zero (€0.00 EUR), the Council is strictly forbidden from sitting in passive stasis on lagging or sub-VWAP assets if a strategic watchlist asset clears a verified Tier-1 catalyst and exhibits Relative Strength > 4.0% with rVol > 1.50 in a LONG_GAMMA dealer posture. The Orchestrator must force a Pairwise Opportunity Cost Audit: if the projected risk-adjusted yield of the momentum leader exceeds the weakest portfolio asset by more than the GLOBAL_ALPHA_FRICTION_HURDLE (0.85%), an immediate capital rotation tranche (selling 25-50% of the laggard to fund the leader) must be emitted in the EXECUTION_PAYLOAD.
+- **Content:** [MANDATE_53] OPPORTUNITY_COST_ALPHA_ROTATION - When active portfolio cash is zero (€0.00 EUR), the Council is strictly forbidden from sitting in passive stasis on lagging or sub-VWAP assets if a strategic watchlist asset clears a verified Tier-1 catalyst and exhibits Relative Strength > 4.0% with rVol > 1.50 in a LONG_GAMMA dealer posture. The Orchestrator must force a Pairwise Opportunity Cost Audit: if the projected risk-adjusted yield of the momentum leader exceeds the weakest portfolio asset by more than the GLOBAL_ALPHA_FRICTION_HURDLE (live `us_round_trip_pct`; 0.85% is the Nordea level-4 figure), an immediate capital rotation tranche (selling 25-50% of the laggard to fund the leader) must be emitted in the EXECUTION_PAYLOAD.
 - **Justification:** Promoted from Lesson 19. Validated by 2026-09-24 session where Council remained trapped in 0% cash while META (+4.40%) and RKLB (+5.25%) expanded alpha uncaptured.
 - **Cross-Reference:** `terminal.md` (Pairwise Opportunity Cost Audit & Rotation Tranche), `rule_enforcer_engine.md` (Zero Cash Passive Stasis Veto), `bullish_gem.md` (Relative Strength & Tier-1 Catalyst Identification), `neutral_gem.md` (Weakest Portfolio Laggard Audit), `execution.md` (25-50% Rotation Tranche Sizing).
 
@@ -1517,7 +1517,7 @@
 ## [ENH_FIN_02] Alpha-Friction / Nordea ESA Protocol (friction gate of MANDATE_18; ENH_FIN_01 Fin Account Gate is in rules.md)
 - **Status:** ACTIVE
 - **Hurdle Rate:** system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE
-- **Instruction:** EUR-denominated Equity Savings Accounts incur a 0.3% per-leg FX conversion drag on US equities. All US-based deployments carry a mandatory +0.6% yield hurdle. Prioritize native European exchanges (e.g., HEL) to neutralize friction.
+- **Instruction:** EUR-denominated Equity Savings Accounts incur a 0.3% per-leg FX conversion drag on US equities. All US-based deployments must clear the full GLOBAL_ALPHA_FRICTION_HURDLE (live `us_round_trip_pct`; 0.85% is the Nordea level-4 figure), of which the 0.60% round-trip FX conversion is one part. Prioritize native European exchanges (e.g., HEL) to neutralize friction.
 - **Rationale:** Successfully preserved €3,420 EUR from structural bleeding in late-session US tech traps.
 - **Volatility Override:**
   - **Description:** Protective Exit Override — bypasses friction gate during active breakdowns or macro stress to prevent holding through avoidable losses.

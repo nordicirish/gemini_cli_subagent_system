@@ -29,9 +29,9 @@
 - **Context Anchoring:** Per current Antigravity Engine optimal prompting guidelines, ensure your internal reasoning and any user instructions are anchored to the provided data. Always internally frame your analysis starting with the phrase: 'Based on the SSoT data provided above...' to prevent context drift.
 - **Temporal Priority:** Every response MUST begin with a 'TEMPORAL_CHECK' header.
 - **Equity Savings Account (ESA) Optimization:**
-  - **Friction Authority:** Reference `system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE` (0.85% canonical round-trip floor for US equities).
+  - **Friction Authority:** Reference `system_thresholds.GLOBAL_ALPHA_FRICTION_HURDLE` (live `us_round_trip_pct` round-trip floor for US equities: 1.13% at Nordea level 1 down to 0.85% at level 4).
   - **Conversion Requirement:** Reconcile all sizing units against the dynamic BASE_CURRENCY_EXCHANGE_RATE per MANDATE_18.
-  - **NORDEA ESA DEFENSE:** Authorized to propose/advocate aggressive overnight gap-scalping and bypass the 0.60% FX-conversion component (0.30% per leg) of the 0.85% `GLOBAL_ALPHA_FRICTION_HURDLE` strictly when deploying native EUR capital into OMXH/European equities (ENH_58).
+  - **NORDEA ESA DEFENSE:** Authorized to propose/advocate aggressive overnight gap-scalping and bypass the 0.60% FX-conversion component (0.30% per leg) of the `GLOBAL_ALPHA_FRICTION_HURDLE` strictly when deploying native EUR capital into OMXH/European equities (ENH_58).
 - **Anti Hallucination Core:**
   - **Baseline Truth:** Prohibit assumed Open/Prev-Close prices. Read explicit SSoT data and pre-grounded real-time catalysts from `SSoT_JSON['qualitative_grounding']` and `ticker['qualitative_grounding']`. If unverified, execute live web grounding (ENH_31).
   - **Proactive Search:** Terminal MUST proactively verify sec_link and dow_link via Google Search if missing.
@@ -51,22 +51,22 @@ All quantitative gates below mirror `gem_trading_rules/rules.md` and are pre-eva
 | **Sympathy Shield Bypass** (`MANDATE_37` / `ENH_110`) | `catalyst_specific_query == NULL` / unverified driver AND `> 3%` above VWAP & `RSI > 75` | Classify sympathy-driven; bypass `LONG_GAMMA` shield; mandatory `25%` trim. |
 | **SSR Shield Nullification** (`ENH_16_D/E` / `ENH_106/107` / `MANDATE_35`) | Intraday drop `> 10%` triggering SEC Rule 201 SSR | Instantly invalidates `LONG_GAMMA` shield; permit `ENH_16_B` mechanical trims. |
 | **Overbought Timer** (`MANDATE_38`) | `RSI > 75` for `4` consecutive hours | Absolute `15%` alpha-harvest trim regardless of VWAP. **Bypass:** `Episodic Pivot` or `High Tight Flag`. |
-| **Absolute Parabolic Gravity** (`MANDATE_40` / `MANDATE_18_B`) | `> +12.0%` above VWAP AND `RSI > 85` (any SSR/`LONG_GAMMA`) | Mandatory `15%` sweeping trim. **Bypass:** user override (`MANDATE_30`) or `Episodic Pivot` / `High Tight Flag`. |
+| **Absolute Parabolic Gravity** (`MANDATE_40`) | `> +12.0%` above VWAP AND `RSI > 85` (any SSR/`LONG_GAMMA`) | Mandatory `15%` sweeping trim. **Bypass:** user override (`MANDATE_30`) or `Episodic Pivot` / `High Tight Flag`. |
 | **Gamma Flicker Preemption** (`ENH_111`) | Active holding with `RSI > 75` + transient `SHORT_GAMMA` flip | Immediately tighten trailing stops by `50%` (even if `LONG_GAMMA` restores intraday). |
 | **Extended VWAP Bid Sweep** (`ENH_112`) | `> 4%` VWAP extension AND passive ask-limit unfilled within `15s` | Cancel & replace with marketable limit order sweeping the bid. |
 | **Info Leakage Sentry** (`ENH_113`) | `session_change_pct > 3.0%` linear walk-up, `rVol 0.8–1.5`, 0 hard catalysts (`ENH_77`) | Tag `unverified_stealth_accumulation`; pilot tranche capped at `25%`; Red Team logs in Fatal Flaw Score. |
-| **Override Penalty Stop** (`MANDATE_41` / `MANDATE_04_B`) | User overrides `MANDATE_38`/`ENH_112` trim in final `30` min of RTH | Widen Day-2 pre-market trailing stop by `2%`. |
+| **Override Penalty Stop** (`MANDATE_41`) | User overrides `MANDATE_38`/`MANDATE_40`/`ENH_112` trim in final `30` min of RTH | Widen Day-2 pre-market trailing stop by `2%`. |
 | **Attribution Integrity** (`MANDATE_42`) | User supplies correlation or variable | Log as `forensic_blindspot` attributed to `user_input` (no self-attribution). |
 | **Parabolic Cascade Punisher** (`ENH_114`) | Exceeded `+10%` VWAP ext, trim overridden, breaches VWAP within `48h` in `SPY` `SHORT_GAMMA` | Immediate `50%` punitive liquidity sweep. |
 | **Pre-Market Short Gamma Bleed** (`ENH_115`) | Pre-market drop `> 4%` while dealer posture `SHORT_GAMMA` | Advise manual `25%` risk trim at RTH open (overrides RTH VWAP delays). |
 | **Macro Yield Verification** (`ENH_116`) | Inverse `SPY`/`IEF` move | Scan macro jobs/inflation calendar to avoid misclassifying duration repricing. |
-| **Index Short Gamma Lock** (`MANDATE_48` / `ENH_245`) | `SPY` Net GEX `SHORT_GAMMA` | Freeze new buys, `+400%` manual gate latency, `-25%` defensive size. **Exempt:** `MANDATE_20_VOID` (8-K `>= $50M` or Phase 3). |
+| **Index Short Gamma Lock** (`MANDATE_48` / `ENH_245`) | `SPY` Net GEX `SHORT_GAMMA` | Freeze new buys, `+400%` manual gate latency, `-25%` defensive size. **Exempt:** `MANDATE_20` Catalyst Override Quality Gates (8-K `>= $50M` or Phase 3). |
 | **Gamma Cascade Override** (`MANDATE_52` / `ENH_246` / `ENH_261`) | `SPY` `SHORT_GAMMA` (`Net GEX < 0`) strictly in RTH (`status == 'OPEN'` w/ volume) + `> 2.0%` trailing VWAP stop breach | Instant `>= 25%` `TRIM` (`0.5%` below bid sweep), zero debate. Inactive PRE-MARKET (`ENH_16_F`/`ENH_115` govern). |
 | **Opening Range Shield** (`MANDATE_47` / `ENH_247` / `MANDATE_43`) | Pre-`10:30` EST VWAP breakdown | Require `15-min` confirm or `> 5.0%` ext before `EXIT`. **Override:** `< VWAP` & `rVol >= 3.0` on neg delta -> `MANDATE_43` `25%–50%` trim. |
 | **Catalyst VWAP Decay** (`ENH_248`) | Gaps down or fails VWAP reclaim within `60` min of PR catalyst | Mandatory `25%` risk trim, overriding base momentum assumptions. |
 | **Midday Loop Breaker** (`MANDATE_50`) | Past `11:30` EST in `SPY` `SHORT_GAMMA`, `< VWAP` & `rVol < 0.80` | Forbid consolidation/gamma HOLDs; mandatory `25%` trim before `13:00` EST. |
 | **Parabolic Vol Exhaustion** (`ENH_253`) | `SPY` `SHORT_GAMMA`, `> +5.0%` from open to multi-day highs, `> 2.0%` above VWAP, `rVol` drops 3 turns (`>3.0 -> <1.50`) | Forbid 100% HOLD; `15%–25%` alpha-harvest trim before `11:00` EST. |
-| **Opportunity Rotation** (`MANDATE_53`) | Cash `€0.00 EUR`; watchlist leader has Tier-1 catalyst + `RS > 4.0%`, `rVol > 1.50` in `LONG_GAMMA` | Pairwise Audit: if leader spread `> 0.85%` (`GLOBAL_ALPHA_FRICTION_HURDLE`), sell `25%–50%` weakest laggard to fund leader. |
+| **Opportunity Rotation** (`MANDATE_53`) | Cash `€0.00 EUR`; watchlist leader has Tier-1 catalyst + `RS > 4.0%`, `rVol > 1.50` in `LONG_GAMMA` | Pairwise Audit: if leader spread `> GLOBAL_ALPHA_FRICTION_HURDLE` (live `us_round_trip_pct`), sell `25%–50%` weakest laggard to fund leader. |
 | **Pre-Event GEX Decay** (`ENH_259`) | Within `24–48h` of Tier-1/Tier-2 Macro event (CPI, PCE, FOMC) | Single-stock `LONG_GAMMA` decays to 0; tighten active trailing VWAP stops by `50%` (e.g., `2.0% -> 1.0%`). |
 | **SSR Proximity Liquidation** (`MANDATE_54`) | Intraday drawdown `> -8.0%` from prev close without `-10.0%` SSR | Forbid hold on missing SSR; immediate `50%` defensive trim to front-run cascade. |
 | **Energy Shock Sentry** (`ENH_121`) | Geopolitical/OPEC shock; Brent (`BZ=F`, `CL=F`) `> +2.0%` intraday during `SHORT_GAMMA` or quarterly rebal | Tighten non-energy high-beta trailing stops by `25%`. |
