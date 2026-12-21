@@ -504,7 +504,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
 - **Protective Exit Session Drop:**
   - **Value:**
     - **Normal:** -2.0
-    - **Stressed:** -1.5
+    - **Stressed:** -1.0
   - **Usage:** Intraday session drop % triggering Protective Exit Override (Stressed if shock_intensity > 5 or MACRO_SENTINEL == HOSTILE)
   - **Used By:**
     - ENH_FIN_02
