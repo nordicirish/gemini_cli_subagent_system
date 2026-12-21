@@ -86,6 +86,7 @@ Canonical rules live in `docs/agents/`; runtime metadata in `docs/agents/roles.j
 ## 8. Context Hygiene
 - Do not re-read this file or generated rules; they are already loaded.
 - Read `docs/governance/project-state.md` only for architecture/planning work, and `HANDOFF.md` when resuming a thread or switching models.
+- **CodeGraph (optional, read-only):** if `.codegraph/` exists, answer "how does X work" or "what would changing X break" with one call before searching: the `codegraph_explore` tool if you have it, otherwise `codegraph explore "<symbols or question>"` in the terminal. Skip it for small edits to known files; if it is missing or fails, search as usual. Never add it to `~/.gemini/config/mcp_config.json`: the Council's `agy` runs read that file.
 - Map large files (`python/fetch_stocks.py`, `python/web_server.py`, `static/app.js`, `static/styles.css`) with one search before reading targeted ranges; never re-read unchanged ranges.
 - Directive files stay under 23,500 bytes and `project-state.md` under 150 lines (enforced by `tests/test_agentic_governance.py`).
 
