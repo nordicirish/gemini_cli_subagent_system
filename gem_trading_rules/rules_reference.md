@@ -1480,7 +1480,7 @@
      - **Tranche 3 ($T_3$ / 2.618 Parabolic Blow-Off):** Runner liquidation directive at `t3_limit` (100% liquidation of remaining shares).
   5. **Daily Peak Exhaustion Triggers:** The Orchestrator MUST emit an immediate tactical trim directive in the `EXECUTION_PAYLOAD` prior to scheduled checkpoints if any of the following daily peak exhaustion conditions are met while price is $\ge T_1$:
      - **Volume Exhaustion:** Relative volume (rVol) decelerates across consecutive turns (e.g. dropping from $>3.0$ to $<1.50$) per ENH_253 / L-257.
-     - **VWAP Over-Extension:** Price extends $\ge +10.0\%$ to $+12.0\%$ above daily VWAP alongside RSI $> 80$ per MANDATE_40 / L-236.
+     - **VWAP Over-Extension:** Price extends $> +12.0\%$ above its intraday VWAP anchor alongside RSI $> 85$ per MANDATE_40 / L-236.
      - **Upper Wick Rejection:** Intraday price forms an upper rejection wick $> 0.5\%$ from a Fibonacci extension level.
   6. **Dual Telemetry Mandate:** For every holding printed in `### 📊 Active Telemetry & Suggested Sell Quantities`, the Orchestrator MUST report both downside trailing stops AND upside Fibonacci daily peak trims. Both are still calculated for every holding.
 - **Justification:** Eliminates subjective guesswork at daily peaks, aligns mathematical limit orders with institutional liquidity walls, and guarantees disciplined alpha extraction before algorithmic mean reversion.
