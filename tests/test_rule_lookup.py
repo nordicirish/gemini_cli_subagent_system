@@ -45,7 +45,7 @@ class TestLookupRuleOnRealFiles(unittest.TestCase):
         self.assertNotIn("<a name=", ref_rule.split("\n", 1)[1])
 
     def test_flexible_ids(self):
-        self.assertIn("MANDATE_01_GATEKEEPER", lookup_rule("mandate 1", base_dir=REPO))
+        self.assertIn("## [MANDATE_01] GATEKEEPER", lookup_rule("mandate 1", base_dir=REPO))
         self.assertIn("ENH_16_B", lookup_rule("enh-16-b", base_dir=REPO))
         self.assertIn("SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER", lookup_rule("L-251", base_dir=REPO))
         a3 = lookup_rule("A-3", base_dir=REPO)
@@ -54,9 +54,9 @@ class TestLookupRuleOnRealFiles(unittest.TestCase):
 
     def test_heading_anchored_rule_keeps_its_body(self):
         out = lookup_rule("ENH_79", base_dir=REPO)
-        self.assertIn("## Enh 79 Lesson Feedback Loop", out)
+        self.assertIn("## [ENH_79] Lesson Feedback Loop", out)
         self.assertIn("- **Id:** ENH_79", out)
-        self.assertNotIn("## Enh 80", out)
+        self.assertNotIn("## [ENH_80]", out)
 
     def test_registry_only_and_unknown_ids(self):
         self.assertIn("declare the active Antigravity Engine model tier", lookup_rule("MANDATE_07", base_dir=REPO))
