@@ -384,7 +384,7 @@ export function initPanels(app) {
   function drawRows() {
     const box = $("#wlRows");
     if (!box) return;
-    app.holdings?.drawList($("#holdRows"));
+    app.holdings?.drawList($("#holdRows"), quotes);
     const cur = app.active?.cfg.symbol;
     const row = (s, l) => {
       const q = quotes[s] || {};

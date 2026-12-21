@@ -73,6 +73,14 @@ class TestChartTerminal(unittest.TestCase):
             {"symbol": "BRK-B", "shares": Decimal("2"), "break_even_usd": None, "stop_usd": None},
         ])
 
+    def test_chart_holdings_endpoint_includes_the_watchlist(self):
+        with patch.object(web_server, "_load_live_analytics_context", return_value=()), \
+                patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value={"positions": []}), \
+                patch.object(web_server.ANALYTICS_ENGINE, "build_execution_plan", return_value={"trailing_stop_audit": []}), \
+                patch.object(web_server, "get_watch_list", return_value=["NVDA", "BRK-B", "NVDA"]):
+            res = web_server.get_chart_holdings()
+        self.assertEqual(json.loads(res.body), {"holdings": [], "watchlist": ["US:NVDA", "BRK-B"]})
+
     def test_terminal_alerts_join_the_alert_feed_once(self):
         monitor = web_server.ALERT_MONITOR.__class__(state_path=str(self.dir / "alerts.json"))
         log = [  # newest first, as the terminal stores it

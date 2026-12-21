@@ -1,4 +1,4 @@
-// "My holdings" above the watchlist, plus break-even and stop lines on the charts. Read-only: the
+// "My holdings" and "My watchlist" above the terminal's own lists, plus break-even and stop lines on the charts. Read-only: the
 // data comes from the GEM dashboard (lib/holdings.js) and is never saved with your layout.
 // "To dashboard" on a paper trade opens the dashboard's trade form filled in; you record it there.
 import { api, esc, fmtPct, fmtPrice, ticker } from "./api.js";
@@ -10,6 +10,8 @@ export class Holdings {
   constructor(app) {
     this.app = app;
     this.rows = [];
+    this.watchlist = [];
+    this.quotes = {};
   }
 
   start() {
@@ -23,30 +25,43 @@ export class Holdings {
 
   async refresh() {
     try {
-      this.rows = (await api.get("/api/holdings")).holdings;
+      const { holdings, watchlist = [] } = await api.get("/api/holdings");
+      this.rows = holdings;
+      // A stock you hold is already listed under "My holdings".
+      this.watchlist = watchlist.filter((s) => !holdings.some((h) => h.symbol === s));
     } catch {
       this.rows = [];
+      this.watchlist = [];
     }
     this.drawList(document.querySelector("#holdRows"));
     for (const pane of this.app.panes) this.drawLines(pane);
   }
 
   symbols() {
-    return this.rows.map((h) => h.symbol);
+    return [...this.rows.map((h) => h.symbol), ...this.watchlist];
   }
 
-  drawList(box) {
+  drawList(box, quotes = this.quotes) {
+    this.quotes = quotes;
     if (!box) return;
     const current = this.app.active?.cfg.symbol;
-    const row = (h) => {
+    const line = (symbol, tip, price, pct) =>
+      `<div class="wl-row ${symbol === current ? "current" : ""}" data-sym="${esc(symbol)}" title="${esc(tip)}"><span class="sym">${esc(ticker(symbol))}</span><span class="px">${fmtPrice(price)}</span><span class="chg ${pct == null ? "" : pct >= 0 ? "up" : "down"}">${fmtPct(pct)}</span></div>`;
+    const held = (h) => {
       const price = this.app.prices[h.symbol];
       const gain = price && h.breakEven ? (price / h.breakEven - 1) * 100 : null;
       const tip = `${h.shares} shares, break-even ${fmtPrice(h.breakEven)}, stop ${fmtPrice(h.stop)}`;
-      return `<div class="wl-row ${h.symbol === current ? "current" : ""}" data-sym="${esc(h.symbol)}" title="${esc(tip)}"><span class="sym">${esc(ticker(h.symbol))}</span><span class="px">${fmtPrice(price)}</span><span class="chg ${gain == null ? "" : gain >= 0 ? "up" : "down"}">${fmtPct(gain)}</span></div>`;
+      return line(h.symbol, tip, price, gain);
     };
-    box.innerHTML = this.rows.length
-      ? `<div class="wl-list-head" title="From the GEM dashboard. The percentage is your gain or loss against break-even.">My holdings <span class="muted">gain / loss</span></div>${this.rows.map(row).join("")}`
-      : "";
+    const watched = (symbol) => {
+      const q = this.quotes[symbol];
+      return line(symbol, "On your GEM dashboard watchlist", this.app.prices[symbol] ?? q?.price, q?.changePct);
+    };
+    const section = (title, note, tip, rows) =>
+      rows.length ? `<div class="wl-list-head" title="${tip}">${title} <span class="muted">${note}</span></div>${rows.join("")}` : "";
+    box.innerHTML =
+      section("My holdings", "gain / loss", "From the GEM dashboard. The percentage is your gain or loss against break-even.", this.rows.map(held)) +
+      section("My watchlist", "day change", "From the GEM dashboard. Edit it there. Stocks you hold are listed above.", this.watchlist.map(watched));
     box.onclick = (e) => {
       const sym = e.target.closest(".wl-row")?.dataset.sym;
       if (sym) this.app.setSymbol(sym);

@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: dashboard watchlist in Quant Terminal (`python/chart_terminal.py`, `python/web_server.py`, `quant-terminal/`)
+- The terminal's right-hand panel now has a **My watchlist** section below **My holdings**, with each stock's price and day change. Click a stock to chart it. Stocks you hold are listed only under holdings.
+- `GET /api/chart_holdings` also returns the watchlist. It stays read-only: edit the list in the dashboard, and the terminal picks up changes within 30 seconds.
+
 ### Council chat: read-only MCP server for quick lookups (`python/mcp_readonly_server.py`, `python/mcp_bridge.py`, `python/agent_framework.py`, `scripts/probe_agy_mcp.py`)
 - The main Council chat can now look up `lookup_rule`, `read_ssot`, `read_decision_log` and `search_trade_memory` directly while it answers. Every other tool still goes through the text `function_calls` route, and subagent, news, scout and alert runs keep the full MCP block.
 - agy starts a small relay that holds no data; it calls back to the running app over loopback with a random token that is valid for that one run. The app applies the usual role permissions, cancel checks and audit log, and only serves tools registered as plain READ.

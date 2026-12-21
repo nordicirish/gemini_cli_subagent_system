@@ -1,7 +1,7 @@
 """Starts the Quant Terminal (`quant-terminal/`) and returns its local address.
 
 The terminal is a separate Node app bound to this computer. It reads GET /api/chart_holdings to show
-your holdings on its charts and never writes back. Alerts that fire there are read from its log.
+your holdings and watchlist beside its charts and never writes back. Alerts that fire there are read from its log.
 """
 
 import json
@@ -25,6 +25,16 @@ _URL_RE = re.compile(r"http://localhost:\d{2,5}\b")
 _start_lock = threading.Lock()
 
 
+def _chart_symbol(ticker: str) -> str:
+    # "US:" keeps a stock ticker from being read as a coin or a futures contract.
+    return f"US:{ticker}" if re.fullmatch(r"[A-Z]{1,5}", ticker) else ticker
+
+
+def watchlist_for_charts(tickers: List[str]) -> List[str]:
+    """The dashboard's watchlist as chart symbols, in order and without repeats."""
+    return list(dict.fromkeys(_chart_symbol(t) for t in tickers))
+
+
 def holdings_for_charts(positions: List[Dict[str, Any]], stop_audit: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Shares, USD break-even (EUR cost at today's rate) and current stop per holding; None when unknown."""
     stops = {a["ticker"]: a.get("effective_stop_price") for a in stop_audit}
@@ -37,8 +47,7 @@ def holdings_for_charts(positions: List[Dict[str, Any]], stop_audit: List[Dict[s
         cost = (pos.get("valuation") or {}).get("cost_basis_usd")
         stop = stops.get(sym)
         rows.append({
-            # "US:" keeps a stock ticker from being read as a coin or a futures contract.
-            "symbol": f"US:{sym}" if re.fullmatch(r"[A-Z]{1,5}", sym) else sym,
+            "symbol": _chart_symbol(sym),
             "shares": shares,
             "break_even_usd": (Decimal(str(cost)) / shares).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if cost else None,
             "stop_usd": Decimal(str(stop)) if stop else None,

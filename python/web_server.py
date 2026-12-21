@@ -3227,11 +3227,14 @@ def get_macro_calendar_endpoint():
 
 @app.get("/api/chart_holdings")
 def get_chart_holdings():
-    """Read-only holdings, break-even and stop levels for the local Quant Terminal's charts."""
+    """Read-only holdings (with break-even and stop levels) and watchlist for the local Quant Terminal."""
     context = _load_live_analytics_context()
     positions = ANALYTICS_ENGINE.evaluate(*context)["positions"]
     stop_audit = ANALYTICS_ENGINE.build_execution_plan(*context)["trailing_stop_audit"]
-    return DecimalJSONResponse({"holdings": chart_terminal.holdings_for_charts(positions, stop_audit)})
+    return DecimalJSONResponse({
+        "holdings": chart_terminal.holdings_for_charts(positions, stop_audit),
+        "watchlist": chart_terminal.watchlist_for_charts(get_watch_list()),
+    })
 
 
 class NordeaLevel(BaseModel):

@@ -15,15 +15,34 @@ test('holdings come from the dashboard; unusable values are dropped', async () =
     { symbol: 'US:AAPL', shares: 3, break_even_usd: 100.5, stop_usd: null },
     { symbol: 'US:ZERO', shares: 0, break_even_usd: 1, stop_usd: 1 },
     { symbol: '<img>', shares: 1, break_even_usd: 1, stop_usd: 1 },
-  ] }));
-  assert.deepEqual(r, { available: true, holdings: [{ symbol: 'US:AAPL', shares: 3, breakEven: 100.5, stop: null }] });
+  ], watchlist: ['US:NVDA', '<img>'] }));
+  assert.deepEqual(r, { available: true, holdings: [{ symbol: 'US:AAPL', shares: 3, breakEven: 100.5, stop: null }], watchlist: ['US:NVDA'] });
+  assert.deepEqual((await from(200, '{"holdings":[]}')).watchlist, [], 'an older dashboard sends no watchlist');
 });
 
 test('no dashboard, or a broken reply, means no holdings', async () => {
-  const none = { available: false, holdings: [] };
+  const none = { available: false, holdings: [], watchlist: [] };
   assert.deepEqual(await from(500, ''), none);
   assert.deepEqual(await from(200, '{}'), none);
   assert.deepEqual(await holdings('http://127.0.0.1:1/'), none);
+});
+
+test('the dashboard watchlist is listed below holdings, without the stocks you hold', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    holdings: [{ symbol: 'US:AAPL', shares: 3, breakEven: 100, stop: 90 }],
+    watchlist: ['US:AAPL', 'US:NVDA', 'US:MU'],
+  })));
+  const box = {};
+  globalThis.document = { querySelector: () => box };
+  t.after(() => { delete globalThis.document; });
+  const h = new Holdings({ panes: [], prices: { 'US:AAPL': 110 } });
+  await h.refresh();
+  assert.deepEqual(h.symbols(), ['US:AAPL', 'US:NVDA', 'US:MU']);
+  h.drawList(box, { 'US:NVDA': { price: 50, changePct: -2 } });
+  const [held, watched] = box.innerHTML.split('My watchlist');
+  assert.match(held, /My holdings.*data-sym="US:AAPL".*\+10\.00%/);
+  assert.match(watched, /data-sym="US:NVDA".*50\.00.*class="chg down">-2\.00%.*data-sym="US:MU"/);
+  assert.doesNotMatch(watched, /US:AAPL/);
 });
 
 test('only live US paper trades can be sent to the dashboard form', () => {
