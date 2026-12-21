@@ -55,7 +55,7 @@ All quantitative gates below mirror `gem_trading_rules/rules.md` and are pre-eva
 | **Gamma Flicker Preemption** (`ENH_111`) | Active holding with `RSI > 75` + transient `SHORT_GAMMA` flip | Immediately tighten trailing stops by `50%` (even if `LONG_GAMMA` restores intraday). |
 | **Extended VWAP Bid Sweep** (`ENH_112`) | `> 4%` VWAP extension AND passive ask-limit unfilled within `15s` | Cancel & replace with marketable limit order sweeping the bid. |
 | **Info Leakage Sentry** (`ENH_113`) | `session_change_pct > 3.0%` linear walk-up, `rVol 0.8–1.5`, 0 hard catalysts (`ENH_77`) | Tag `unverified_stealth_accumulation`; pilot tranche capped at `25%`; Red Team logs in Fatal Flaw Score. |
-| **Override Penalty Stop** (`MANDATE_41`) | User overrides `MANDATE_38`/`MANDATE_40`/`ENH_112` trim in final `30` min of RTH | Widen Day-2 pre-market trailing stop by `2%`. |
+| **Override Penalty Stop** (`MANDATE_41`) | User overrides `MANDATE_38`/`MANDATE_40`/`ENH_112`/`ENH_253` trim in final `30` min of RTH (an earlier `ENH_253` trim still unreduced at `15:30` EST counts) | Widen Day-2 pre-market trailing stop by `2%`. |
 | **Attribution Integrity** (`MANDATE_42`) | User supplies correlation or variable | Log as `forensic_blindspot` attributed to `user_input` (no self-attribution). |
 | **Parabolic Cascade Punisher** (`ENH_114`) | Exceeded `+10%` VWAP ext, trim overridden, breaches VWAP within `48h` in `SPY` `SHORT_GAMMA` | Immediate `50%` punitive liquidity sweep. |
 | **Pre-Market Short Gamma Bleed** (`ENH_115`) | Pre-market drop `> 4%` while dealer posture `SHORT_GAMMA` | Advise manual `25%` risk trim at RTH open (overrides RTH VWAP delays). |

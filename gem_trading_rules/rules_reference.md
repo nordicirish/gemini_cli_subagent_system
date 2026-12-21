@@ -35,7 +35,7 @@
 
 <a name="mandate_04_b"></a>
 ## [MANDATE_04_B] Expansion of Drift Control
-- **Status:** CONSOLIDATED -> See [#mandate_41](#mandate_41) (OVERRIDE_PENALTY_LOCK: a user override of a MANDATE_38 / MANDATE_40 / ENH_112 liquidation in the final 30 minutes of RTH widens the Day-2 pre-market trailing stop by 2%).
+- **Status:** CONSOLIDATED -> See [#mandate_41](#mandate_41) (OVERRIDE_PENALTY_LOCK: originally, a user override of a MANDATE_38 / MANDATE_40 / ENH_112 liquidation in the final 30 minutes of RTH widened the Day-2 pre-market trailing stop by 2%).
 
 <a name="mandate_05"></a>
 <a name="mandate_05_temporal_priority"></a>
@@ -413,7 +413,7 @@
 <a name="mandate_41"></a>
 ## [MANDATE_41] OVERRIDE_PENALTY_LOCK
 - **Status:** ACTIVE
-- **Directive:** OVERRIDE_PENALTY_LOCK - If a user manually overrides a recommended MANDATE_38 (Time-In-Overbought), MANDATE_40 (Absolute Parabolic Gravity) or ENH_112 liquidation directive within the final 30 minutes of RTH, the system must automatically widen the Day-2 pre-market trailing stop calculation by 2% to absorb the mathematically guaranteed exhaustion gap-down without prematurely shaking out the core position.
+- **Directive:** OVERRIDE_PENALTY_LOCK - If a user manually overrides a recommended MANDATE_38 (Time-In-Overbought), MANDATE_40 (Absolute Parabolic Gravity), ENH_112 or ENH_253 (Parabolic Volume Exhaustion Harvest) liquidation directive within the final 30 minutes of RTH, the system must automatically widen the Day-2 pre-market trailing stop calculation by 2% to absorb the mathematically guaranteed exhaustion gap-down without prematurely shaking out the core position. An ENH_253 harvest trim that was overridden or left unexecuted earlier in the session counts as overridden in the final 30 minutes if the position is still held unreduced at 15:30 EST.
 - **Justification:** Forensic logs from 06-03 demonstrate severe portfolio vulnerability when automated defense algorithms are paused by user FOMO. Structural widening is required to absorb ensuing penalty volatility.
 
 <a name="mandate_42"></a>
