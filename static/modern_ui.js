@@ -2234,6 +2234,38 @@ const ModernChat = {
             card.appendChild(just);
         }
 
+        if (isRule && p.steward_review && typeof p.steward_review === 'object') {
+            const sr = p.steward_review;
+            const verdict = String(sr.verdict || 'UNAVAILABLE').toUpperCase();
+            const cls = String(sr.change_class || '').toUpperCase();
+            const tone = verdict === 'CLEAN' ? 'clean' : verdict === 'FINDINGS' ? 'findings' : 'unavailable';
+            const box = document.createElement('div');
+            box.className = `steward-review-box steward-${tone}`;
+            const head = document.createElement('div');
+            head.className = 'steward-review-head';
+            const classLabel = (cls === 'A' || cls === 'B') ? ` · Class ${cls}` : '';
+            const icon = verdict === 'CLEAN' ? '✓' : verdict === 'FINDINGS' ? '⚠' : 'ℹ';
+            head.textContent = `${icon} Rules Steward: ${verdict}${classLabel}`;
+            box.appendChild(head);
+            if (sr.summary) {
+                const sum = document.createElement('div');
+                sum.className = 'steward-review-summary';
+                sum.textContent = sr.summary;
+                box.appendChild(sum);
+            }
+            if (Array.isArray(sr.findings) && sr.findings.length > 0) {
+                const ul = document.createElement('ul');
+                ul.className = 'steward-review-findings';
+                sr.findings.forEach((item) => {
+                    const li = document.createElement('li');
+                    li.textContent = String(item);
+                    ul.appendChild(li);
+                });
+                box.appendChild(ul);
+            }
+            card.appendChild(box);
+        }
+
         const actions = document.createElement('div');
         actions.className = 'proposal-actions';
         const applyBtn = document.createElement('button');

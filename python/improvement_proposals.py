@@ -14,6 +14,7 @@ Proposals persist in context/improvement_proposals.json so they survive server r
 
 import datetime
 import itertools
+import json
 import os
 import re
 import threading
@@ -52,6 +53,11 @@ MAX_ROTATION_TUNE_PER_TURN = 2
 DEFAULT_STORE_PATH = os.path.join("context", "improvement_proposals.json")
 DEFAULT_RULES_PATH = os.path.join("gem_trading_rules", "rules.md")
 REWRITE_PROMPT_PATH = os.path.join("prompts", "rule_rewrite_prompt.txt")
+STEWARD_PROMPT_PATH = os.path.join("prompts", "rules_steward_audit_prompt.txt")
+MAX_STEWARD_CORE_CHARS = 45000
+MAX_STEWARD_FINDINGS = 5
+MAX_STEWARD_SUMMARY_CHARS = 400
+MAX_STEWARD_FINDING_CHARS = 300
 
 _RULE_ID_RE = re.compile(r"^(?:MANDATE|ENH|L)[-_ ]?[A-Z0-9_]+$|^[A-Z][A-Z0-9_\-]{2,40}$")
 _ROT_RECO_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s.*actionable recommendations?", re.IGNORECASE)
@@ -300,6 +306,114 @@ def draft_rewrites(items: List[Dict[str, Any]], generate: Callable[[str], str]) 
     return texts
 
 
+def _extract_json_object(raw: str) -> Optional[Dict[str, Any]]:
+    """Extracts the first valid JSON object from a model reply (tolerating markdown fences)."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)\n\s*```", text, re.IGNORECASE | re.DOTALL)
+    if fenced:
+        text = fenced.group(1).strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        pass
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(text[start:end + 1])
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _normalize_steward_review(raw: Any) -> Optional[Dict[str, Any]]:
+    """Validates and normalizes a single steward audit result dict."""
+    if not isinstance(raw, dict):
+        return None
+    verdict = str(raw.get("verdict") or "").strip().upper()
+    if verdict not in {"CLEAN", "FINDINGS", "UNAVAILABLE"}:
+        verdict = "FINDINGS" if raw.get("findings") else "CLEAN"
+    change_class = str(raw.get("change_class") or "").strip().upper()
+    if change_class not in {"A", "B"}:
+        change_class = "UNKNOWN"
+    summary = str(raw.get("summary") or "").strip()[:MAX_STEWARD_SUMMARY_CHARS]
+    raw_findings = raw.get("findings")
+    findings: List[str] = []
+    if isinstance(raw_findings, list):
+        for entry in raw_findings:
+            cleaned = str(entry or "").strip()
+            if cleaned:
+                findings.append(cleaned[:MAX_STEWARD_FINDING_CHARS])
+            if len(findings) >= MAX_STEWARD_FINDINGS:
+                break
+    if findings and verdict == "CLEAN":
+        verdict = "FINDINGS"
+    return {
+        "verdict": verdict,
+        "change_class": change_class,
+        "summary": summary,
+        "findings": findings,
+    }
+
+
+def audit_rule_proposals(
+    items: List[Dict[str, Any]],
+    rules_texts: Dict[str, str],
+    generate: Callable[[str], str],
+) -> List[Optional[Dict[str, Any]]]:
+    """Runs a read-only Rules Steward audit over proposed rule additions/rewrites in one batched call."""
+    if not items or not rules_texts:
+        return [None] * len(items)
+    core_rules = (rules_texts.get(CORE_RULES_FILE) or "").strip()
+    if not core_rules:
+        return [None] * len(items)
+    if len(core_rules) > MAX_STEWARD_CORE_CHARS:
+        core_rules = core_rules[:MAX_STEWARD_CORE_CHARS] + "\n...[truncated for prompt budget]"
+    with open(STEWARD_PROMPT_PATH, "r", encoding="utf-8") as f:
+        template = f.read()
+    blocks: List[str] = []
+    for n, item in enumerate(items, start=1):
+        parts = [
+            f'<item id="{n}" rule_id="{item.get("rule_id") or "NEW_RULE"}" action="{item.get("action") or "ADD"}">'
+        ]
+        if item.get("current_text"):
+            parts.append(f"<current_rule>\n{item['current_text']}\n</current_rule>")
+        if item.get("change"):
+            parts.append(f"<requested_change>\n{item['change']}\n</requested_change>")
+        parts.append(f"<proposed_rule>\n{item.get('text') or ''}\n</proposed_rule>")
+        if item.get("justification"):
+            parts.append(f"<justification>\n{item['justification']}\n</justification>")
+        parts.append("</item>")
+        blocks.append("\n".join(parts))
+
+    prompt = template.replace("{core_rules}", core_rules).replace("{items}", "\n".join(blocks))
+    reply = generate(prompt)
+    parsed = _extract_json_object(reply)
+    reviews_raw = parsed.get("reviews") if isinstance(parsed, dict) else None
+    by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(reviews_raw, list):
+        for entry in reviews_raw:
+            if not isinstance(entry, dict):
+                continue
+            item_id = str(entry.get("id") or "").strip()
+            normalized = _normalize_steward_review(entry)
+            if item_id and normalized is not None:
+                by_id[item_id] = normalized
+    if not by_id:
+        fallback = {
+            "verdict": "UNAVAILABLE",
+            "change_class": "UNKNOWN",
+            "summary": "Rules Steward audit could not be parsed; review manually before applying.",
+            "findings": [],
+        }
+        return [dict(fallback) for _ in items]
+    return [by_id.get(str(n)) for n in range(1, len(items) + 1)]
+
+
 def _append_to_section(text: str, heading: str, block: str) -> str:
     m = re.search(rf"^{re.escape(heading)}[ \t]*$", text, re.MULTILINE)
     if m is None:
@@ -431,6 +545,7 @@ class ImprovementProposalStore:
         turn_id: Optional[str] = None,
         current_text: Optional[str] = None,
         change: str = "",
+        steward_review: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Stages a new rule or, with current_text, the full replacement text of an existing one."""
         rec = self._base_record(KIND_RULE, text, source, turn_id, MAX_RULE_CHARS if current_text else MAX_TEXT_CHARS)
@@ -439,10 +554,19 @@ class ImprovementProposalStore:
         rec["rule_id"] = (str(rule_id or "NEW_RULE").strip().upper() or "NEW_RULE")[:48]
         rec["action"] = "MODIFY" if str(action or "").upper() == "MODIFY" else "ADD"
         rec["justification"] = str(justification or "").strip()[:MAX_TEXT_CHARS]
+        normalized_steward = _normalize_steward_review(steward_review) if steward_review is not None else None
+        if normalized_steward is not None:
+            rec["steward_review"] = normalized_steward
         return self._stage(rec)
 
-    def stage_rule_changes(self, proposals: List[Dict[str, str]], generate: Callable[[str], str], turn_id: Optional[str] = None) -> None:
-        """Stages one card per rule; generate (prompt -> reply) drafts the full new text of existing rules."""
+    def stage_rule_changes(
+        self,
+        proposals: List[Dict[str, str]],
+        generate: Callable[[str], str],
+        turn_id: Optional[str] = None,
+        steward_audit: Optional[Callable[[str], str]] = None,
+    ) -> None:
+        """Stages one card per rule; generate drafts rewrites and steward_audit checks contradictions/duplicates."""
         texts = self._read_rules()
         new_rules: List[Dict[str, str]] = []
         changed: Dict[Tuple[str, int], Dict[str, Any]] = {}
@@ -457,12 +581,41 @@ class ImprovementProposalStore:
             item["justification"] = f"{item['justification']} {prop['justification']}".strip()
         items = list(changed.values())
         drafts = draft_rewrites(items, generate) if items else []
-        for prop in new_rules:
-            self.stage_rule(prop["rule_id"], prop["text"], prop["action"], prop["justification"], turn_id=turn_id)
-        for item, text in zip(items, drafts):
+
+        audit_inputs: List[Dict[str, Any]] = [
+            {
+                "rule_id": prop["rule_id"],
+                "action": prop["action"],
+                "text": prop["text"],
+                "justification": prop["justification"],
+            }
+            for prop in new_rules
+        ] + [
+            {
+                "rule_id": item["rule_id"],
+                "action": "MODIFY",
+                "text": text,
+                "current_text": item["current_text"],
+                "change": item["change"],
+                "justification": item["justification"],
+            }
+            for item, text in zip(items, drafts)
+        ]
+        steward_reviews: List[Optional[Dict[str, Any]]] = (
+            audit_rule_proposals(audit_inputs, texts, steward_audit)
+            if steward_audit is not None and audit_inputs and texts
+            else [None] * len(audit_inputs)
+        )
+
+        for prop, review in zip(new_rules, steward_reviews[:len(new_rules)]):
+            self.stage_rule(
+                prop["rule_id"], prop["text"], prop["action"], prop["justification"],
+                turn_id=turn_id, steward_review=review,
+            )
+        for item, text, review in zip(items, drafts, steward_reviews[len(new_rules):]):
             self.stage_rule(
                 item["rule_id"], text, "MODIFY", item["justification"], turn_id=turn_id,
-                current_text=item["current_text"], change=item["change"],
+                current_text=item["current_text"], change=item["change"], steward_review=review,
             )
 
     def stage_target(self, ticker: str, scale: float, text: str) -> Dict[str, Any]:

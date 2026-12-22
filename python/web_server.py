@@ -3105,8 +3105,19 @@ def _stage_review_rule_proposals(
             framework.log(f"[System Warning] Rule rewrite failed: {redact_secrets(str(e))}")
             return ""
 
+    def steward_audit(prompt: str) -> str:
+        framework.log("[System] Review Log: running Rules Steward integration audit...")
+        try:
+            reply = framework.generate_response_with_fallback(prompt, "", "PRO", timeout=180)
+            return getattr(reply, "text", "") or ""
+        except Exception as e:
+            if "cancelled" in str(e).lower():
+                raise
+            framework.log(f"[System Warning] Rules Steward audit failed: {redact_secrets(str(e))}")
+            return ""
+
     try:
-        IMPROVEMENT_STORE.stage_rule_changes(parsed, draft, turn_id=turn_id)
+        IMPROVEMENT_STORE.stage_rule_changes(parsed, draft, turn_id=turn_id, steward_audit=steward_audit)
         framework.log(f"[System] Review Log staged {len(parsed)} rule proposal(s) for owner approval.")
     except Exception as e:
         if "cancelled" in str(e).lower():

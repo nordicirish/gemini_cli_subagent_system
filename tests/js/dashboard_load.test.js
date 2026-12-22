@@ -1045,6 +1045,28 @@ async function main() {
         assert(card.textContent.includes('Requested change: MODIFY: wait 9'));
     });
 
+    check('Rules Steward review renders verdict, class badge, and XSS-safe findings on rule cards', () => {
+        const card = window.chatUI._buildImprovementCard({
+            id: 'imp-steward',
+            kind: 'rule',
+            rule_id: 'ENH_259',
+            action: 'ADD',
+            text: 'Halve size before PCE.',
+            steward_review: {
+                verdict: 'FINDINGS',
+                change_class: 'B',
+                summary: 'Overlaps ENH_47.',
+                findings: ['Near-duplicate of ENH_47 <img src=x onerror=alert(1)>'],
+            },
+        });
+        const box = card.querySelector('.steward-review-box.steward-findings');
+        assert(box, 'expected steward-review-box with steward-findings class');
+        assert(box.textContent.includes('Rules Steward: FINDINGS · Class B'));
+        assert(box.textContent.includes('Overlaps ENH_47.'));
+        assert(box.textContent.includes('Near-duplicate of ENH_47 <img src=x onerror=alert(1)>'));
+        assert.strictEqual(box.querySelector('img'), null, 'steward findings must render via textContent');
+    });
+
     const sendWithReply = async (status, body) => {
         window.fetch = async (url, opts = {}) => (String(url) === '/api/chat'
             ? { ok: status < 400, status, json: async () => body }

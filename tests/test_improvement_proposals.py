@@ -119,6 +119,60 @@ class TestImprovementStore(unittest.TestCase):
                         self.store.apply(card["id"], edited_text=text)
         self.assertEqual(self.written, [])
 
+    def test_stage_rule_changes_runs_rules_steward_audit_on_new_and_modified_rules(self):
+        with open(self.rules_path, "w", encoding="utf-8") as f:
+            f.write(self.CORE)
+        with open(os.path.join(self.tmp.name, "rules_reference.md"), "w", encoding="utf-8") as f:
+            f.write(self.REFERENCE)
+        new_m48 = "### [MANDATE_48] LOCK\n- **Content:** Wait 9 minutes.\n- **Cap:** 25%"
+        steward_prompts = []
+        steward_reply = (
+            '```json\n'
+            '{"reviews": ['
+            '{"id": "1", "verdict": "FINDINGS", "change_class": "B", '
+            '"summary": "Near-duplicate of existing ENH_47 shield.", '
+            '"findings": ["Overlaps ENH_47; consider modifying ENH_47 instead."]}, '
+            '{"id": "2", "verdict": "CLEAN", "change_class": "B", '
+            '"summary": "No contradictions with active rules.", "findings": []}'
+            ']}\n```'
+        )
+        proposals = [
+            {"rule_id": "NEW_RULE", "text": "Halve size before PCE.", "action": "ADD", "justification": "Row 3"},
+            {"rule_id": "MANDATE_48", "text": "Wait 9 minutes.", "action": "MODIFY", "justification": "Row 4"},
+        ]
+        self.store.stage_rule_changes(
+            proposals,
+            lambda prompt: f'<rule id="1">\n{new_m48}\n</rule>',
+            turn_id="t-steward",
+            steward_audit=lambda prompt: steward_prompts.append(prompt) or steward_reply,
+        )
+        self.assertEqual(len(steward_prompts), 1)
+        self.assertIn("MANDATE_48", steward_prompts[0])
+        self.assertIn("Halve size before PCE.", steward_prompts[0])
+        cards = self.store.list(turn_id="t-steward")
+        self.assertEqual(len(cards), 2)
+        by_id = {c["rule_id"]: c for c in cards}
+        self.assertEqual(by_id["NEW_RULE"]["steward_review"]["verdict"], "FINDINGS")
+        self.assertEqual(by_id["NEW_RULE"]["steward_review"]["change_class"], "B")
+        self.assertEqual(len(by_id["NEW_RULE"]["steward_review"]["findings"]), 1)
+        self.assertEqual(by_id["MANDATE_48"]["steward_review"]["verdict"], "CLEAN")
+        self.assertEqual(by_id["MANDATE_48"]["steward_review"]["findings"], [])
+
+    def test_stage_rule_changes_handles_unparseable_steward_reply_gracefully(self):
+        with open(self.rules_path, "w", encoding="utf-8") as f:
+            f.write(self.CORE)
+        proposals = [{"rule_id": "NEW_RULE", "text": "Tighten stop.", "action": "ADD", "justification": "Row 1"}]
+        self.store.stage_rule_changes(
+            proposals,
+            lambda _p: "",
+            turn_id="t-steward-bad",
+            steward_audit=lambda _p: "not valid json",
+        )
+        cards = self.store.list(turn_id="t-steward-bad")
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["steward_review"]["verdict"], "UNAVAILABLE")
+        self.assertEqual(cards[0]["steward_review"]["findings"], [])
+
     def test_apply_is_refused_when_the_change_would_break_the_rule_files(self):
         cards, _ = self._stage_changes('<rule id="1">\n### [MANDATE_48] LOCK\n- new\n</rule>', ("MANDATE_48", "x"))
         broken = "### [MANDATE_48] LOCK\n- **Content:** Wait 5 minutes per ENH_999.\n- **Cap:** 25%"
@@ -260,6 +314,35 @@ class TestImprovementEndpoints(unittest.TestCase):
         staged = body["improvement_proposals"][0]
         self.assertEqual((staged["kind"], staged["rule_id"], staged["turn_id"]), ("rule", "ENH_259", "turn-imp-1"))
         self.assertIsNone(self.store.current_turn_id)
+
+    def test_review_endpoint_invokes_rules_steward_when_rules_file_exists(self):
+        class Svc:
+            def get_decision_log(self):
+                return []
+
+            def get_trade_lessons(self):
+                return []
+
+        with open(os.path.join(self.tmp.name, "rules.md"), "w", encoding="utf-8") as f:
+            f.write("# Core\n\n## Mandate Registry\n- [ENH_47](#enh_47): Shield\n")
+
+        class FakeReply:
+            text = (
+                '{"reviews": [{"id": "1", "verdict": "FINDINGS", "change_class": "B", '
+                '"summary": "Overlaps ENH_47.", "findings": ["Near-duplicate of ENH_47."]}]}'
+            )
+
+        reply = "### 🎯 Actionable Recommendations\n- [RULE_PROPOSAL] ENH_259 — ADD: Halve size before PCE. Justification: row 3."
+        with patch.object(self.ws, "get_persistence_service", return_value=Svc()), \
+                patch.object(self.ws, "review_log_engine", return_value=reply), \
+                patch.object(self.ws.framework, "generate_response_with_fallback", return_value=FakeReply()) as mock_gen:
+            body = self.client.post("/api/review", json={"message": "Review Log", "turn_id": "turn-steward-1"}).json()
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(mock_gen.call_count, 1)
+        staged = body["improvement_proposals"][0]
+        self.assertEqual(staged["steward_review"]["verdict"], "FINDINGS")
+        self.assertEqual(staged["steward_review"]["change_class"], "B")
+        self.assertEqual(staged["steward_review"]["findings"], ["Near-duplicate of ENH_47."])
 
 
 class TestDecisionLogBackfill(unittest.TestCase):
