@@ -863,7 +863,15 @@ def _process_execution_payload(json_text: str, turn_id: str) -> Dict[str, Any]:
         framework.log(f"[System Warning] Skipping SSoT proposal for halted payload: {halt_reason}")
         return {"state": "skipped", "reason": halt_reason}
     try:
-        outcome = PROPOSAL_STORE.submit(json_text, source_role="Terminal Orchestrator", turn_id=turn_id)
+        from tool_registry import TRUSTED_SYSTEM_ROLES, execution_role_context, get_active_caller_role
+    except ImportError:
+        from python.tool_registry import TRUSTED_SYSTEM_ROLES, execution_role_context, get_active_caller_role
+    try:
+        if get_active_caller_role() in TRUSTED_SYSTEM_ROLES:
+            with execution_role_context("Terminal Orchestrator"):
+                outcome = PROPOSAL_STORE.submit(json_text, source_role="Terminal Orchestrator", turn_id=turn_id)
+        else:
+            outcome = PROPOSAL_STORE.submit(json_text, source_role="Terminal Orchestrator", turn_id=turn_id)
     except Exception as pe:
         reason = redact_secrets(str(pe))
         framework.log(f"[System Error] EXECUTION_PAYLOAD rejected: {reason}")

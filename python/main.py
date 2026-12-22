@@ -181,6 +181,10 @@ def main():
 def _review_pending_proposals():
     """Asks the owner to apply or discard portfolio changes the agents proposed this turn."""
     from portfolio_proposals import PROPOSAL_STORE
+    try:
+        from tool_registry import TRUSTED_SYSTEM_ROLES, execution_role_context, get_active_caller_role
+    except ImportError:
+        from python.tool_registry import TRUSTED_SYSTEM_ROLES, execution_role_context, get_active_caller_role
 
     for proposal in PROPOSAL_STORE.list(status="pending"):
         print(f"\n[Proposal {proposal['proposal_id']}] from {proposal['source']}:")
@@ -194,7 +198,11 @@ def _review_pending_proposals():
         answer = input("Apply this portfolio change? [y/N] > ").strip().lower()
         try:
             if answer in ("y", "yes"):
-                PROPOSAL_STORE.apply(proposal["proposal_id"], approver_role="Owner")
+                if get_active_caller_role() in TRUSTED_SYSTEM_ROLES:
+                    with execution_role_context("Owner"):
+                        PROPOSAL_STORE.apply(proposal["proposal_id"], approver_role="Owner")
+                else:
+                    PROPOSAL_STORE.apply(proposal["proposal_id"], approver_role="Owner")
                 print("   Applied.")
             else:
                 PROPOSAL_STORE.discard(proposal["proposal_id"])

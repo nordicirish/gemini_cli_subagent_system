@@ -382,6 +382,151 @@ class TestChatEndpointStagesPayload(unittest.TestCase):
         for scope in (applied_payload, applied_payload.get("EXECUTION_PAYLOAD", {}), applied_payload.get("mutable_state", {})):
             self.assertNotIn("trade_lessons", scope)
 
+    def test_http_chat_no_changes_payload_records_under_real_sqlite_adapter(self):
+        import json
+        import tempfile
+        import fetch_stocks
+        import web_server
+        from fastapi.testclient import TestClient
+        from persistence import PersistenceService, SqlitePersistenceAdapter
+        from python.database.manager import DatabaseManager, PRIMARY_FINANCIAL_PROFILE
+        from python.database.schema import SchemaMigrator
+
+        tmp = tempfile.TemporaryDirectory()
+        adapter = None
+        orig = fetch_stocks.get_global_state_snapshot()
+        try:
+            ssot_path = os.path.join(tmp.name, "ssot.json")
+            db_path = os.path.join(tmp.name, "gem.db")
+            with open(ssot_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "mutable_state": {
+                            "portfolio_snapshot": [{"ticker": "UMAC", "shares": "1481", "wac": "12.6"}],
+                            "unallocated_cash_eur": "0.00",
+                            "unallocated_cash_usd": "0.00",
+                            "watched_tickers": [],
+                        }
+                    },
+                    f,
+                )
+
+            mgr = DatabaseManager(db_path, profile=PRIMARY_FINANCIAL_PROFILE)
+            with mgr.connection() as conn:
+                SchemaMigrator.initialize_core_schema(conn)
+            adapter = SqlitePersistenceAdapter(mgr, base_ssot_path=ssot_path)
+            real_service = PersistenceService(adapter)
+            with execution_role_context("Owner"):
+                real_service.save_portfolio_basket(
+                    portfolio=[{"ticker": "UMAC", "shares": Decimal("1481"), "wac": Decimal("12.6")}],
+                    unallocated_cash_eur=Decimal("0.00"),
+                    unallocated_cash_usd=Decimal("0.00"),
+                )
+
+            fetch_stocks.publish_global_state_snapshot(
+                {"financial_state_valid": True, "local_storage_state": {}, "tickers": []}
+            )
+            client = TestClient(web_server.app, headers=_gem_session_headers())
+            reply = (
+                "Hold UMAC.\n"
+                "```json\n"
+                '{"EXECUTION_PAYLOAD": {"portfolio_snapshot": '
+                '[{"ticker": "UMAC", "shares": 1481, "wac": 12.6, "action": "HOLD"}]}}\n'
+                "```"
+            )
+            with (
+                patch.object(web_server.PROPOSAL_STORE, "_service_factory", lambda: real_service),
+                patch.object(web_server, "get_persistence_service", return_value=real_service),
+                patch.object(web_server, "get_chart_parts", return_value=([], [])),
+                patch.object(web_server, "extract_hold_tickers_from_chat", return_value=[]),
+                patch.object(web_server, "extract_triggers_from_chat", return_value=[]),
+                patch.object(
+                    web_server,
+                    "ALERT_MONITOR",
+                    reconcile_council_hold=lambda *a, **kw: {},
+                    upsert_rules=lambda *a, **kw: {},
+                ),
+                patch(
+                    "tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session",
+                    return_value={"status": "completed", "response": reply, "turn_count": 2},
+                ),
+            ):
+                http_res = client.post("/api/chat", json={"message": "Review UMAC", "turn_id": "turn-nc-sqlite-1"})
+
+            self.assertEqual(http_res.status_code, 200, http_res.text)
+            body = http_res.json()
+            self.assertEqual(body["status"], "success", body)
+            self.assertNotIn("Portfolio payload rejected", body["response"])
+            self.assertIn("Council payload recorded. No portfolio or cash changes proposed.", body["response"])
+            self.assertEqual(body["proposals"], [])
+            basket = real_service.get_portfolio_basket()
+            self.assertEqual(len(basket["portfolio"]), 1)
+            self.assertEqual(basket["portfolio"][0]["ticker"], "UMAC")
+            self.assertEqual(Decimal(str(basket["portfolio"][0]["shares"])), Decimal("1481"))
+            decisions = real_service.get_decision_log()
+            self.assertGreaterEqual(len(decisions), 1)
+        finally:
+            fetch_stocks.publish_global_state_snapshot(orig)
+            if adapter is not None:
+                adapter.close()
+            tmp.cleanup()
+
+    def test_process_execution_payload_rejects_spoof_from_non_trusted_role(self):
+        import json
+        import tempfile
+        import web_server
+        from persistence import PersistenceService, SqlitePersistenceAdapter
+        from python.database.manager import DatabaseManager, PRIMARY_FINANCIAL_PROFILE
+        from python.database.schema import SchemaMigrator
+
+        tmp = tempfile.TemporaryDirectory()
+        adapter = None
+        try:
+            ssot_path = os.path.join(tmp.name, "ssot.json")
+            db_path = os.path.join(tmp.name, "gem.db")
+            with open(ssot_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "mutable_state": {
+                            "portfolio_snapshot": [{"ticker": "UMAC", "shares": "1481", "wac": "12.6"}],
+                            "unallocated_cash_eur": "0.00",
+                            "unallocated_cash_usd": "0.00",
+                            "watched_tickers": [],
+                        }
+                    },
+                    f,
+                )
+
+            mgr = DatabaseManager(db_path, profile=PRIMARY_FINANCIAL_PROFILE)
+            with mgr.connection() as conn:
+                SchemaMigrator.initialize_core_schema(conn)
+            adapter = SqlitePersistenceAdapter(mgr, base_ssot_path=ssot_path)
+            real_service = PersistenceService(adapter)
+            with execution_role_context("Owner"):
+                real_service.save_portfolio_basket(
+                    portfolio=[{"ticker": "UMAC", "shares": Decimal("1481"), "wac": Decimal("12.6")}],
+                    unallocated_cash_eur=Decimal("0.00"),
+                    unallocated_cash_usd=Decimal("0.00"),
+                )
+
+            payload_json = json.dumps(
+                {
+                    "EXECUTION_PAYLOAD": {
+                        "portfolio_snapshot": [{"ticker": "UMAC", "shares": 1481, "wac": 12.6, "action": "HOLD"}]
+                    }
+                }
+            )
+            with patch.object(web_server.PROPOSAL_STORE, "_service_factory", lambda: real_service):
+                with execution_role_context("Context Engine"):
+                    result = web_server._process_execution_payload(payload_json, "turn-spoof-1")
+
+            self.assertEqual(result["state"], "failed")
+            self.assertIn("cannot spoof actor role", result["reason"])
+        finally:
+            if adapter is not None:
+                adapter.close()
+            tmp.cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()
