@@ -111,6 +111,22 @@ class TestInvestmentRegression(unittest.TestCase):
             self.assertGreater(res["daily_peak_target"], high)
         self.assertEqual(statuses, ["EXPANDING", "PEAK_EXHAUSTED"])
 
+    def test_avg_dollar_volume_5d_uses_completed_sessions_only(self):
+        import pandas as pd
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+
+        today = pd.Timestamp(_dt.now(ZoneInfo("America/New_York")).date())
+        days = pd.DatetimeIndex([today - pd.Timedelta(days=n) for n in range(6, 0, -1)] + [today])
+        df = pd.DataFrame({"Close": [10.0, 10.0, 10.0, 10.0, 10.0, 20.0, 999.0],
+                           "Volume": [100_000] * 6 + [9_999_999]}, index=days)
+        # The last 5 completed sessions: 4 x $1.0M and 1 x $2.0M -> $1.2M; today's bar is ignored.
+        self.assertEqual(fetch_stocks.calculate_avg_dollar_volume_5d("X", hist=df), 1_200_000.0)
+        self.assertIsNone(fetch_stocks.calculate_avg_dollar_volume_5d("X", hist=df.iloc[-4:]))
+        zero = df.copy()
+        zero.iloc[2, zero.columns.get_loc("Volume")] = 0
+        self.assertIsNone(fetch_stocks.calculate_avg_dollar_volume_5d("X", hist=zero))
+
     def test_vwap_over_extension_exhaustion_follows_mandate_40(self):
         """ENH_255 VWAP over-extension = MANDATE_40: > +12.0% above intraday VWAP with RSI > 85."""
         from unittest.mock import patch

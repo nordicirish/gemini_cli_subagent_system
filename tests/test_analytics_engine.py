@@ -358,9 +358,23 @@ class TestDeterministicMandatesAndTrackers(unittest.TestCase):
             engine = AnalyticsEngine()
             for i, rvol in enumerate((start, 2.0, 1.2)):
                 engine.record_tick([_tick("UMAC", 10.0, rvol=rvol)], "OPEN", ny_dt=t0 + timedelta(minutes=5 * i))
-            flags[start] = engine._get_tracker_snapshot("UMAC")["rvol_decelerating_3x"]
-        self.assertFalse(flags[2.8])  # rule: from > 3.0 to < 1.50
-        self.assertTrue(flags[3.4])
+            flags[start] = engine._get_tracker_snapshot("UMAC")
+        self.assertFalse(flags[2.8]["rvol_decelerating_3x"])  # rule: from > 3.0 to < 1.50
+        self.assertTrue(flags[3.4]["rvol_decelerating_3x"])
+        # ENH_258 has its own tracker: two consecutive contractions, no starting level
+        self.assertTrue(flags[2.8]["rvol_contracting_2x"])
+        self.assertTrue(flags[3.4]["rvol_contracting_2x"])
+
+    def test_enh_258_contraction_needs_two_consecutive_drops(self):
+        t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)
+        flags = {}
+        for reads in ((1.4, 1.2, 1.3), (1.4, 1.3, 1.2)):
+            engine = AnalyticsEngine()
+            for i, rvol in enumerate(reads):
+                engine.record_tick([_tick("UMAC", 10.0, rvol=rvol)], "OPEN", ny_dt=t0 + timedelta(minutes=5 * i))
+            flags[reads] = engine._get_tracker_snapshot("UMAC")["rvol_contracting_2x"]
+        self.assertFalse(flags[(1.4, 1.2, 1.3)])
+        self.assertTrue(flags[(1.4, 1.3, 1.2)])
 
     def test_enh_258_requires_genuine_double_top_pullback_and_separation(self):
         t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)

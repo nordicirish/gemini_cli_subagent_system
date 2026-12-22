@@ -79,7 +79,7 @@ class TestPeakPredictor(unittest.TestCase):
         pred_hot = predict_daily_peak(
             "UMAC",
             live_row=sell_row,
-            tracker={"rvol_decelerating_3x": True},
+            tracker={"rvol_contracting_2x": True},
             bars_df=df,
             ny_dt=datetime(2026, 11, 25, 10, 5, tzinfo=NY_TZ),
             cache_path=None,

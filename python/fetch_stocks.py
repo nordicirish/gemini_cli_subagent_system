@@ -6571,6 +6571,26 @@ def coordinate_heavy_market_data_cycle(
     }
 
 
+def calculate_avg_dollar_volume_5d(symbol, hist=None):
+    """Average daily dollar volume (Close x Volume) over the last 5 completed sessions, for the
+    Liquidity Gate (rules.md > LIQUIDITY_REQUIREMENTS.min_dollar_volume_5d). None when unknown."""
+    if hist is None:
+        hist = cache.history.get(symbol)
+    if hist is None or hist.empty or 'Close' not in hist.columns or 'Volume' not in hist.columns:
+        return None
+    completed = hist
+    if isinstance(hist.index, pd.DatetimeIndex):  # drop today's still-forming bar
+        today = pd.Timestamp(datetime.now(ZoneInfo("America/New_York")).date())
+        completed = hist[hist.index.normalize().tz_localize(None) < today]
+    tail = completed[['Close', 'Volume']].apply(pd.to_numeric, errors='coerce').dropna().tail(5)
+    if len(tail) < 5:
+        return None
+    dollar = tail['Close'] * tail['Volume']
+    if (dollar <= 0).any():
+        return None
+    return round(float(dollar.mean()), 2)
+
+
 def calculate_rvol(symbol):
     hist = cache.history.get(symbol)
     if hist is None:
@@ -7620,6 +7640,7 @@ def run_daemon():
                         "overnight_return_percent": 0.0,
                         "volume": 0,
                         "rvol": 1.0,
+                        "avg_dollar_volume_5d": None,
                         "pre_market_volume": "UNAVAILABLE",
                         "after_hours_volume": "UNAVAILABLE",
                         "atr_percent": 0.0,
@@ -7842,6 +7863,7 @@ def run_daemon():
                     # Volume
                     "volume": int(vol),
                     "rvol": float(calculate_rvol(sym)),
+                    "avg_dollar_volume_5d": calculate_avg_dollar_volume_5d(sym),
                     "pre_market_volume": int(cache.pre_market_volume.get(sym, 0)) or "UNAVAILABLE",
                     "after_hours_volume": int(cache.after_hours_volume.get(sym, 0)) or "UNAVAILABLE",
 

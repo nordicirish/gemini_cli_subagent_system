@@ -636,6 +636,7 @@ class AnalyticsEngine:
                         "rsi_overbought_minutes": 0.0,
                         "rvol_window": [],
                         "rvol_decelerating_3x": False,
+                        "rvol_contracting_2x": False,
                         "dt_peak_price": None,
                         "dt_peak_ts": None,
                         "dt_valley_price": None,
@@ -678,6 +679,8 @@ class AnalyticsEngine:
                         st["rvol_decelerating_3x"] = True
                     else:
                         st["rvol_decelerating_3x"] = False
+                    # ENH_258: rVol contracts across two consecutive turns (no starting level)
+                    st["rvol_contracting_2x"] = len(win) == 3 and win[0] > win[1] > win[2]
 
                 # ENH_258: Genuine double-top state machine (Peak 1 -> >=1.5% pullback -> Peak 2 after >=15m)
                 price = _safe_float(row.get("price"))
@@ -726,6 +729,7 @@ class AnalyticsEngine:
                 "gamma_flicker_overbought": bool(st.get("gamma_flicker_overbought", False)),
                 "rsi_overbought_minutes": round(float(st.get("rsi_overbought_minutes", 0.0)), 1),
                 "rvol_decelerating_3x": bool(st.get("rvol_decelerating_3x", False)),
+                "rvol_contracting_2x": bool(st.get("rvol_contracting_2x", False)),
                 "double_top_retest": bool(st.get("double_top_retest", False)),
                 "dt_peak_price": st.get("dt_peak_price"),
                 "dt_valley_price": st.get("dt_valley_price"),
@@ -876,7 +880,7 @@ class AnalyticsEngine:
                     "detail": f"Midday sub-VWAP ({dist_vwap:.2f}%) with contracting volume (rVol {rvol:.2f}x < 0.80).",
                 })
 
-            if tracker.get("double_top_retest") and (rvol < 1.0 or tracker.get("rvol_decelerating_3x")):
+            if tracker.get("double_top_retest") and (rvol < 1.0 or tracker.get("rvol_contracting_2x")):
                 dt_peak = _safe_float(tracker.get("dt_peak_price")) or hod
                 dt_valley = _safe_float(tracker.get("dt_valley_price"))
                 valley_note = (

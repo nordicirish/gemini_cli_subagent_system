@@ -467,7 +467,7 @@ def predict_daily_peak(
 
     hod = _safe_float(fib.get("pB"))
     if price and hod and hod > 0 and price >= hod * 0.995:
-        if (rvol is not None and rvol > 0 and rvol < 1.0) or trk.get("rvol_decelerating_3x"):
+        if (rvol is not None and rvol > 0 and rvol < 1.0) or trk.get("rvol_contracting_2x"):  # ENH_258 contraction
             score += 15
             signals.append("HOD_RVOL_DECEL (fade risk near HOD)")
 

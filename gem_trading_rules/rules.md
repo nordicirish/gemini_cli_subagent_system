@@ -253,7 +253,7 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Authority:** CANONICAL
   - **Block If:**
     - volume < LIQUIDITY_REQUIREMENTS.hard_floor_shares
-    - avg_dollar_volume_5d <= LIQUIDITY_REQUIREMENTS.min_dollar_volume_5d AND rvol <= LIQUIDITY_REQUIREMENTS.min_relative_volume
+    - avg_dollar_volume_5d <= LIQUIDITY_REQUIREMENTS.min_dollar_volume_5d AND rvol <= LIQUIDITY_REQUIREMENTS.min_relative_volume (a missing / null avg_dollar_volume_5d counts as below the minimum, so this half is met; the rvol test still applies)
     - implied_spread_percent > SPREAD_CEILING
     - abs(distance_from_vwap) > VWAP_EXECUTION_BLOCK
   - **Esa Refinement:** In deferred-tax environments, liquidity depth is the ONLY meaningful cost. Prioritize tickers with < 0.5% bid-ask spreads for high-frequency rebalancing.
@@ -576,10 +576,11 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - fetch_stocks
 - **Risk Free Rate:**
   - **Value:** 0.045
-  - **Usage:** Annualized risk-free rate for Black-Scholes GEX calculation. Update quarterly.
+  - **Usage:** Annualized risk-free rate for Black-Scholes GEX calculation and the Merton optimal allocation. Update quarterly.
   - **Used By:**
     - fetch_stocks
     - gex_engine
+    - merton_optimizer
 - **Social Velocity Zscore Min:**
   - **Value:** 2.0
   - **Usage:** Minimum social velocity Z-score for momentum confirmation (bullish_gem)

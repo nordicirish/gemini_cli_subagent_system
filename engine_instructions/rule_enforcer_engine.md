@@ -140,9 +140,6 @@
 - **Catalyst VWAP Decay Punisher:**
   - **Id:** ENH_248_CATALYST_VWAP_DECAY_PUNISHER
   - **Action:** Emit a mandatory 25% risk trim directive in the EXECUTION_PAYLOAD, alerting the user to physically execute the trim, if an asset gaps down or fails to reclaim its VWAP floor within 60 minutes of a PR catalyst, overriding base momentum assumptions (Reference ENH_248 / L-248).
-- **Index Short Gamma Lock:**
-  - **Id:** MANDATE_48
-  - **Action:** When broad index markers (e.g., SPY) exhibit negative Net GEX architectures (SHORT_GAMMA), ensure all new capital deployment is frozen, entry-confirmation latency on manual gates rises by 400%, and suggested defensive tranches scale size down by 25% to accommodate downstream execution lag (Reference MANDATE_48).
 - **Mean-Reversion Time Stop:**
   - **Id:** MANDATE_46
   - **Action:** If a Mean-Reversion trade remains active for 7 trading days without reverting to the 20-SMA mean, force a liquidation directive in the EXECUTION_PAYLOAD, overriding standard holding targets (Reference MANDATE_46).
