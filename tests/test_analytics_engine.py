@@ -341,6 +341,25 @@ class TestDeterministicMandatesAndTrackers(unittest.TestCase):
         self.assertEqual(stale_out["positions"][0]["triggered_mandates"], [])
         self.assertEqual(stale_out["positions"][0]["tranches"], {})
 
+    def test_mandate_38_timer_needs_consecutive_hours_and_resets_at_75(self):
+        """MANDATE_38: 4 consecutive hours with RSI > 75; the timer resets when RSI falls to 75 or below."""
+        t0 = datetime(2026, 11, 24, 10, 0, tzinfo=NY_TZ)
+
+        def fired(middle_rsi, end_minutes=245):
+            engine = AnalyticsEngine()
+            engine.record_tick([_tick("UMAC", 10.0, rsi=76.0)], "OPEN", ny_dt=t0)
+            engine.record_tick([_tick("UMAC", 10.0, rsi=middle_rsi)], "OPEN", ny_dt=t0 + timedelta(minutes=120))
+            engine.record_tick([_tick("UMAC", 10.0, rsi=76.0)], "OPEN", ny_dt=t0 + timedelta(minutes=end_minutes))
+            state = {"status": "OPEN", "tickers": [_tick("UMAC", 10.0, rsi=76.0)]}
+            out = engine.evaluate(state, ssot=self.ssot, fx_info=self.fx, ny_dt=t0 + timedelta(minutes=end_minutes))
+            return "MANDATE_38" in {m["rule_id"] for m in out["positions"][0]["triggered_mandates"]}
+
+        self.assertFalse(fired(75.0))  # RSI back to 75 resets the timer: only 125 minutes since
+        self.assertTrue(fired(75.01))  # still above 75: the run is unbroken
+        self.assertTrue(fired(None))  # a missing RSI neither resets nor advances the timer
+        self.assertTrue(fired(76.0, end_minutes=240))  # fires at exactly 4 hours
+        self.assertFalse(fired(76.0, end_minutes=239))
+
     def test_mandate_40_fires_only_above_12pct_vwap_extension(self):
         t0 = datetime(2026, 11, 24, 13, 0, tzinfo=NY_TZ)
         ids = {}
