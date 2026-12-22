@@ -3082,6 +3082,24 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
         lessons = []
     lessons = list(lessons) if isinstance(lessons, list) else []
     rot_th_meta = sector_rotation.get_thresholds_metadata()
+    gpu_backtest: Dict[str, Any] = {"loaded": False}
+    try:
+        bt_art = load_colab_artifact("backtest_evidence")
+        if isinstance(bt_art, dict) and bt_art.get("baseline_metrics") and bt_art.get("candidate_metrics"):
+            gpu_backtest = {
+                "loaded": True,
+                "generated_at_utc": bt_art.get("generated_at_utc"),
+                "folds": bt_art.get("folds"),
+                "universe_count": bt_art.get("universe_count"),
+                "friction_hurdle_pct": bt_art.get("friction_hurdle_pct"),
+                "baseline_metrics": bt_art.get("baseline_metrics"),
+                "candidate_metrics": bt_art.get("candidate_metrics"),
+                "stability_score": bt_art.get("stability_score"),
+                "statistical_validation": bt_art.get("statistical_validation"),
+                "proposed_rule_deltas": bt_art.get("proposed_rule_deltas") or [],
+            }
+    except Exception:
+        pass
     return {
         "data_quality": {
             "decision_log_rows": len(raw_log),
@@ -3095,6 +3113,7 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
         "backtest_entries": (bt.get("entries") or [])[-limit:],
         "alert_backtest_summary": {k: v for k, v in alert_bt.items() if k != "entries"},
         "alert_backtest_entries": (alert_bt.get("entries") or [])[-limit:],
+        "gpu_walk_forward_backtest": gpu_backtest,
         "sector_rotation_tuning": {
             "active_thresholds": rot_th_meta["active"],
             "custom_keys": rot_th_meta["custom_keys"],
@@ -3699,11 +3718,11 @@ async def launch_all_colab_mcp_jobs_endpoint(req: Request):
     job_types = body.get("job_types")
     if job_types is not None and not isinstance(job_types, list):
         return JSONResponse({"status": "error", "detail": "job_types must be a list of strings."}, status_code=422)
-    use_llm = body.get("use_llm", False)
+    use_llm = body.get("use_llm", True)
     if not isinstance(use_llm, bool):
         return JSONResponse({"status": "error", "detail": "use_llm must be a boolean."}, status_code=422)
 
-    options_by_job = {"sec_nlp": {"use_llm": True}} if use_llm else None
+    options_by_job = {"sec_nlp": {"use_llm": use_llm}}
     try:
         pipeline = await asyncio.to_thread(
             get_colab_job_manager().run_pipeline,

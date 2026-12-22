@@ -111,10 +111,10 @@ JOB_SPEC: Dict[str, Dict[str, Any]] = {
     },
     "sec_nlp": {
         "artifact_type": "sec_nlp",
-        "default_accelerator": "T4",
+        "default_accelerator": "L4",
         "worker_filename": "sec_nlp_worker.py",
         "label": "SEC Filing Risk Scan",
-        "description": "Zero-token GPU NLP risk & catalyst extraction across SEC filings and earnings releases",
+        "description": "GPU SEC filing NLP risk scan with deeper open-weight LLM review (L4 default to prevent false positives)",
     },
     "walk_forward": {
         "artifact_type": "backtest_evidence",
@@ -378,9 +378,12 @@ class ColabJobManager:
             )
 
         spec = JOB_SPEC[norm_type]
-        accelerator = spec["default_accelerator"]
-        if norm_type == "sec_nlp" and clean_options.get("use_llm"):
-            accelerator = "L4"
+        if norm_type == "sec_nlp" and "use_llm" not in clean_options:
+            clean_options["use_llm"] = True
+        if norm_type == "sec_nlp":
+            accelerator = "L4" if clean_options.get("use_llm", True) else "T4"
+        else:
+            accelerator = spec["default_accelerator"]
 
         job_inputs = self._build_job_inputs(norm_type, clean_options, service)
 
@@ -660,7 +663,9 @@ class ColabJobManager:
                     for jt in to_run:
                         job_opts = dict(opts_lookup.get(jt) or {})
                         clean_opts = _sanitize_options(job_opts)
-                        acc = "L4" if (jt == "sec_nlp" and clean_opts.get("use_llm")) else JOB_SPEC[jt]["default_accelerator"]
+                        if jt == "sec_nlp" and "use_llm" not in clean_opts:
+                            clean_opts["use_llm"] = True
+                        acc = ("L4" if clean_opts.get("use_llm", True) else "T4") if jt == "sec_nlp" else JOB_SPEC[jt]["default_accelerator"]
                         batch_items.append((
                             jt,
                             self._worker_loader(jt),
@@ -1039,7 +1044,7 @@ class ColabJobManager:
 
         options_by_job: Dict[str, Dict[str, Any]] = {}
         if "sec_nlp" in due_jobs:
-            options_by_job["sec_nlp"] = {"use_llm": False}  # never auto-burn L4 CUs
+            options_by_job["sec_nlp"] = {"use_llm": True}  # deeper AI review prevents false positives
         if "tail_risk" in due_jobs:
             options_by_job["tail_risk"] = {"n_paths": 100_000}
 

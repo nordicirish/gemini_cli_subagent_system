@@ -1507,9 +1507,9 @@ async function main() {
     });
 
     const useLlmToggle = window.document.getElementById('colab-sec-use-llm-toggle');
+    const secUseLlmDefaultChecked = Boolean(useLlmToggle && useLlmToggle.checked);
     const secNlpBtn = window.document.getElementById('colab-run-sec-nlp-btn');
     if (useLlmToggle && secNlpBtn) {
-        useLlmToggle.checked = true;
         secNlpBtn.click();
         await new Promise((r) => setTimeout(r, 40));
     }
@@ -1538,6 +1538,7 @@ async function main() {
         assert(post, 'Run News & Earnings Digest should POST /api/colab/jobs/news_digest');
     });
     check('Stage M3: SEC NLP risk badge escapes snippets and L4 7B LLM toggle sends use_llm option', () => {
+        assert.strictEqual(secUseLlmDefaultChecked, true, '#colab-sec-use-llm-toggle should be checked by default');
         const nlpBadge = window.document.querySelector('.sec-nlp-badge.risk-high');
         assert(nlpBadge && nlpBadge.textContent === 'Filing risk 72', `Unexpected SEC NLP badge: ${nlpBadge && nlpBadge.textContent}`);
         assert(nlpBadge.getAttribute('title').includes('424B5 shelf'), 'Expected escaped snippet in SEC NLP tooltip');

@@ -6403,7 +6403,7 @@ async function launchAllColabJobs(btnEl, opts = {}) {
             body: JSON.stringify({
                 only_stale: false,
                 retry_failed_only: retryFailedOnly,
-                use_llm: Boolean(useLlmEl && useLlmEl.checked),
+                use_llm: useLlmEl ? Boolean(useLlmEl.checked) : true,
             }),
         });
         const data = await res.json().catch(() => ({}));
@@ -6429,8 +6429,8 @@ async function launchColabJob(jobType, btnEl) {
     const statusEls = [jobStatusEl, scoutStatusEl, modalStatusEl].filter(Boolean);
     const useLlmEl = document.getElementById('colab-sec-use-llm-toggle');
     let reqBody = {};
-    if (jobType === 'sec_nlp' && useLlmEl && useLlmEl.checked) {
-        reqBody = { options: { use_llm: true } };
+    if (jobType === 'sec_nlp') {
+        reqBody = { options: { use_llm: useLlmEl ? Boolean(useLlmEl.checked) : true } };
     } else if (jobType === 'tail_risk') {
         reqBody = { options: { n_paths: 100000 } };
     } else if (jobType === 'walk_forward') {

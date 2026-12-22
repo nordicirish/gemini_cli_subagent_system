@@ -1167,6 +1167,62 @@ class AnalyticsEngine:
         except Exception:
             pass
 
+        colab_news_digest = {
+            "loaded": False,
+            "fresh": False,
+            "stale": True,
+            "age_hours": None,
+            "generated_at_utc": None,
+            "model_used": None,
+            "universe_size": 0,
+            "matched_tickers": 0,
+        }
+        nd_lookup: Dict[str, Dict[str, Any]] = {}
+        try:
+            nd_data = load_colab_artifact("news_digest")
+            nd_status = get_artifact_status("news_digest")
+            nd_tickers = (nd_data or {}).get("tickers", {}) if isinstance(nd_data, dict) else {}
+            if isinstance(nd_data, dict) and nd_tickers:
+                freshness = (nd_status or {}).get("freshness", {}) if isinstance(nd_status, dict) else {}
+                gen_at = nd_data.get("generated_at_utc")
+                is_stale = bool(freshness.get("stale", True))
+                focus_syms = held_symbols | {
+                    str(w.get("ticker") or "").strip().upper()
+                    for w in watchlist_out
+                    if isinstance(w, dict) and w.get("ticker")
+                }
+                for sym in focus_syms:
+                    entry = nd_tickers.get(sym)
+                    if not isinstance(entry, dict):
+                        continue
+                    row: Dict[str, Any] = {
+                        "stale": is_stale,
+                        "as_of_utc": gen_at,
+                    }
+                    for fk in (
+                        "sentiment_score",
+                        "finbert_sentiment",
+                        "catalyst_type",
+                        "earnings_call_tone",
+                        "one_line_summary",
+                        "llm_reviewed",
+                    ):
+                        if fk in entry and entry[fk] is not None:
+                            row[fk] = entry[fk]
+                    nd_lookup[sym] = row
+                colab_news_digest = {
+                    "loaded": True,
+                    "fresh": bool(freshness.get("fresh", False)),
+                    "stale": is_stale,
+                    "age_hours": freshness.get("age_hours"),
+                    "generated_at_utc": gen_at,
+                    "model_used": nd_data.get("model_used"),
+                    "universe_size": int(nd_data.get("universe_size") or len(nd_tickers)),
+                    "matched_tickers": len(nd_lookup),
+                }
+        except Exception:
+            pass
+
         vs_lookup = colab_vol_surface["tickers"]
         nlp_lookup = colab_sec_nlp["tickers"]
         tr_lookup = colab_tail_risk["tickers"]
@@ -1178,12 +1234,16 @@ class AnalyticsEngine:
                 pos_item["sec_nlp"] = dict(nlp_lookup[sym])
             if sym and sym in tr_lookup:
                 pos_item["tail_risk"] = dict(tr_lookup[sym])
+            if sym and sym in nd_lookup:
+                pos_item["news_digest"] = dict(nd_lookup[sym])
         for wl_item in watchlist_out:
             sym = wl_item.get("ticker")
             if sym and sym in vs_lookup:
                 wl_item["vol_surface"] = dict(vs_lookup[sym])
             if sym and sym in nlp_lookup:
                 wl_item["sec_nlp"] = dict(nlp_lookup[sym])
+            if sym and sym in nd_lookup:
+                wl_item["news_digest"] = dict(nd_lookup[sym])
 
         return {
             "as_of_ny": now_ny.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -1200,6 +1260,7 @@ class AnalyticsEngine:
             "colab_vol_surface": colab_vol_surface,
             "colab_sec_nlp": colab_sec_nlp,
             "colab_tail_risk": colab_tail_risk,
+            "colab_news_digest": colab_news_digest,
         }
 
     def format_regime_engine_response(

@@ -223,7 +223,7 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
             self.assertEqual(mgr.active_session_slot(tue_1520), ("2026-12-22@15:15", "15:15"))
             self.assertIsNone(mgr.active_session_slot(sat_1000))
 
-            # Due run at 15:15 dispatches vol_surface, sec_nlp (use_llm=False), tail_risk once (idempotent)
+            # Due run at 15:15 dispatches vol_surface, sec_nlp (use_llm=True L4 default), tail_risk once (idempotent)
             dispatched = []
             with patch.object(
                 mgr,
@@ -236,8 +236,90 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
             self.assertIsNone(p2)  # idempotent within same slot
             self.assertEqual(len(dispatched), 1)
             self.assertEqual(dispatched[0]["job_types"], ["vol_surface", "sec_nlp", "tail_risk"])
-            self.assertEqual(dispatched[0]["options_by_job"]["sec_nlp"], {"use_llm": False})
+            self.assertEqual(dispatched[0]["options_by_job"]["sec_nlp"], {"use_llm": True})
             self.assertEqual(dispatched[0]["trigger"], "session_schedule")
+
+    def test_sec_nlp_defaults_to_l4_deeper_ai_review_with_t4_opt_out(self):
+        self.assertEqual(colab_jobs.JOB_SPEC["sec_nlp"]["default_accelerator"], "L4")
+        with tempfile.TemporaryDirectory() as td:
+            mgr = colab_jobs.ColabJobManager(
+                cache_dir=td,
+                config_loader=lambda: colab_jobs.ColabMCPConfig(mode="stdio"),
+                client_factory=lambda cfg: type(
+                    "FakeClient",
+                    (),
+                    {"execute_python_script_sync": lambda self, *a, **kw: {"ok": False, "error": "stop"}},
+                )(),
+            )
+            rec_default = mgr.submit_job("sec_nlp", daemon=False)
+            self.assertEqual(rec_default["accelerator"], "L4")
+            rec_fast = mgr.submit_job("sec_nlp", options={"use_llm": False}, daemon=False)
+            self.assertEqual(rec_fast["accelerator"], "T4")
+
+    def test_deep_research_auto_injection_news_digest_and_review_backtest_evidence(self):
+        nd_payload = {
+            "schema_version": "2.0",
+            "generated_at_utc": "2026-12-22T22:00:00Z",
+            "model_used": "google/gemma-4-26b-a4b-it",
+            "universe_size": 500,
+            "lookback_hours": 24,
+            "tickers": {
+                "UMAC": {
+                    "finbert_sentiment": 0.4,
+                    "sentiment_score": 0.65,
+                    "headline_count": 3,
+                    "catalyst_type": "earnings",
+                    "earnings_call_tone": "confident",
+                    "one_line_summary": "Strong defense drone backlog.",
+                    "llm_reviewed": True,
+                },
+                "UNRELATED": {
+                    "finbert_sentiment": -0.5,
+                    "sentiment_score": -0.5,
+                    "headline_count": 2,
+                    "one_line_summary": "Should not enter held/watched DATA_PACKET.",
+                    "llm_reviewed": False,
+                },
+            },
+        }
+        ssot = {
+            "mutable_state": {
+                "portfolio_snapshot": [{"ticker": "UMAC", "shares": 100, "wac": 10.0}],
+                "watched_tickers": [],
+                "unallocated_cash_eur": 1000.0,
+                "exchange_rate": 1.07,
+            }
+        }
+        live_state = {
+            "status": "OPEN",
+            "tickers": [{"ticker": "UMAC", "price": 12.0, "price_validity": "LIVE", "freshness": "FRESH"}],
+        }
+        with (
+            patch("analytics_engine.load_colab_artifact", side_effect=lambda t: nd_payload if t == "news_digest" else None),
+            patch("analytics_engine.get_artifact_status", return_value={"freshness": {"fresh": True, "stale": False, "age_hours": 0.5}}),
+        ):
+            ev = ANALYTICS_ENGINE.evaluate(live_state, ssot)
+        self.assertTrue(ev["colab_news_digest"]["loaded"])
+        self.assertEqual(ev["colab_news_digest"]["matched_tickers"], 1)
+        self.assertEqual(ev["positions"][0]["news_digest"]["earnings_call_tone"], "confident")
+        self.assertNotIn("UNRELATED", json.dumps(ev))
+
+        # Review Engine evidence automatically embeds cached GPU walk-forward backtest
+        wf_art = {
+            "generated_at_utc": "2026-12-22T23:00:00Z",
+            "folds": 6,
+            "universe_count": 10,
+            "friction_hurdle_pct": 0.85,
+            "baseline_metrics": {"sharpe_ratio": 0.5},
+            "candidate_metrics": {"sharpe_ratio": 1.1},
+            "stability_score": 0.83,
+            "statistical_validation": {"grid_size": 180, "deflated_sharpe_prob": 0.72, "bootstrap_p_value": 0.04},
+            "proposed_rule_deltas": [],
+        }
+        with patch.object(web_server, "load_colab_artifact", side_effect=lambda t: wf_art if t == "backtest_evidence" else None):
+            rev_ev = web_server._build_review_evidence(limit=5)
+        self.assertTrue(rev_ev["gpu_walk_forward_backtest"]["loaded"])
+        self.assertEqual(rev_ev["gpu_walk_forward_backtest"]["statistical_validation"]["grid_size"], 180)
 
 
 if __name__ == "__main__":

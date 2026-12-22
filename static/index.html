@@ -973,7 +973,7 @@
                                         <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45, 12:30, 15:15 ET">
                                             <input type="checkbox" class="colab-sched-job-cb" data-sched-job="vol_surface" checked> Options Flow (3×)
                                         </label>
-                                        <label class="colab-sched-chip" title="T4 GPU (~15s, no LLM) · Runs 09:45, 12:30, 15:15 ET">
+                                        <label class="colab-sched-chip" title="L4 GPU (deeper AI filing review on by default to prevent false positives) · Runs 09:45, 12:30, 15:15 ET">
                                             <input type="checkbox" class="colab-sched-job-cb" data-sched-job="sec_nlp" checked> Filing Risk (3×)
                                         </label>
                                         <label class="colab-sched-chip" title="T4 GPU (~20s) · Runs 09:45 &amp; 15:15 ET">
@@ -1010,20 +1010,20 @@
                                         <header class="colab-card-header">
                                             <h4>📑 Filing Risk</h4>
                                             <div class="colab-card-badges">
-                                                <span class="colab-tier-badge tier-t4">T4 GPU</span>
+                                                <span class="colab-tier-badge tier-l4">L4 GPU</span>
                                                 <span id="colab-status-sec_nlp" class="colab-state-pill">Not run</span>
                                             </div>
                                         </header>
                                         <div class="colab-card-body">
                                             <p id="colab-meta-sec_nlp" class="colab-card-meta">SEC 8-K/S-3 dilution &amp; filing NLP risk scan.</p>
-                                            <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
-                                                <input type="checkbox" switch id="colab-sec-use-llm-toggle" class="colab-switch-input"> Deeper AI review of filings (L4)
+                                            <label class="colab-llm-opt" title="On by default to prevent false positives: adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. Uncheck to run fast FinBERT-only on T4.">
+                                                <input type="checkbox" switch id="colab-sec-use-llm-toggle" class="colab-switch-input" checked> Deeper AI review of filings (L4 default)
                                             </label>
                                         </div>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 3×/day (fast)</span>
+                                            <span class="colab-card-cadence">Auto: 3×/day (L4 AI)</span>
                                             <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
-                                                title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">▶ Run</button>
+                                                title="Run GPU SEC/Earnings NLP Risk Scan with deeper AI filing review on Colab MCP">▶ Run</button>
                                         </footer>
                                     </article>
 
@@ -1385,7 +1385,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.66"></script>
+    <script src="app.js?v=19.67"></script>
     <script src="modern_ui.js?v=18.93"></script>
 </body>
 
