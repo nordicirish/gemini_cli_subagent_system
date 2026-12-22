@@ -138,8 +138,8 @@
     - RULE_03: IF NEUTRAL_STRUCTURALIST_VERDICT == 'FRAGILE' THEN MAX_SIZE = 0.25 (Size Penalty)
     - RULE_04: IF VIX > 20 THEN RED_TEAM_PESSIMIST_WEIGHT = 0.55 AND NEUTRAL_STRUCTURALIST_WEIGHT = 0.25
     - RULE_05: IF VIX > 20 AND RED_TEAM_FATAL_FLAW > 6 THEN S_A = 0.0 (Hard Veto)
-    - RULE_06: IF 0.65 <= S_A <= 0.75 THEN TRIGGER DYNAMIC_MICRO_Gemini_Gem_ROUTING (Spawn standalone sub-engine to break the tie and keep main context clean).
-    - RULE_07: IF caution_threshold <= S_A < execution_threshold (0.50 <= S_A < 0.75) THEN action = 'HOLD_FOR_RESEARCH'; IF S_A >= execution_threshold THEN action = 'EXECUTE'. The RULE_06 tie-break still runs inside this band.
+    - RULE_06: IF 0.65 <= S_A < 0.75 THEN TRIGGER DYNAMIC_MICRO_Gemini_Gem_ROUTING (Spawn standalone sub-engine to break the tie and keep main context clean).
+    - RULE_07: IF caution_threshold <= S_A < execution_threshold (0.50 <= S_A < 0.75) THEN action = 'HOLD_FOR_RESEARCH'; IF S_A >= execution_threshold THEN action = 'EXECUTE'. Inside the RULE_06 band the tie-break re-scores S_A: the trade executes only if the re-scored S_A reaches execution_threshold (the ENH_40 Consensus Gate still applies); otherwise HOLD_FOR_RESEARCH stands.
   - **Two-Stage Debate Pipeline:**
     - Stage 1: BULLISH_ADVOCATE and RED_TEAM_PESSIMIST emit initial theses.
     - Stage 2: RED_TEAM_PESSIMIST is fed the Bullish thesis and provides a direct counter-argument. Agreement Score S_A is calculated based on the victor of this rebuttal.
@@ -756,7 +756,7 @@
 - **Final Size Formula:** Shares * Regime_Multiplier * MTFA_Penalty * Overnight_Gap_Penalty * Structural_Modifier * BASE_CURRENCY_EXCHANGE_RATE
   - `Regime_Multiplier`: Trend 1.5x | Chop 1.0x | Bear / Defensive 0.5x, from the NEUTRAL_STRUCTURALIST's Regime classification.
   - `Overnight_Gap_Penalty`: 0.5x when ENH_118 applies; otherwise 1.0. `Structural_Modifier`: the ENH_30 Structural Modifier Table.
-  - `MTFA_Penalty`: multi-timeframe alignment. 1.0 at 3/3 alignment; 0.5 at 2/3. A setup whose Point 1 (Weekly Chart / Trend Bias) does not align with the trade direction is invalid (no size).
+  - `MTFA_Penalty`: multi-timeframe alignment. 1.0 at 3/3 alignment; 0.5 at 2/3. A setup at 1/3 alignment, or whose Point 1 (Weekly Chart / Trend Bias) does not align with the trade direction, is invalid (no size).
 - **Instruction:** If Liquidity_Depth == VOID, Size = 0. Before applying this formula, internally simulate Aggressive, Neutral, and Conservative sizing scenarios based on the NEUTRAL_STRUCTURALIST's current Regime classification (Tri-Profile Review). Initial stop-loss distance MUST NOT exceed 1x to 1.5x ADR or ATR (ENH_119).
 
 <a name="enh_42"></a>

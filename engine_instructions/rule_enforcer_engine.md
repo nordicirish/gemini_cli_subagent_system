@@ -60,7 +60,7 @@ VETO any passive HOLD, debate or delay that would skip these directives; each mu
 
 ## Gates You Validate
 - **MANDATE_36 / ENH_104 / ENH_108 Trailing Stop Telemetry:** flag CRITICAL_SCHEMA_VIOLATION when a holding MANDATE_36 covers is missing its `trailing_stop_audit` block; enforce the ENH_104 Short Gamma Snap trim.
-- **MTFA Alignment (the `MTFA_Penalty` term of the ENH_41 Final Size Formula):** VETO any setup whose weekly trend bias does not align with the trade direction, and require the size reduction ENH_41 sets for partial alignment.
+- **MTFA Alignment (the `MTFA_Penalty` term of the ENH_41 Final Size Formula):** VETO any setup whose weekly trend bias does not align with the trade direction or that is only 1/3 aligned, and apply the ENH_41 `MTFA_Penalty` at 2/3 alignment.
 - **5-Day Event Risk Veto (Red Team Veto):** VETO any Pullback or Mean-Reversion setup if a scheduled event catalyst (earnings, FDA decisions, macro data releases) is within the next 5 trading days.
 - **ENH_118 Overnight Gap-Risk IV Gate:** require the overnight sizing cut ENH_118 sets when IV is above its norm.
 - **ENH_119 Maximum Stop Distance:** reject setups whose initial stop is wider than ENH_119 allows.

@@ -6,6 +6,7 @@ reports what an edit adds.
 """
 
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -147,6 +148,23 @@ class TestRulesIntegrity(unittest.TestCase):
             ri.check_engine_files(_files(reference=ref), undefined),
             ["engine.md cites ENH_99, which the rule files do not define."],
         )
+
+    def test_engine_file_bullets_start_their_own_line(self):
+        # A '- **Label:**' bullet glued onto the previous line (e.g. 'multipliers).- **Inputs:**' after
+        # an edit removed a line break) silently re-parents the bullet and its sub-items.
+        joined = (
+            re.compile(r"\S- \*\*[^*\n]+:\*\*"),  # 'text).- **Inputs:**'
+            re.compile(r"[.)]\s+- \*\*[^*\n]+:\*\*"),  # 'text). - **Inputs:**'
+        )
+        sample = "- **Formula:** the ENH_41 Final Size Formula (... Structural multipliers).- **Inputs:**"
+        self.assertTrue(all(p.search(sample) for p in joined[:1]), "the check must catch the known join")
+        self.assertTrue(joined[1].search(sample.replace(").-", "). -")))
+        bad = []
+        for path in sorted((ROOT / "engine_instructions").glob("*.md")):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if any(p.search(line) for p in joined):
+                    bad.append(f"{path.name}:{lineno}")
+        self.assertEqual(bad, [], "bullets joined onto the previous line")
 
     def test_crlf_files_are_handled(self):
         crlf = {k: v.replace("\n", "\r\n") for k, v in _files().items()}

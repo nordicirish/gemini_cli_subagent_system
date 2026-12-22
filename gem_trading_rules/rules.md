@@ -415,12 +415,11 @@ This registry serves as the system-wide directory mapping all active sub-agent a
   - **Used By:**
     - execution
     - ENH_36
-- **Consensus Failure Threshold:**
+- **Consensus Tie-Break Threshold:**
   - **Value:** 0.65
-  - **Usage:** S_A below this = consensus failure
+  - **Usage:** Lower bound of the MANDATE_13 RULE_06 tie-break band (0.65 <= S_A < 0.75). It is not a separate failure state: S_A between 0.50 and 0.65 is HOLD_FOR_RESEARCH (RULE_07) and below 0.50 routes to research (RULE_02).
   - **Used By:**
-    - score_protocol
-    - technical_validator
+    - MANDATE_13
 - **Liquidity Requirements:**
   - **Value:**
     - **Min Dollar Volume 5D:** 2000000
