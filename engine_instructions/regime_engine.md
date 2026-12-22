@@ -26,6 +26,7 @@ The Regime Engine must determine the market state using macro indicators: ADX (A
 3. **Bear Volatile / Bear Quiet Regimes:**
    - **Conditions:** Price below SPY/QQQ 50 EMA (or 200 EMA), VIX > 20, or VIXY velocity > +5.0%.
    - **Permitted Strategies:** Mean-Reversion, Parabolic Shorts, Short Pullback Continuations, and Episodic Pivots (Defensive Mode or Short-side).
+   - **No Short Entries (ENH_263):** the account cannot sell short, so Parabolic Shorts, short-side Episodic Pivots and Short Pullback Continuations are never entries. On a stock that is not held they are no-trade signals; on a held stock only a Short Pullback Continuation triggers the ENH_263 trim.
    - **Blocked Strategies:** Long Breakouts and Long Pullback Continuations. In a bear regime, long breakouts and long pullbacks are blocked due to high gap-down and breakdown risk.
 
 ## Input Schema
