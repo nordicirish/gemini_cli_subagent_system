@@ -1077,8 +1077,28 @@ def _extract_function_calls_from_text(text: str) -> List[SimpleNamespace]:
 
 
 _KB_MARKER = "--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---"
+_PERSONA_MARKER = "--- AGENT PERSONA INSTRUCTIONS ---"
 _RULES_COMPACTED_NOTE = "[Note: Static rules.md compacted to fit CLI stdin budget"
 _RULES_OMITTED_NOTE = "[Static rules.md omitted from inline prompt"
+
+
+def _split_kb_and_base(sys_head: str) -> Tuple[str, str, bool]:
+    """Splits system instruction head into (rules_part, base_part, rules_first).
+
+    Supports both the cache-friendly shared-prefix-first layout
+    (`_KB_MARKER\\n<rules>\\n\\n_PERSONA_MARKER\\n<persona>`) and legacy persona-first inputs
+    (`<persona>\\n\\n_KB_MARKER\\n<rules>`).
+    """
+    kb_idx = sys_head.find(_KB_MARKER)
+    if kb_idx == -1:
+        return "", sys_head, False
+    after_kb = sys_head[kb_idx + len(_KB_MARKER):]
+    persona_rel = after_kb.find(_PERSONA_MARKER)
+    if persona_rel != -1:
+        rules_part = after_kb[:persona_rel].strip("\r\n")
+        base_part = after_kb[persona_rel + len(_PERSONA_MARKER):].lstrip("\r\n")
+        return rules_part, base_part, True
+    return after_kb.lstrip("\r\n"), sys_head[:kb_idx], False
 
 
 def describe_prompt_budget(system_instruction: str, prompt: str, final_prompt: str, max_bytes: int) -> Dict[str, Any]:
@@ -1087,13 +1107,14 @@ def describe_prompt_budget(system_instruction: str, prompt: str, final_prompt: s
     rules_mode: none (no rules attached) | full | compacted | omitted | dropped.
     """
     si = system_instruction or ""
+    tool_positions = [si.find(m) for m in ("\n\nAvailable Tools:\n", "\n\nIf you need to query subagents or execute tools,")]
+    tools_idx = min([p for p in tool_positions if p != -1] or [len(si)])
+    rules_part, _, _ = _split_kb_and_base(si[:tools_idx])
     kb_idx = si.find(_KB_MARKER)
     if kb_idx == -1:
         rules_bytes, instr_bytes = 0, len(si.encode("utf-8"))
     else:
-        tool_positions = [si.find(m, kb_idx) for m in ("\n\nAvailable Tools:\n", "\n\nIf you need to query subagents or execute tools,")]
-        tools_idx = min([p for p in tool_positions if p != -1] or [len(si)])
-        rules_bytes = len(si[kb_idx + len(_KB_MARKER):tools_idx].encode("utf-8"))
+        rules_bytes = len(rules_part.encode("utf-8"))
         instr_bytes = len(si.encode("utf-8")) - rules_bytes
     if kb_idx == -1:
         mode = "none"
@@ -1885,19 +1906,17 @@ def _build_bounded_prompt_unlogged(
     sys_head = system_instruction[:tools_idx]
     tools_suffix = system_instruction[tools_idx:]
 
-    kb_marker = "--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---"
-    kb_idx = sys_head.find(kb_marker)
-    if kb_idx != -1:
-        base_part = sys_head[:kb_idx]
-        rules_part = sys_head[kb_idx + len(kb_marker):].lstrip("\r\n")
-        kb_header = f"{kb_marker}\n"
-    else:
-        base_part = sys_head
-        rules_part = ""
-        kb_header = ""
+    rules_part, base_part, rules_first = _split_kb_and_base(sys_head)
+    kb_header = f"{_KB_MARKER}\n" if rules_part else ""
 
     def _assemble(b_part: str, r_part: str, p_part: str = prompt, t_part: str = tools_suffix, kb_hdr: str = kb_header) -> str:
-        sys_body = f"{b_part}{kb_hdr}{r_part}{t_part}"
+        if rules_first:
+            if kb_hdr or r_part:
+                sys_body = f"{kb_hdr}{r_part}\n\n{_PERSONA_MARKER}\n{b_part}{t_part}"
+            else:
+                sys_body = f"{b_part}{t_part}"
+        else:
+            sys_body = f"{b_part}{kb_hdr}{r_part}{t_part}"
         return (
             f"{analytical_output_instruction}\n\n"
             f"System Instructions:\n{sys_body}\n\n"
@@ -3009,8 +3028,8 @@ class AgentFramework:
         return content
 
     def _get_sys_instruction(self, base_instruction: str) -> str:
-        """Appends the full rules documentation to the system instruction without duplicating DATA_PACKET lessons."""
-        parts = [base_instruction]
+        """Places the static rules.md knowledge base FIRST (shared prefix for implicit caching),
+        followed by the agent-specific persona instruction."""
         rules_path = os.path.join("gem_trading_rules", "rules.md")
         if os.path.exists(rules_path):
             try:
@@ -3026,10 +3045,10 @@ class AgentFramework:
                         minified = self._minify_payload(raw_rules)
                         with self._STATIC_FILE_CACHE_LOCK:
                             self._STATIC_FILE_CACHE[minified_key] = (st.st_mtime_ns, st.st_size, minified)
-                    parts.append(f"\n\n--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---\n{minified}")
+                    return f"{_KB_MARKER}\n{minified}\n\n{_PERSONA_MARKER}\n{base_instruction}"
             except Exception as e:
                 self.log(f"[Warning] Failed to read rules.md: {e}")
-        return "".join(parts)
+        return base_instruction
 
     def _log_handshake(self, direction, model_name, client_label, prompt, config, response=None, error=None, latency=None):
         """Record structured LLM interactions to gem_handshakes.log"""

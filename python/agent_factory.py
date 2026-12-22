@@ -147,7 +147,7 @@ def build_agent_runtime(
     research_engine = framework.create_agent_tool(
         name="Research Engine",
         file_path="engine_instructions/research.md",
-        mode="FAST",
+        mode="PRO",
         agent_tools=[tools.lookup_rule, tools.perform_web_forensic_search, tools.fetch_sec_filings, tools.run_quant_investigation],
     )
     macro_narrative_engine = framework.create_agent_tool(
@@ -236,7 +236,7 @@ def build_agent_runtime(
     post_trade_review = framework.create_agent_tool(
         name="Post-Trade Review Engine",
         file_path="engine_instructions/post_trade_review.md",
-        mode="FAST",
+        mode="PRO",
         agent_tools=[
             tools.lookup_rule,
             tools.read_decision_log,
@@ -250,7 +250,7 @@ def build_agent_runtime(
     review_log_engine = framework.create_agent_tool(
         name="Review Engine",
         file_path="engine_instructions/post_trade_review.md",
-        mode="FAST",
+        mode="PRO",
         agent_tools=[tools.lookup_rule, tools.read_decision_log, tools.run_decision_backtest, tools.read_trade_lessons, tools.search_trade_memory],
     )
     bullish_advocate = framework.create_agent_tool(

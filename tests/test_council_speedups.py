@@ -187,8 +187,10 @@ class TestCouncilSpeedups(unittest.TestCase):
         fw.create_agent_tool = spy_create
         agent_factory.build_agent_runtime(fw)
 
-        for fast_role in ("Macro Sentinel", "Research Engine", "Macro Narrative Engine", "Data Analyst"):
+        for fast_role in ("Macro Sentinel", "Macro Narrative Engine", "Data Analyst"):
             self.assertEqual(recorded_modes.get(fast_role), "FAST", f"{fast_role} should use FAST tier")
+        for high_role in ("Research Engine", "Review Engine", "Post-Trade Review Engine"):
+            self.assertEqual(recorded_modes.get(high_role), "PRO", f"{high_role} should use PRO (high) tier")
         self.assertEqual(recorded_modes.get("Bullish Advocate"), "THINKING")
         self.assertEqual(recorded_modes.get("Red Team Pessimist"), "THINKING")
 

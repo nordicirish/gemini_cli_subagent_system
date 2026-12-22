@@ -102,6 +102,29 @@ class TestS3CoreRulesReservation(unittest.TestCase):
         b, _ = TestDescribePromptBudget._mode(self, _sys_instruction(), "question", 8_000)
         self.assertEqual(b["rules_mode"], "compacted")
 
+    def test_rules_first_layout_preserves_shared_prefix_and_budgeting(self):
+        fw = af.AgentFramework.__new__(af.AgentFramework)
+        fw.log = lambda *_a, **_kw: None
+        si_a = fw._get_sys_instruction("PERSONA A") + "\n\nAvailable Tools:\n- lookup_rule(rule_id): Rule"
+        si_b = fw._get_sys_instruction("PERSONA B") + "\n\nAvailable Tools:\n- lookup_rule(rule_id): Rule"
+        self.assertTrue(si_a.startswith(af._KB_MARKER))
+        self.assertIn(af._PERSONA_MARKER, si_a)
+        # Shared rules prefix is byte-identical across personas.
+        prefix_a = si_a.split(af._PERSONA_MARKER, 1)[0]
+        prefix_b = si_b.split(af._PERSONA_MARKER, 1)[0]
+        self.assertEqual(prefix_a, prefix_b)
+        self.assertGreater(len(prefix_a.encode("utf-8")), 10_000)
+
+        # Budgeting keeps rules.md first and intact under oversized dynamic prompt.
+        prompt = "[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n" + "D" * 150_000 + "\n[USER_QUERY]: check"
+        with patch.object(af.llm_logger, "error"):
+            final = af._build_bounded_prompt_unlogged(AOI, si_a, prompt)
+        b = af.describe_prompt_budget(si_a, prompt, final, af.MAX_AGY_STDIN_BYTES)
+        self.assertEqual(b["rules_mode"], "full")
+        self.assertLess(final.index(af._KB_MARKER), final.index(af._PERSONA_MARKER))
+        self.assertIn("PERSONA A", final)
+        self.assertTrue(final.rstrip().endswith("[USER_QUERY]: check"))
+
 
 def _packet_prompt(packet, query="[USER_QUERY]: review my portfolio"):
     return ("\n[SYSTEM AUTO-INJECT: LIVE_DATA_PACKET]\n```json\n" + json.dumps(packet, separators=(",", ":"))

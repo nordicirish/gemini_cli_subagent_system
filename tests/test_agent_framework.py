@@ -624,8 +624,8 @@ class TestContextAndTokenEfficiency(unittest.TestCase):
         """_get_sys_instruction keeps base instruction and rules.md while omitting duplicated trade_lessons.json."""
         sys_inst = self.framework._get_sys_instruction("BASE_INSTRUCTION_MARKER")
 
-        self.assertTrue(sys_inst.startswith("BASE_INSTRUCTION_MARKER"))
-        self.assertIn("--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---", sys_inst)
+        self.assertTrue(sys_inst.startswith("--- ATTACHED KNOWLEDGE BASE (GEM_Rules_Data) ---"))
+        self.assertIn("--- AGENT PERSONA INSTRUCTIONS ---\nBASE_INSTRUCTION_MARKER", sys_inst)
         self.assertNotIn("--- TRADE LESSONS REPOSITORY ---", sys_inst)
 
     def test_antigravity_response_and_runner_honest_token_accounting(self):
