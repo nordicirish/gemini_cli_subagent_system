@@ -18,7 +18,7 @@ The Strategy Engine must evaluate price structure, volume profile, relative volu
 2. **Episodic Pivot (EP):**
    - **Characteristics:** A massive volume-backed gap-up (>1.5x ADR or >10% move) triggered by a Tier-1 catalyst (earnings beat, contract win, FDA approval), with volume > 3x the 20-day average, establishing a structural post-earnings announcement drift (PEAD) floor.
 3. **Pullback Continuation:**
-   - **Characteristics:** Long: orderly consolidation/pullback towards a rising key daily moving average (such as the 21-day EMA or 50-day SMA) on below-average volume, showing price support and contraction before pivot extension. Short: orderly rally towards a falling key daily moving average (such as the 21-day EMA or 50-day SMA) on below-average volume, showing price resistance and contraction before breakdown continuation.
+   - **Characteristics:** Long: orderly consolidation/pullback towards a rising key daily moving average (such as the 21-day EMA or 50-day SMA) on declining volume, showing price support and contraction before pivot extension. Short: orderly rally towards a falling key daily moving average (such as the 21-day EMA or 50-day SMA) on declining volume, showing price resistance and contraction before breakdown continuation.
 4. **Mean-Reversion:**
    - **Characteristics:** Price extended significantly from the 20-day SMA or 50-day SMA (>1.5x-2x ADR/ATR extension) with extreme RSI readings, indicating overbought or oversold exhaustion.
 
