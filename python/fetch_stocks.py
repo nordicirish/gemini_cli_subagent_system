@@ -116,6 +116,11 @@ from background_intelligence import (
 )
 
 try:
+    import thresholds
+except ImportError:
+    from python import thresholds
+
+try:
     from persistence import get_persistence_service, PersistenceValidationError
     from persistence.contracts import (
         format_financial_decimal,
@@ -3021,7 +3026,7 @@ def _compute_gex_profile_from_inventory(
     if strike_oi_map:
         magnet_price = max(strike_oi_map, key=lambda k: strike_oi_map.get(k, 0.0))
 
-    r = 0.045  # Approx risk-free rate
+    r = thresholds.RISK_FREE_RATE
 
     # Vectorized over contracts (same formulas and edge cases as calculate_gamma/calculate_delta).
     # Sums use left-to-right cumulative addition, matching the original per-contract loop.
@@ -7159,7 +7164,7 @@ def get_ssot_json_payload():
     return sanitize_json_payload(get_global_state_snapshot())
 
 
-def compute_merton_allocation(gamma=3.0, r=0.045):  # rules.md > System Thresholds > RISK_FREE_RATE
+def compute_merton_allocation(gamma=3.0, r=thresholds.RISK_FREE_RATE):
     try:
         from merton_optimizer import compute_merton_from_history
     except ImportError:
@@ -7316,7 +7321,7 @@ def get_macro_telemetry_context():
     """
     if is_price_actionable('^VIX'):
         v_p = float(cache.prices.get('^VIX', 0.0))
-        v_regime = "HIGH_VOL" if v_p > 20.0 else "LOW_VOL" if (v_p < 12.0 and v_p > 0) else "NORMAL"
+        v_regime = "HIGH_VOL" if v_p > thresholds.VOLATILITY_REGIME_HIGH else "LOW_VOL" if (v_p < thresholds.VOLATILITY_REGIME_LOW and v_p > 0) else "NORMAL"
     else:
         v_p = None
         v_regime = "UNAVAILABLE"
@@ -7722,11 +7727,11 @@ def run_daemon():
                 # so we invert the COLORS (UP=RED, DOWN=GREEN) while keeping the label
                 # matching actual price direction.
                 ts = int(to_float(techs.get("Trend_Score"), default=0) or 0)
-                if ts >= 3:
+                if ts >= thresholds.TREND_SCORE_UP_THRESHOLD:
                     # UP: good for normal tickers (GREEN), bad for inverse tickers (RED)
                     up_color = RED if sym in INVERSE_MACRO else GREEN
                     trend_label = f"{up_color}{'UP':<{w_trd}}{R_RST}"
-                elif ts <= -3:
+                elif ts <= thresholds.TREND_SCORE_DOWN_THRESHOLD:
                     # DOWN: bad for normal tickers (RED), good for inverse tickers (GREEN)
                     dn_color = GREEN if sym in INVERSE_MACRO else RED
                     trend_label = f"{dn_color}{'DOWN':<{w_trd}}{R_RST}"
@@ -7830,8 +7835,8 @@ def run_daemon():
                     else float(cache.session_change.get(sym, 0.0))
                 )
                 _trend_label = (
-                    "UP" if (-ts if sym in INVERSE_MACRO else ts) >= 3
-                    else "DOWN" if (-ts if sym in INVERSE_MACRO else ts) <= -3
+                    "UP" if (-ts if sym in INVERSE_MACRO else ts) >= thresholds.TREND_SCORE_UP_THRESHOLD
+                    else "DOWN" if (-ts if sym in INVERSE_MACRO else ts) <= thresholds.TREND_SCORE_DOWN_THRESHOLD
                     else "FLAT"
                 )
                 item_dict = {
@@ -7938,7 +7943,7 @@ def run_daemon():
             # IEF bond alert — threshold: gem_trading_rules/rules.md > system_thresholds > IEF_YIELD_ALERT_THRESHOLD (-0.15)
             if ief_status != 'ACTIVE' or ief_price is None or not is_price_actionable('IEF'):
                 print(f"   >>> BOND STATUS: 7-10Y Bond Price UNAVAILABLE {YELLOW}[DATA UNAVAILABLE]{RESET}")
-            elif ief_gap < -0.15:
+            elif ief_gap < thresholds.IEF_YIELD_ALERT_THRESHOLD:
                 print(f"   >>> BOND ALERT:  7-10Y Bond Price {ief_price:.2f} ({ief_gap:+.2f}%) {RED}[YIELDS RISING - RISK]{RESET}")
             else:
                 print(f"   >>> BOND STATUS: 7-10Y Bond Price {ief_price:.2f} ({ief_gap:+.2f}%) {GREEN}[YIELDS STABLE]{RESET}")
@@ -7957,7 +7962,7 @@ def run_daemon():
             # VIX fear alert — absolute trailing regime (VIX > 20.0) OR real-time velocity (VIXY ROC > 5.0%)
             if not vix_active and not vixy_active:
                 print(f"   >>> FEAR STATUS: VIX/VIXY UNAVAILABLE {YELLOW}[DATA UNAVAILABLE]{RESET}")
-            elif (vix_active and vix_price > 20.0) or (vixy_active and vixy_gap > 5.0):
+            elif (vix_active and vix_price > thresholds.VIX_FEAR_THRESHOLD) or (vixy_active and vixy_gap > thresholds.VIXY_VELOCITY_CRITICAL):
                 vix_str = f"VIX is {vix_price:.2f}" if vix_active else "VIX UNAVAILABLE"
                 vixy_str = f" | VIXY Velocity {vixy_gap:+.2f}%" if vixy_active else ""
                 print(f"   >>> FEAR ALERT:  {vix_str}{vixy_str} {RED}[CAUTION]{RESET}")

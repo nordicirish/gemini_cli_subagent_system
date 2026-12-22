@@ -622,6 +622,11 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - terminal
     - execution
     - macro_sentinel
+- **Vix Bull Quiet Ceiling:**
+  - **Value:** 18.0
+  - **Usage:** Market state BULL_QUIET requires SPY above its 50-day MA and VIX below this level. Between this and the Volatility Regime High (20.0), or with VIX unavailable, and with SPY's 20-day MA above its 50-day MA, the state is BULL_VOLATILE. VIX above the Volatility Regime High (or VIXY velocity above VIXY_VELOCITY_CRITICAL) makes it BEAR_VOLATILE first.
+  - **Used By:**
+    - analytics_engine
 - **Council Full Nav Threshold:**
   - **Value:** 0.1
   - **Usage:** Position size (as fraction of NAV) above which full council review is mandatory

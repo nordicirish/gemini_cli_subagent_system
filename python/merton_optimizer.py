@@ -11,6 +11,11 @@ import threading
 from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
+
+try:
+    from thresholds import RISK_FREE_RATE
+except ImportError:
+    from python.thresholds import RISK_FREE_RATE
 import pandas as pd
 
 
@@ -23,7 +28,7 @@ def compute_merton_from_history(
     history_map: Dict[str, pd.DataFrame],
     tickers: Sequence[str],
     gamma: float = 3.0,
-    r: float = 0.045,  # rules.md > System Thresholds > RISK_FREE_RATE
+    r: float = RISK_FREE_RATE,
 ) -> Dict[str, Any]:
     """Computes annualized Merton optimal weights and Sharpe stats with memoization."""
     global _MERTON_CACHE_KEY, _MERTON_CACHE_VAL

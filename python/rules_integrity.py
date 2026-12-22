@@ -161,6 +161,11 @@ def _threshold_values(core: str, name: str) -> Dict[str, str]:
     return {k.lower(): v for k, v in re.findall(r"^\s+- \*\*(\w+):\*\*\s*(-?[\d.]+)\s*$", m.group(1), re.MULTILINE)}
 
 
+def system_threshold_values(core: str, label: str) -> Dict[str, str]:
+    """Values of the System Thresholds entry named `label` (e.g. 'Risk Free Rate'), keyed in lower case."""
+    return _threshold_values(core, label.replace(" ", "_"))
+
+
 def _inline_threshold_problems(texts: Dict[str, str]) -> List[str]:
     """A threshold restated inline as 'NAME (Dynamic: -2.0% Normal | -1.0% Stressed)' must match System Thresholds."""
     core = texts.get(CORE_FILE, "")

@@ -29,23 +29,27 @@ except ImportError:
     from python import bond_stress
 
 try:
+    import thresholds
+except ImportError:
+    from python import thresholds
+
+try:
     from broker_fees import estimate_sale, round_trip_costs
 except ImportError:
     from python.broker_fees import estimate_sale, round_trip_costs
 
 NY_TZ = ZoneInfo("America/New_York")
 
-# Canonical system thresholds mirroring gem_trading_rules/rules.md
-EUR_OMXH_FRICTION_HURDLE = Decimal("0.0025")
+# Shared System Thresholds (python/thresholds.py, checked against gem_trading_rules/rules.md)
 FRONT_RUN_FACTOR = Decimal("0.9975")
 SWEEP_LIMIT_FACTOR = Decimal("0.9950")
 
-VIX_NEW_RISK_VETO = 20.0
-VVIX_NEW_RISK_VETO = 105.0
-VIXY_VELOCITY_ALERT = 5.0
-IEF_YIELD_ALERT = -0.15
-RVOL_CONFIRMATION = 1.5
-VWAP_EXECUTION_BLOCK_PCT = 3.0
+VIX_NEW_RISK_VETO = thresholds.VIX_FEAR_THRESHOLD  # ENH_72 names VIX_FEAR_THRESHOLD
+VVIX_NEW_RISK_VETO = thresholds.VVIX_SHOCK_THRESHOLD
+VIXY_VELOCITY_ALERT = thresholds.VIXY_VELOCITY_CRITICAL
+IEF_YIELD_ALERT = thresholds.IEF_YIELD_ALERT_THRESHOLD
+RVOL_CONFIRMATION = thresholds.RVOL_CONFIRMATION
+VWAP_EXECUTION_BLOCK_PCT = thresholds.VWAP_EXECUTION_BLOCK
 
 # Owner-approved Amendment A-3 (RATES_CREDIT_STRESS_GATE, rules.md): new-BUY size caps by
 # rates_credit_stress state, and setups barred from new BUYs/add-ons on WARNING.
@@ -257,13 +261,13 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
             vol_regime_tag = str(row["volatility_regime"]).strip().upper()
             break
 
-    if (vix is not None and vix > VIX_NEW_RISK_VETO) or (vixy_chg is not None and vixy_chg > VIXY_VELOCITY_ALERT):
+    if (vix is not None and vix > thresholds.VOLATILITY_REGIME_HIGH) or (vixy_chg is not None and vixy_chg > VIXY_VELOCITY_ALERT):
         vol_state = "BEAR_VOLATILE"
     elif spy_below_50 and (qqq_below_50 or not qqq_ma50):
         vol_state = "BEAR_QUIET"
-    elif spy_above_50 and (vix is not None and vix < 18.0):
+    elif spy_above_50 and (vix is not None and vix < thresholds.VIX_BULL_QUIET_CEILING):
         vol_state = "BULL_QUIET"
-    elif spy_above_50 and (spy_ma20 is not None and spy_ma50 is not None and spy_ma20 > spy_ma50) and (vix is None or vix <= VIX_NEW_RISK_VETO):
+    elif spy_above_50 and (spy_ma20 is not None and spy_ma50 is not None and spy_ma20 > spy_ma50) and (vix is None or vix <= thresholds.VOLATILITY_REGIME_HIGH):
         vol_state = "BULL_VOLATILE"
     else:
         vol_state = "NEUTRAL"
