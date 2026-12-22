@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.34">
+    <link rel="stylesheet" href="styles.css?v=19.35">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -979,6 +979,9 @@
                                         <label class="colab-sched-chip" title="T4 GPU (~20s) · Runs 09:45 &amp; 15:15 ET">
                                             <input type="checkbox" class="colab-sched-job-cb" data-sched-job="tail_risk" checked> Tail Risk T4 (2×)
                                         </label>
+                                        <label class="colab-sched-chip" title="T4 GPU (~25s, 100% public macro/sector ETFs) · Runs 09:45 &amp; 15:15 ET">
+                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="regime_hmm" checked> Regime HMM T4 (2×)
+                                        </label>
                                         <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45 &amp; 12:30 ET">
                                             <input type="checkbox" class="colab-sched-job-cb" data-sched-job="quant_scout" checked> Stock Finder (2×)
                                         </label>
@@ -1043,6 +1046,22 @@
                                         </footer>
                                     </article>
 
+                                    <article class="colab-card" data-colab-card="regime_hmm">
+                                        <header class="colab-card-header">
+                                            <h4>🧠 Regime HMM (4-State)</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-t4">T4 GPU</span>
+                                                <span id="colab-status-regime_hmm" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <p id="colab-meta-regime_hmm" class="colab-card-meta">4-state macro/sector HMM transition odds &amp; correlation-spike early warning.</p>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <button id="colab-run-regime-hmm-btn" type="button" class="glow-btn outline mini"
+                                                title="Run GPU 4-State Multi-Asset HMM Regime Probabilities &amp; Correlation Spike Detector on Colab T4 (~25s; public macro ETFs only)">▶ Run</button>
+                                        </footer>
+                                    </article>
+
                                     <article class="colab-card" data-colab-card="quant_scout">
                                         <header class="colab-card-header">
                                             <h4>🔭 Stock Finder (500+)</h4>
@@ -1101,6 +1120,15 @@
                                 </div>
 
                                 <!-- ─── Detailed Output Panels ─── -->
+                                <section id="colab-regime-hmm-card" class="colab-detail-card" hidden aria-label="Multi-Asset HMM Regime Probabilities">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">🧠 Multi-Asset HMM Regime Probabilities (Advisory)</span>
+                                        <span id="colab-hmm-detail-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-hmm-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div id="colab-hmm-bars" class="colab-hmm-bars"></div>
+                                </section>
+
                                 <section id="colab-walk-forward-card" class="colab-detail-card" hidden aria-label="GPU Strategy Backtest Results">
                                     <div class="colab-tail-risk-header">
                                         <span class="colab-tail-risk-title">🧪 GPU Walk-Forward Strategy Backtest Results (Protocol 06 Read-Only)</span>
@@ -1385,7 +1413,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.67"></script>
+    <script src="app.js?v=19.68"></script>
     <script src="modern_ui.js?v=18.93"></script>
 </body>
 

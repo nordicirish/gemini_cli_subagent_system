@@ -187,6 +187,23 @@ const API = {
                 },
             },
         },
+        colab_regime_hmm: {
+            loaded: true,
+            fresh: true,
+            stale: false,
+            age_hours: 0.3,
+            generated_at_utc: '2026-12-22T22:00:00Z',
+            advisory_only: true,
+            device_used: 'cuda:Tesla T4',
+            current_state: 'ROTATION_CHOP',
+            state_probs: { CALM_TREND: 0.25, ROTATION_CHOP: 0.55, HIGH_VOL_STRESS: 0.16, CRISIS_CONTAGION: 0.04 },
+            p_stress_or_crisis_5d_pct: 22.0,
+            p_regime_shift_5d_pct: 28.0,
+            avg_corr_20d: 0.48,
+            corr_zscore: 0.6,
+            correlation_spike_warning: false,
+            stress_early_warning: false,
+        },
     },
     '/api/analytics/execution': {
         source: 'python_deterministic',
@@ -336,11 +353,12 @@ const API = {
             backtest_evidence: { loaded: true, freshness: { fresh: true, stale: false } },
             news_digest: { loaded: true, item_count: 3, freshness: { fresh: true, stale: false, age_hours: 2.5, ttl_hours: 24 } },
             tail_risk: { loaded: true, item_count: 2, freshness: { fresh: true, stale: false, age_hours: 0.4, ttl_hours: 24 } },
+            regime_hmm: { loaded: true, item_count: 0, freshness: { fresh: true, stale: false, age_hours: 0.3, ttl_hours: 24 } },
         },
         schedule: {
             enabled: false,
             slots_et: ['09:45', '12:30', '15:15'],
-            jobs: ['vol_surface', 'sec_nlp', 'tail_risk', 'quant_scout'],
+            jobs: ['vol_surface', 'sec_nlp', 'tail_risk', 'regime_hmm', 'quant_scout'],
             next_slot_et: 'Tomorrow 09:45 ET',
             last_slot_key: null,
         },
@@ -350,6 +368,26 @@ const API = {
             percent: 0,
             step_label: 'Install uv',
             jobs: {},
+        },
+    },
+    '/api/colab/artifacts/regime_hmm': {
+        artifact_type: 'regime_hmm',
+        loaded: true,
+        freshness: { fresh: true, stale: false, age_hours: 0.3, ttl_hours: 24.0 },
+        data: {
+            schema_version: '2.0',
+            generated_at_utc: '2026-12-22T22:00:00Z',
+            advisory_only: true,
+            device_used: 'cuda:Tesla T4',
+            sessions_used: 500,
+            current_state: 'HIGH_VOL_STRESS',
+            state_probs: { CALM_TREND: 0.08, ROTATION_CHOP: 0.22, HIGH_VOL_STRESS: 0.58, CRISIS_CONTAGION: 0.12 },
+            p_stress_or_crisis_5d_pct: 48.5,
+            p_regime_shift_5d_pct: 34.0,
+            avg_corr_20d: 0.76,
+            corr_zscore: 2.3,
+            correlation_spike_warning: true,
+            stress_early_warning: true,
         },
     },
     '/api/colab/artifacts/tail_risk': {
@@ -3652,17 +3690,41 @@ async function main() {
         const wfTbody = window.document.getElementById('colab-wf-tbody');
         const schedToggle = window.document.getElementById('colab-auto-schedule-toggle');
         const schedStatus = window.document.getElementById('colab-schedule-status-text');
+        const hmmBtn = window.document.getElementById('colab-run-regime-hmm-btn');
+        const hmmCard = window.document.getElementById('colab-regime-hmm-card');
+        const hmmBars = window.document.getElementById('colab-hmm-bars');
+        const briefList = window.document.getElementById('action-brief-list');
+        if (typeof window.renderActionBrief === 'function') {
+            window.renderActionBrief({}, {
+                colab_regime_hmm: {
+                    loaded: true,
+                    fresh: true,
+                    current_state: 'HIGH_VOL_STRESS',
+                    p_stress_or_crisis_5d_pct: 48.5,
+                    avg_corr_20d: 0.76,
+                    corr_zscore: 2.3,
+                    correlation_spike_warning: true,
+                    stress_early_warning: true,
+                },
+            });
+        }
         if (viewWfBtn) viewWfBtn.click();
+        if (hmmBtn) hmmBtn.click();
         if (schedToggle) {
             schedToggle.checked = true;
             schedToggle.dispatchEvent(new window.Event('change', { bubbles: true }));
         }
         await new Promise((r) => setTimeout(r, 40));
-        check('Research UI redesign: 6 semantic cards, View Results backtest card, and session auto-schedule toggle', () => {
+        check('Research UI redesign: 7 semantic cards, View Results backtest card, HMM state bars, Today warning, and session auto-schedule', () => {
             const cards = window.document.querySelectorAll('#research-content article.colab-card');
-            assert.strictEqual(cards.length, 6, `Expected 6 organized Research cards, got ${cards.length}`);
+            assert.strictEqual(cards.length, 7, `Expected 7 organized Research cards, got ${cards.length}`);
             assert(wfCard && !wfCard.hidden, '#colab-walk-forward-card should reveal after clicking View Results');
             assert(wfTbody && wfTbody.textContent.includes('Sharpe Ratio'), `Missing OOS metrics table in backtest card: ${wfTbody && wfTbody.textContent}`);
+            assert(hmmCard && !hmmCard.hidden, '#colab-regime-hmm-card should be visible when regime_hmm artifact is loaded');
+            assert(hmmBars && hmmBars.querySelectorAll('.colab-hmm-bar-item').length === 4, 'Expected 4 HMM state probability bars');
+            assert(briefList && briefList.textContent.includes('HMM Regime Early Warning'), `Expected HMM early warning in Today brief: ${briefList && briefList.textContent}`);
+            const hmmPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/regime_hmm');
+            assert(hmmPost, 'Expected POST /api/colab/jobs/regime_hmm on Regime HMM click');
             const schedPost = colabJobPosts.find((p) => p.path === '/api/colab/schedule');
             assert(schedPost && schedPost.body && schedPost.body.enabled === true, 'Expected POST /api/colab/schedule with enabled=true');
             assert(schedStatus && schedStatus.textContent.includes('Active'), `Expected Active schedule status, got: ${schedStatus && schedStatus.textContent}`);

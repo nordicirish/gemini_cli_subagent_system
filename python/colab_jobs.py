@@ -82,15 +82,16 @@ STARTUP_PIPELINE_ORDER: Tuple[str, ...] = (
 
 NY_TZ = ZoneInfo("America/New_York")
 SESSION_AUTO_SLOTS_ET: Tuple[str, ...] = ("09:45", "12:30", "15:15")
-SESSION_AUTO_ALLOWED_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "quant_scout")
-# Which slots each auto-eligible job runs on: fast/intraday jobs on all 3; tail_risk open+preclose; scout open+midday.
+SESSION_AUTO_ALLOWED_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "regime_hmm", "quant_scout")
+# Which slots each auto-eligible job runs on: fast/intraday jobs on all 3; tail_risk & regime_hmm open+preclose; scout open+midday.
 SESSION_AUTO_JOB_SLOTS: Dict[str, Tuple[str, ...]] = {
     "vol_surface": ("09:45", "12:30", "15:15"),
     "sec_nlp": ("09:45", "12:30", "15:15"),
     "tail_risk": ("09:45", "15:15"),
+    "regime_hmm": ("09:45", "15:15"),
     "quant_scout": ("09:45", "12:30"),
 }
-DEFAULT_SESSION_AUTO_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "quant_scout")
+DEFAULT_SESSION_AUTO_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "regime_hmm", "quant_scout")
 SESSION_SCHEDULER_POLL_SECONDS = 60
 SCHEDULE_FILENAME = "colab_schedule.json"
 
@@ -130,6 +131,13 @@ JOB_SPEC: Dict[str, Dict[str, Any]] = {
         "worker_filename": "tail_risk_worker.py",
         "label": "Fat-Tail Monte Carlo & CVaR Stress",
         "description": "GPU Student-t + Merton jump-diffusion portfolio CVaR, VIX>30 stress, 15%-trim reduction & gap-stop risk",
+    },
+    "regime_hmm": {
+        "artifact_type": "regime_hmm",
+        "default_accelerator": "T4",
+        "worker_filename": "regime_hmm_worker.py",
+        "label": "Multi-Asset HMM Regime Probabilities",
+        "description": "GPU 4-state HMM regime posterior probabilities, 5-day transition risk & cross-sector correlation spike detector (advisory)",
     },
     "news_digest": {
         "artifact_type": "news_digest",
@@ -321,6 +329,10 @@ class ColabJobManager:
             payload["decision_log_summary"] = bundle.get("decision_log_summary", [])
         if job_type == "sec_nlp":
             # The SEC worker reads ticker strings only; holding weights never need to leave the machine.
+            payload.pop("portfolio_weights_pct", None)
+        if job_type == "regime_hmm":
+            # 100% public macro/sector ETFs only; never send portfolio symbols or weights.
+            payload["symbols"] = []
             payload.pop("portfolio_weights_pct", None)
         if job_type == "news_digest":
             # Ticker strings only: portfolio + watchlist first (priority), then cached Stock Finder ideas.

@@ -3023,10 +3023,38 @@ def run_news_alerts_now():
     }
 
 
+def _maybe_record_regime_hmm_alert(analytics_bundle: Dict[str, Any]) -> None:
+    """Posts a deduped advisory alert when a fresh HMM regime run flags stress or correlation spike."""
+    hmm = (analytics_bundle or {}).get("colab_regime_hmm")
+    if not isinstance(hmm, dict) or not hmm.get("loaded") or not hmm.get("fresh") or not hmm.get("stress_early_warning"):
+        return
+    gen_at = str(hmm.get("generated_at_utc") or "").strip()
+    state = str(hmm.get("current_state") or "UNKNOWN").strip()
+    if not gen_at:
+        return
+    stress_5d = hmm.get("p_stress_or_crisis_5d_pct")
+    corr_z = hmm.get("corr_zscore")
+    corr_flag = " · Correlation spike" if hmm.get("correlation_spike_warning") else ""
+    try:
+        ALERT_MONITOR.record_external_event(
+            source="regime_hmm",
+            dedupe_key=f"{gen_at}:{state}",
+            label="HMM Regime Warning",
+            message=(
+                f"Advisory HMM state {state}: 5d stress/crisis risk {stress_5d}% "
+                f"(20d sector corr z={corr_z}{corr_flag})."
+            ),
+        )
+    except Exception:
+        pass
+
+
 @app.get("/api/analytics")
 def get_precomputed_analytics():
     """Read-only deterministic Regime, Veto, Mandate, and Trim Sizer analytics."""
-    return _with_portfolio_risk(ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context()))
+    bundle = _with_portfolio_risk(ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context()))
+    _maybe_record_regime_hmm_alert(bundle)
+    return bundle
 
 
 @app.get("/api/analytics/backtest")

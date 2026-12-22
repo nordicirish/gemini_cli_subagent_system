@@ -78,7 +78,13 @@ function updateVolatilityRegimePill(state) {
     const vixyRoc = regimeSample && Number.isFinite(Number(regimeSample.vixy_roc))
         ? `VIXY RoC: ${Number(regimeSample.vixy_roc).toFixed(2)}%`
         : '';
-    const tooltip = ['Volatility Regime', rawRegime || 'Pending', vixVal, vixyRoc].filter(Boolean).join(' · ');
+    const hmmInfo = (_lastQuantAnalytics && _lastQuantAnalytics.colab_regime_hmm && _lastQuantAnalytics.colab_regime_hmm.loaded)
+        ? _lastQuantAnalytics.colab_regime_hmm
+        : null;
+    const hmmTip = hmmInfo
+        ? `HMM: ${hmmInfo.current_state} (5d stress ${Number(hmmInfo.p_stress_or_crisis_5d_pct || 0).toFixed(0)}%, corr z=${Number(hmmInfo.corr_zscore || 0).toFixed(1)})`
+        : '';
+    const tooltip = ['Volatility Regime', rawRegime || 'Pending', vixVal, vixyRoc, hmmTip].filter(Boolean).join(' · ');
     pill.title = tooltip;
 
     const moodEl = document.getElementById('brief-mood-summary');
@@ -5437,6 +5443,25 @@ function renderActionBrief(state, analytics) {
         });
     }
 
+    // 2b. Advisory Multi-Asset HMM Regime Early Warning (ranked advisory after hard vetoes/filings/rotation)
+    const hmm = data.colab_regime_hmm && typeof data.colab_regime_hmm === 'object' ? data.colab_regime_hmm : null;
+    if (hmm && hmm.loaded && hmm.stress_early_warning) {
+        const stLbl = _escAlertHtml(String(hmm.current_state || '').replace(/_/g, ' '));
+        const p5d = Number(hmm.p_stress_or_crisis_5d_pct || 0).toFixed(0);
+        const corrTxt = hmm.correlation_spike_warning
+            ? ` · Cross-sector correlation spike (20d avg ${Number(hmm.avg_corr_20d || 0).toFixed(2)}, z=${Number(hmm.corr_zscore || 0).toFixed(1)})`
+            : '';
+        items.push({
+            rank: 4.5,
+            severity: hmm.current_state === 'CRISIS_CONTAGION' ? 'severity-critical' : 'severity-warn',
+            title: `HMM Regime Early Warning (${stLbl})`,
+            desc: `Advisory 4-state HMM estimates ${p5d}% 5-day stress/crisis probability${corrTxt}.`,
+            btnLabel: 'Open Research',
+            action: 'view',
+            arg: 'research',
+        });
+    }
+
     // 3. SEC Filing / Dilution Risk (Colab SEC NLP + Live 72h EDGAR warnings)
     // Only tickers the owner holds or watches count. The Colab bundle can carry stale or scout
     // symbols, and secDilutionCache fills for any ticker whose details were opened.
@@ -6067,6 +6092,11 @@ async function fetchColabMcpStatus() {
         } else {
             renderTailRiskCard(null);
         }
+        if (data && data.artifacts && data.artifacts.regime_hmm && data.artifacts.regime_hmm.loaded) {
+            await fetchRegimeHmmArtifact();
+        } else {
+            renderRegimeHmmCard(null);
+        }
         renderColabCardBadges(data && data.artifacts ? data.artifacts : {});
         renderColabScheduleControls(data && data.schedule ? data.schedule : null);
         renderNewsDigestMeta(data && data.artifacts ? data.artifacts.news_digest : null);
@@ -6076,7 +6106,7 @@ async function fetchColabMcpStatus() {
 
 function renderColabCardBadges(artifacts) {
     const map = artifacts || {};
-    const keys = ['vol_surface', 'sec_nlp', 'tail_risk', 'quant_scout', 'backtest_evidence', 'news_digest'];
+    const keys = ['vol_surface', 'sec_nlp', 'tail_risk', 'regime_hmm', 'quant_scout', 'backtest_evidence', 'news_digest'];
     keys.forEach((key) => {
         const st = map[key] || null;
         const pill = document.getElementById(`colab-status-${key}`);
@@ -6261,13 +6291,19 @@ async function fetchWalkForwardArtifactAndShow() {
     } catch (_) {}
 }
 
+let _lastWalkForwardPayload = null;
+
 function renderWalkForwardMeta(statusObj, fullPayload = null) {
     const el = document.getElementById('colab-walk-forward-meta');
     if (!el) return;
     if (fullPayload && fullPayload.baseline_metrics && fullPayload.candidate_metrics) {
-        const bSr = Number(fullPayload.baseline_metrics.sharpe_ratio || 0).toFixed(2);
-        const cSr = Number(fullPayload.candidate_metrics.sharpe_ratio || 0).toFixed(2);
-        const sv = fullPayload.statistical_validation || {};
+        _lastWalkForwardPayload = fullPayload;
+    }
+    const effPayload = fullPayload || _lastWalkForwardPayload;
+    if (effPayload && effPayload.baseline_metrics && effPayload.candidate_metrics) {
+        const bSr = Number(effPayload.baseline_metrics.sharpe_ratio || 0).toFixed(2);
+        const cSr = Number(effPayload.candidate_metrics.sharpe_ratio || 0).toFixed(2);
+        const sv = effPayload.statistical_validation || {};
         const gridTxt = sv.grid_size ? ` · ${sv.grid_size} combos` : '';
         const dsrTxt = Number.isFinite(Number(sv.deflated_sharpe_prob))
             ? ` · DSR ${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%`
@@ -6291,6 +6327,94 @@ function renderWalkForwardMeta(statusObj, fullPayload = null) {
     const deltas = Number(statusObj.item_count || 0);
     el.textContent = `Strategy backtest (T4): ${deltas} rule delta${deltas === 1 ? '' : 's'} (${age})`;
     el.className = `colab-digest-meta ${fresh ? 'is-fresh' : 'is-stale'}`;
+}
+
+async function fetchRegimeHmmArtifact() {
+    try {
+        const res = await fetch(`${API_BASE}/colab/artifacts/regime_hmm`);
+        if (!res.ok) return;
+        const payload = await res.json();
+        renderRegimeHmmCard(payload && payload.data ? payload.data : payload);
+    } catch (_) {}
+}
+
+function renderRegimeHmmCard(data) {
+    const card = document.getElementById('colab-regime-hmm-card');
+    const metaEl = document.getElementById('colab-hmm-detail-meta');
+    const kpisEl = document.getElementById('colab-hmm-kpis');
+    const barsEl = document.getElementById('colab-hmm-bars');
+    const cardSummary = document.getElementById('colab-meta-regime_hmm');
+    if (!card || !kpisEl || !barsEl) return;
+    if (!data || !data.current_state || !data.state_probs) {
+        card.hidden = true;
+        return;
+    }
+    const curLabel = String(data.current_state).replace(/_/g, ' ');
+    const pStress = Number(data.p_stress_or_crisis_5d_pct || 0);
+    const pShift = Number(data.p_regime_shift_5d_pct || 0);
+    const avgCorr = Number(data.avg_corr_20d || 0);
+    const corrZ = Number(data.corr_zscore || 0);
+    if (cardSummary) {
+        const spike = data.correlation_spike_warning ? ' · Corr Spike!' : '';
+        cardSummary.textContent = `${curLabel} · 5d Stress ${pStress.toFixed(0)}% · Corr ${avgCorr.toFixed(2)} (z=${corrZ.toFixed(1)})${spike}`;
+    }
+    if (metaEl) {
+        const parts = [
+            data.sessions_used ? `${data.sessions_used} sessions` : '',
+            data.device_used ? String(data.device_used) : '',
+        ].filter(Boolean);
+        metaEl.textContent = parts.join(' · ');
+    }
+    kpisEl.textContent = '';
+    const kpiDefs = [
+        ['Current State', curLabel, Boolean(data.stress_early_warning)],
+        ['5d Stress/Crisis', `${pStress.toFixed(1)}%`, pStress >= 35],
+        ['5d Shift Odds', `${pShift.toFixed(1)}%`, false],
+        ['20d Sector Corr', `${avgCorr.toFixed(2)} (z=${corrZ.toFixed(1)})`, Boolean(data.correlation_spike_warning)],
+    ];
+    kpiDefs.forEach(([label, val, danger]) => {
+        const box = document.createElement('div');
+        box.className = 'colab-tail-risk-kpi';
+        const lEl = document.createElement('span');
+        lEl.className = 'colab-tail-risk-kpi-label';
+        lEl.textContent = label;
+        const vEl = document.createElement('span');
+        vEl.className = danger ? 'colab-tail-risk-kpi-val is-danger' : 'colab-tail-risk-kpi-val';
+        vEl.textContent = val;
+        box.appendChild(lEl);
+        box.appendChild(vEl);
+        kpisEl.appendChild(box);
+    });
+    barsEl.textContent = '';
+    const stateDefs = [
+        ['CALM_TREND', 'Calm Trend', 'is-calm'],
+        ['ROTATION_CHOP', 'Rotation Chop', 'is-chop'],
+        ['HIGH_VOL_STRESS', 'High-Vol Stress', 'is-stress'],
+        ['CRISIS_CONTAGION', 'Crisis Contagion', 'is-crisis'],
+    ];
+    stateDefs.forEach(([key, label, fillCls]) => {
+        const pct = Math.max(0, Math.min(100, Number(data.state_probs[key] || 0) * 100));
+        const item = document.createElement('div');
+        item.className = 'colab-hmm-bar-item';
+        const top = document.createElement('div');
+        top.className = 'colab-hmm-bar-top';
+        const nameSp = document.createElement('span');
+        nameSp.textContent = label;
+        const valSp = document.createElement('span');
+        valSp.textContent = `${pct.toFixed(1)}%`;
+        top.appendChild(nameSp);
+        top.appendChild(valSp);
+        const track = document.createElement('div');
+        track.className = 'colab-hmm-bar-track';
+        const fill = document.createElement('div');
+        fill.className = `colab-hmm-bar-fill ${fillCls}`;
+        fill.style.width = `${pct.toFixed(1)}%`;
+        track.appendChild(fill);
+        item.appendChild(top);
+        item.appendChild(track);
+        barsEl.appendChild(item);
+    });
+    card.hidden = false;
 }
 
 async function fetchTailRiskArtifact() {
@@ -6546,6 +6670,8 @@ if (dColabScoutBtn) dColabScoutBtn.addEventListener('click', () => launchColabJo
 if (dColabSecBtn) dColabSecBtn.addEventListener('click', () => launchColabJob('sec_nlp', dColabSecBtn));
 const dColabTailRiskBtn = document.getElementById('colab-run-tail-risk-btn');
 if (dColabTailRiskBtn) dColabTailRiskBtn.addEventListener('click', () => launchColabJob('tail_risk', dColabTailRiskBtn));
+const dColabRegimeHmmBtn = document.getElementById('colab-run-regime-hmm-btn');
+if (dColabRegimeHmmBtn) dColabRegimeHmmBtn.addEventListener('click', () => launchColabJob('regime_hmm', dColabRegimeHmmBtn));
 const dColabGpuWfBtn = document.getElementById('colab-run-gpu-walk-forward-btn');
 if (dColabGpuWfBtn) dColabGpuWfBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabGpuWfBtn));
 const dColabViewWfBtn = document.getElementById('colab-view-walk-forward-btn');
@@ -6586,8 +6712,10 @@ if (dScoutModalTbody) {
 
 window.fetchColabMcpStatus = fetchColabMcpStatus;
 window.fetchTailRiskArtifact = fetchTailRiskArtifact;
+window.fetchRegimeHmmArtifact = fetchRegimeHmmArtifact;
 window.fetchWalkForwardArtifactAndShow = fetchWalkForwardArtifactAndShow;
 window.renderTailRiskCard = renderTailRiskCard;
+window.renderRegimeHmmCard = renderRegimeHmmCard;
 window.renderWalkForwardCard = renderWalkForwardCard;
 window.renderWalkForwardMeta = renderWalkForwardMeta;
 window.renderColabScheduleControls = renderColabScheduleControls;

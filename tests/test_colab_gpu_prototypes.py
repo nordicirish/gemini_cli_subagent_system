@@ -18,7 +18,7 @@ import tools
 import web_server
 from analytics_engine import ANALYTICS_ENGINE
 from unittest.mock import patch
-from colab_workers import tail_risk_worker, walk_forward_worker
+from colab_workers import regime_hmm_worker, tail_risk_worker, walk_forward_worker
 
 
 def _make_synthetic_ohlcv(n_bars: int = 240, *, drift: float = 0.0005, vol: float = 0.03, seed: int = 7) -> pd.DataFrame:
@@ -320,6 +320,90 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
             rev_ev = web_server._build_review_evidence(limit=5)
         self.assertTrue(rev_ev["gpu_walk_forward_backtest"]["loaded"])
         self.assertEqual(rev_ev["gpu_walk_forward_backtest"]["statistical_validation"]["grid_size"], 180)
+
+
+class TestRegimeHmmWorkerAndIntegration(unittest.TestCase):
+    def _make_macro_panel(self, n_calm: int = 160, n_stress: int = 60):
+        rng = np.random.default_rng(77)
+        total = n_calm + n_stress
+        dates = pd.date_range("2025-01-02", periods=total, freq="B")
+        common_calm = rng.normal(0.0007, 0.005, size=n_calm)
+        common_stress = rng.normal(-0.004, 0.028, size=n_stress)
+        common = np.concatenate([common_calm, common_stress])
+
+        def _df_from_rets(rets, base=100.0):
+            close = base * np.exp(np.cumsum(rets))
+            return pd.DataFrame({"Open": close, "High": close * 1.01, "Low": close * 0.99, "Close": close, "Volume": 1_000_000}, index=dates)
+
+        hist = {}
+        hist["SPY"] = _df_from_rets(common, 500.0)
+        hist["QQQ"] = _df_from_rets(common * 1.15 + rng.normal(0, 0.004, size=total), 420.0)
+        hist["IWM"] = _df_from_rets(common * 1.10 + rng.normal(0, 0.006, size=total), 200.0)
+        hist["IEF"] = _df_from_rets(-common * 0.25 + rng.normal(0, 0.003, size=total), 95.0)
+        hist["HYG"] = _df_from_rets(common * 0.65 + rng.normal(0, 0.003, size=total), 78.0)
+        # VIX spikes from ~14 in calm to ~34 in stress
+        vix_close = np.concatenate([14.0 + rng.normal(0, 1.0, size=n_calm), 34.0 + rng.normal(0, 3.0, size=n_stress)])
+        vix_close = np.clip(vix_close, 10.0, 80.0)
+        hist["^VIX"] = pd.DataFrame({"Open": vix_close, "High": vix_close, "Low": vix_close, "Close": vix_close, "Volume": 0}, index=dates)
+
+        for idx, etf in enumerate(("XLK", "XLF", "XLV", "XLE", "XLI", "XLY")):
+            idio_calm = rng.normal(0.0, 0.012, size=n_calm)
+            idio_stress = rng.normal(0.0, 0.005, size=n_stress)  # high correlation contagion in stress
+            rets = np.concatenate([0.35 * common_calm + idio_calm, 0.95 * common_stress + idio_stress])
+            hist[etf] = _df_from_rets(rets, 100.0 + idx * 10.0)
+        return hist
+
+    def test_hmm_detects_stress_regime_and_validates_schema_v2(self):
+        hist = self._make_macro_panel()
+        raw = regime_hmm_worker.run_regime_hmm_analysis(hist, prefer_gpu=False, seed=42)
+        val = colab_calibration.validate_regime_hmm_artifact(raw)
+
+        self.assertTrue(val["advisory_only"])
+        self.assertAlmostEqual(sum(val["state_probs"].values()), 1.0, delta=0.01)
+        self.assertIn(val["current_state"], ("HIGH_VOL_STRESS", "CRISIS_CONTAGION"))
+        self.assertTrue(val["stress_early_warning"])
+        self.assertGreater(val["avg_corr_20d"], 0.65)
+
+        # Fail-closed check: bad state_probs sum rejected
+        bad = dict(val, state_probs={k: 0.5 for k in val["state_probs"]})
+        with self.assertRaises(ValueError):
+            colab_calibration.validate_regime_hmm_artifact(bad)
+
+    def test_hmm_zero_secret_inputs_scheduler_analytics_alert_and_mcp(self):
+        self.assertEqual(colab_jobs.JOB_SPEC["regime_hmm"]["default_accelerator"], "T4")
+        self.assertIn("regime_hmm", colab_jobs.SESSION_AUTO_ALLOWED_JOBS)
+        self.assertEqual(colab_jobs.SESSION_AUTO_JOB_SLOTS["regime_hmm"], ("09:45", "15:15"))
+        read_tool = next(t for t in mcp_readonly_server.TOOLS if t["name"] == "read_colab_quant_signals")
+        self.assertIn("regime_hmm", read_tool["inputSchema"]["properties"]["artifact_type"]["enum"])
+
+        with tempfile.TemporaryDirectory() as td:
+            mgr = colab_jobs.ColabJobManager(cache_dir=td)
+            inputs = mgr._build_job_inputs("regime_hmm", {}, service=None)
+            self.assertEqual(inputs["symbols"], [])
+            self.assertNotIn("portfolio_weights_pct", inputs)
+
+            raw = regime_hmm_worker.run_regime_hmm_analysis(self._make_macro_panel(), prefer_gpu=False, seed=42)
+            res = colab_calibration.import_colab_artifact("regime_hmm", raw, cache_dir=td)
+            self.assertEqual(res["status"], "success")
+
+            mcp_out = json.loads(tools.read_colab_quant_signals(artifact_type="regime_hmm", cache_dir=td))
+            self.assertTrue(mcp_out["artifacts"]["regime_hmm"]["loaded"])
+            self.assertIn("state_probs", mcp_out["artifacts"]["regime_hmm"]["data"])
+
+        validated = colab_calibration.validate_regime_hmm_artifact(raw)
+        with (
+            patch("analytics_engine.load_colab_artifact", side_effect=lambda t: validated if t == "regime_hmm" else None),
+            patch("analytics_engine.get_artifact_status", return_value={"freshness": {"fresh": True, "stale": False, "age_hours": 0.1}}),
+        ):
+            ev = ANALYTICS_ENGINE.evaluate({"status": "OPEN", "tickers": []}, {"mutable_state": {"portfolio_snapshot": []}})
+        self.assertTrue(ev["colab_regime_hmm"]["loaded"])
+        self.assertTrue(ev["colab_regime_hmm"]["stress_early_warning"])
+
+        recorded = []
+        with patch.object(web_server.ALERT_MONITOR, "record_external_event", side_effect=lambda **kw: recorded.append(kw)):
+            web_server._maybe_record_regime_hmm_alert(ev)
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["source"], "regime_hmm")
 
 
 if __name__ == "__main__":

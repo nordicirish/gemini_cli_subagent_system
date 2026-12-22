@@ -65,6 +65,7 @@ ARTIFACT_REGISTRY: Dict[str, Tuple[str, float]] = {
     "backtest_evidence": ("colab_backtest_evidence.json", 168.0),
     "news_digest": ("colab_news_digest.json", 24.0),
     "tail_risk": ("colab_tail_risk.json", 24.0),
+    "regime_hmm": ("colab_regime_hmm.json", 24.0),
 }
 
 _VALID_DEALER_FLOW_REGIMES = frozenset({
@@ -1056,6 +1057,80 @@ def validate_tail_risk_artifact(payload: Any) -> Dict[str, Any]:
     return out
 
 
+_VALID_HMM_STATES = frozenset({
+    "CALM_TREND",
+    "ROTATION_CHOP",
+    "HIGH_VOL_STRESS",
+    "CRISIS_CONTAGION",
+})
+
+
+def validate_regime_hmm_artifact(payload: Any) -> Dict[str, Any]:
+    """Fail-closed validation for Schema v2.0 Multi-Asset 4-State HMM Regime Probabilities artifact."""
+    out = _validate_v2_envelope(
+        payload,
+        frozenset({
+            "advisory_only",
+            "device_used",
+            "sessions_used",
+            "current_state",
+            "state_probs",
+            "p_stress_or_crisis_5d_pct",
+            "p_regime_shift_5d_pct",
+            "avg_corr_20d",
+            "corr_zscore",
+            "correlation_spike_warning",
+            "stress_early_warning",
+        }),
+    )
+    if payload.get("advisory_only") is not True:
+        raise ValueError("regime_hmm.advisory_only must be boolean True.")
+    out["advisory_only"] = True
+
+    dev_str = str(payload.get("device_used") or "").strip()[:64]
+    if not dev_str:
+        raise ValueError("regime_hmm.device_used must be a non-empty string.")
+    out["device_used"] = dev_str
+
+    if not _is_valid_int(payload.get("sessions_used"), 0, 5000):
+        raise ValueError("regime_hmm.sessions_used must be an integer in [0, 5000].")
+    out["sessions_used"] = int(payload["sessions_used"])
+
+    cur_state = str(payload.get("current_state") or "").strip().upper()
+    if cur_state not in _VALID_HMM_STATES:
+        raise ValueError(f"regime_hmm.current_state must be one of {sorted(_VALID_HMM_STATES)}.")
+    out["current_state"] = cur_state
+
+    raw_probs = payload.get("state_probs")
+    if not isinstance(raw_probs, dict) or set(raw_probs.keys()) != _VALID_HMM_STATES:
+        raise ValueError(f"regime_hmm.state_probs must have exact keys {sorted(_VALID_HMM_STATES)}.")
+    clean_probs: Dict[str, float] = {}
+    for st_name in sorted(_VALID_HMM_STATES):
+        if not _is_valid_number(raw_probs[st_name], 0.0, 1.0):
+            raise ValueError(f"regime_hmm.state_probs[{st_name}] must be in [0.0, 1.0].")
+        clean_probs[st_name] = round(float(raw_probs[st_name]), 4)
+    prob_sum = sum(clean_probs.values())
+    if not (0.98 <= prob_sum <= 1.02):
+        raise ValueError(f"regime_hmm.state_probs must sum to ~1.0 (got {prob_sum:.4f}).")
+    out["state_probs"] = clean_probs
+
+    for k, lo, hi in (
+        ("p_stress_or_crisis_5d_pct", 0.0, 100.0),
+        ("p_regime_shift_5d_pct", 0.0, 100.0),
+        ("avg_corr_20d", -1.0, 1.0),
+        ("corr_zscore", -10.0, 10.0),
+    ):
+        if not _is_valid_number(payload.get(k), lo, hi):
+            raise ValueError(f"regime_hmm.{k} must be finite in [{lo}, {hi}].")
+        out[k] = round(float(payload[k]), 4)
+
+    for bk in ("correlation_spike_warning", "stress_early_warning"):
+        if not isinstance(payload.get(bk), bool):
+            raise ValueError(f"regime_hmm.{bk} must be a boolean.")
+        out[bk] = bool(payload[bk])
+    return out
+
+
 _ARTIFACT_VALIDATORS = {
     "vol_surface": validate_vol_surface_artifact,
     "quant_scout": validate_quant_scout_artifact,
@@ -1063,6 +1138,7 @@ _ARTIFACT_VALIDATORS = {
     "backtest_evidence": validate_backtest_evidence_artifact,
     "news_digest": validate_news_digest_artifact,
     "tail_risk": validate_tail_risk_artifact,
+    "regime_hmm": validate_regime_hmm_artifact,
 }
 
 

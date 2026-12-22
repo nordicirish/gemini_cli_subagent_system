@@ -49,7 +49,7 @@ TOOLS = [
     _tool("read_colab_quant_signals",
           "Cached read-only Google Colab quant artifact for one ticker (use function_calls for unfiltered 'all').",
           {"artifact_type": {"type": "string",
-                             "enum": ["vol_surface", "sec_nlp", "quant_scout", "backtest_evidence", "news_digest", "tail_risk"]},
+                             "enum": ["vol_surface", "sec_nlp", "quant_scout", "backtest_evidence", "news_digest", "tail_risk", "regime_hmm"]},
            "ticker": {"type": "string"}},
           ("artifact_type", "ticker")),
     _tool("run_decision_backtest", "Deterministic forward-return and MAE backtest across recent decision_log entries.",

@@ -1223,6 +1223,38 @@ class AnalyticsEngine:
         except Exception:
             pass
 
+        colab_regime_hmm = {
+            "loaded": False,
+            "fresh": False,
+            "stale": True,
+            "age_hours": None,
+            "generated_at_utc": None,
+        }
+        try:
+            hmm_data = load_colab_artifact("regime_hmm")
+            hmm_status = get_artifact_status("regime_hmm")
+            if isinstance(hmm_data, dict) and hmm_data.get("current_state"):
+                freshness = (hmm_status or {}).get("freshness", {}) if isinstance(hmm_status, dict) else {}
+                colab_regime_hmm = {
+                    "loaded": True,
+                    "fresh": bool(freshness.get("fresh", False)),
+                    "stale": bool(freshness.get("stale", True)),
+                    "age_hours": freshness.get("age_hours"),
+                    "generated_at_utc": hmm_data.get("generated_at_utc"),
+                    "advisory_only": True,
+                    "device_used": hmm_data.get("device_used"),
+                    "current_state": hmm_data.get("current_state"),
+                    "state_probs": dict(hmm_data.get("state_probs") or {}),
+                    "p_stress_or_crisis_5d_pct": hmm_data.get("p_stress_or_crisis_5d_pct"),
+                    "p_regime_shift_5d_pct": hmm_data.get("p_regime_shift_5d_pct"),
+                    "avg_corr_20d": hmm_data.get("avg_corr_20d"),
+                    "corr_zscore": hmm_data.get("corr_zscore"),
+                    "correlation_spike_warning": bool(hmm_data.get("correlation_spike_warning")),
+                    "stress_early_warning": bool(hmm_data.get("stress_early_warning")),
+                }
+        except Exception:
+            pass
+
         vs_lookup = colab_vol_surface["tickers"]
         nlp_lookup = colab_sec_nlp["tickers"]
         tr_lookup = colab_tail_risk["tickers"]
@@ -1261,6 +1293,7 @@ class AnalyticsEngine:
             "colab_sec_nlp": colab_sec_nlp,
             "colab_tail_risk": colab_tail_risk,
             "colab_news_digest": colab_news_digest,
+            "colab_regime_hmm": colab_regime_hmm,
         }
 
     def format_regime_engine_response(

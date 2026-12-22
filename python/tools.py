@@ -883,7 +883,7 @@ def read_colab_quant_signals(
 ) -> str:
     """
     Strictly read-only (<1ms) lookup of cached Google Colab quant artifacts
-    (`vol_surface`, `quant_scout`, `sec_nlp`, `backtest_evidence`, `news_digest`, `tail_risk`) with TTL freshness.
+    (`vol_surface`, `quant_scout`, `sec_nlp`, `backtest_evidence`, `news_digest`, `tail_risk`, `regime_hmm`) with TTL freshness.
     `news_digest` is projected to held / watchlist / top-ranked names (<= 25) so 500+ tickers never flood the prompt.
     Never triggers remote Colab execution and never mutates context/rules.
     """
@@ -940,7 +940,7 @@ def read_colab_quant_signals(
 GLOBAL_TOOL_REGISTRY.register(
     name="read_colab_quant_signals",
     func=read_colab_quant_signals,
-    description="Reads cached Google Colab quant artifacts (vol_surface, quant_scout, sec_nlp, backtest_evidence, news_digest, tail_risk) strictly read-only (<1ms).",
+    description="Reads cached Google Colab quant artifacts (vol_surface, quant_scout, sec_nlp, backtest_evidence, news_digest, tail_risk, regime_hmm) strictly read-only (<1ms).",
     classification="READ",
     required_permission="read_market",
     requires_human_approval=False,
