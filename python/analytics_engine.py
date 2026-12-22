@@ -34,9 +34,9 @@ except ImportError:
     from python import thresholds
 
 try:
-    from broker_fees import estimate_sale, round_trip_costs
+    from broker_fees import EUR_OMXH_ROUND_TRIP_PCT, estimate_sale, round_trip_costs
 except ImportError:
-    from python.broker_fees import estimate_sale, round_trip_costs
+    from python.broker_fees import EUR_OMXH_ROUND_TRIP_PCT, estimate_sale, round_trip_costs
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -916,7 +916,7 @@ class AnalyticsEngine:
                     "action": "MANDATORY_25PCT_MIDDAY_TRIM",
                     "trim_pct": 25,
                     "severity": "warning",
-                    "detail": f"Midday sub-VWAP ({dist_vwap:.2f}%) with contracting volume (rVol {rvol:.2f}x < 0.80).",
+                    "detail": f"Midday sub-VWAP ({dist_vwap:.2f}%) with contracting volume (rVol {rvol:.2f}x < {thresholds.MANDATE_50_RVOL:.2f}).",
                 })
 
             if tracker.get("double_top_retest") and (rvol < thresholds.ENH_258_RVOL or tracker.get("rvol_contracting_2x")):
@@ -932,7 +932,7 @@ class AnalyticsEngine:
                     "action": "MANDATORY_10_15PCT_DOUBLE_TOP_TRIM",
                     "trim_pct": 15,
                     "severity": "warning",
-                    "detail": f"Double-top retest within 0.5% of Peak 1 (${dt_peak:.2f}{valley_note}) with weak/decelerating rVol ({rvol:.2f}x).",
+                    "detail": f"Double-top retest within {thresholds.ENH_258_RETEST_WITHIN_PCT:g}% of Peak 1 (${dt_peak:.2f}{valley_note}) with weak/decelerating rVol ({rvol:.2f}x).",
                 })
 
         if tracker.get("rsi_overbought_minutes", 0.0) >= thresholds.MANDATE_38_HOURS * 60.0:
@@ -941,7 +941,7 @@ class AnalyticsEngine:
                 "action": "MANDATORY_15PCT_TIMER_TRIM",
                 "trim_pct": 15,
                 "severity": "warning",
-                "detail": f"RSI > 75 sustained for {tracker['rsi_overbought_minutes']:.0f}m (>= 240m timer).",
+                "detail": f"RSI > {thresholds.MANDATE_38_RSI:g} sustained for {tracker['rsi_overbought_minutes']:.0f}m (>= {thresholds.MANDATE_38_HOURS * 60:g}m timer).",
             })
 
         if dist_vwap is not None and dist_vwap > thresholds.MANDATE_40_VWAP_EXTENSION_PCT and rsi > thresholds.MANDATE_40_RSI:
@@ -950,7 +950,7 @@ class AnalyticsEngine:
                 "action": "MANDATORY_15PCT_SWEEP_TRIM",
                 "trim_pct": 15,
                 "severity": "critical",
-                "detail": f"Parabolic +{dist_vwap:.2f}% VWAP extension with RSI {rsi:.1f} > 85.",
+                "detail": f"Parabolic +{dist_vwap:.2f}% VWAP extension with RSI {rsi:.1f} > {thresholds.MANDATE_40_RSI:g}.",
             })
 
         if tracker.get("gamma_whiplash_lock"):
@@ -966,7 +966,7 @@ class AnalyticsEngine:
                 "rule_id": "ENH_111",
                 "action": "STOP_TIGHTEN_50PCT",
                 "severity": "warning",
-                "detail": "RSI > 75 overlapped SHORT_GAMMA intraday; tighten trailing stop by 50%.",
+                "detail": f"RSI > {thresholds.ENH_111_RSI:g} overlapped SHORT_GAMMA intraday; tighten trailing stop by 50%.",
             })
 
         return mandates
@@ -1149,7 +1149,7 @@ class AnalyticsEngine:
             "as_of_ny": now_ny.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "friction_hurdles": {
                 **round_trip_costs(),
-                "eur_omxh_round_trip_pct": 0.25,
+                "eur_omxh_round_trip_pct": EUR_OMXH_ROUND_TRIP_PCT,
             },
             "regime": regime,
             "macro_calendar": macro_cal,

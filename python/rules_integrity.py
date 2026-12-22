@@ -170,7 +170,7 @@ def _threshold_values(core: str, name: str) -> Dict[str, str]:
     m = re.search(rf"^- \*\*{re.escape(label)}:\*\*\n((?:[ \t]+.*\n?)*)", core, re.MULTILINE)
     if not m:
         return {}
-    return {k.lower(): v for k, v in re.findall(r"^\s+- \*\*(\w+):\*\*\s*(-?[\d.]+)\s*$", m.group(1), re.MULTILINE)}
+    return {k.lower(): v for k, v in re.findall(r"^\s+- \*\*([\w ]+?):\*\*\s*(-?[\d.]+)\s*$", m.group(1), re.MULTILINE)}
 
 
 _RULE_CHECK_SECTION = "## Rule Check Thresholds"

@@ -22,6 +22,15 @@ import pandas as pd
 JSON_START_MARKER = "<<<GEM_COLAB_JSON_START>>>"
 JSON_END_MARKER = "<<<GEM_COLAB_JSON_END>>>"
 
+try:
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, EUR_OMXH_ROUND_TRIP_PCT
+except ImportError:
+    try:
+        from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, EUR_OMXH_ROUND_TRIP_PCT
+    except ImportError:
+        DEFAULT_US_FRICTION_HURDLE_PCT = 0.85
+        EUR_OMXH_ROUND_TRIP_PCT = 0.25
+
 BASELINE_RULE_PARAMS: Dict[str, float] = {
     "trailing_stop_vwap_ext_pct": 2.0,
     "rsi_overbought_gate": 75.0,
@@ -132,7 +141,7 @@ def simulate_strategy_returns(
     df: pd.DataFrame,
     params: Dict[str, float],
     *,
-    friction_hurdle_pct: float = 0.85,
+    friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
 ) -> Tuple[np.ndarray, List[float]]:
     """
     Simulate net daily returns with next-bar execution (`signal[t-1] * ret[t]`)
@@ -250,7 +259,7 @@ def _evaluate_params_across_slice(
         if len(df) < end_idx:
             continue
         sub = df.iloc[:end_idx]
-        friction = 0.25 if sym.endswith(".HE") else default_friction_pct
+        friction = EUR_OMXH_ROUND_TRIP_PCT if sym.endswith(".HE") else default_friction_pct
         rets, trades = simulate_strategy_returns(sub, params, friction_hurdle_pct=friction)
         oos_slice = rets[start_idx:end_idx]
         if len(oos_slice) > 0:
@@ -269,7 +278,7 @@ def run_walk_forward_sweep(
     price_histories: Dict[str, pd.DataFrame],
     *,
     folds: int = 6,
-    friction_hurdle_pct: float = 0.85,
+    friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     param_grid: Optional[Sequence[Dict[str, float]]] = None,
 ) -> Dict[str, Any]:
     """Execute rolling chronological walk-forward sweep returning Schema v2.0 `backtest_evidence`."""
@@ -448,7 +457,7 @@ def run_walk_forward_job(
 
     fetcher = history_fetcher or _yfinance_walk_forward_fetcher
     histories = fetcher(symbols[:50], lookback_years)
-    return run_walk_forward_sweep(histories, folds=6, friction_hurdle_pct=0.85)
+    return run_walk_forward_sweep(histories, folds=6, friction_hurdle_pct=DEFAULT_US_FRICTION_HURDLE_PCT)
 
 
 if __name__ == "__main__":

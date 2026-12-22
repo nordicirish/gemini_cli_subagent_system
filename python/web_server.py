@@ -3416,11 +3416,17 @@ def reset_sector_rotation_thresholds_endpoint():
     return {"status": "success", **enriched}
 
 
+try:
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT as _DEFAULT_US_FRICTION_HURDLE_PCT
+except ImportError:
+    from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT as _DEFAULT_US_FRICTION_HURDLE_PCT
+
+
 class QuantInvestigationRequest(BaseModel):
     study_type: str
     ticker: str
     lookback_days: int = 60
-    friction_pct: float = 0.85
+    friction_pct: float = _DEFAULT_US_FRICTION_HURDLE_PCT
     entry_time_et: str = "15:55"
     exit_cutoff_et: str = "10:30"
     stop_loss_pct: Optional[float] = None

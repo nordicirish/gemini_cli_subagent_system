@@ -17,6 +17,12 @@ from zoneinfo import ZoneInfo
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_MACRO_CALENDAR_PATH = os.path.join("cache", "macro_calendar.json")
 POST_EVENT_GRACE_MINUTES = 30
+ENH_259_WATCH_HOURS = 48.0  # ENH_259: pre-event GEX degradation window (24–48h before Tier-1 release)
+
+try:
+    from thresholds import MACRO_CALENDAR_TIER1_HOURS
+except ImportError:
+    from python.thresholds import MACRO_CALENDAR_TIER1_HOURS
 
 # Scheduled US Tier-1/Tier-2 releases (times in America/New_York HH:MM).
 # Custom or updated dates can be merged from cache/macro_calendar.json.
@@ -127,9 +133,9 @@ def get_macro_calendar_status(
     next_event = upcoming_list[0] if upcoming_list else None
     hours_to_next = next_event["hours_away"] if next_event else None
 
-    shield_active = bool(next_event is not None and hours_to_next is not None and hours_to_next <= 48.0)
+    shield_active = bool(next_event is not None and hours_to_next is not None and hours_to_next <= ENH_259_WATCH_HOURS)
     stop_tighten_factor = 0.5 if shield_active else 1.0
-    if shield_active and hours_to_next is not None and hours_to_next <= 24.0:
+    if shield_active and hours_to_next is not None and hours_to_next <= float(MACRO_CALENDAR_TIER1_HOURS):
         sizing_dampener = 0.5
     elif shield_active:
         sizing_dampener = 0.75

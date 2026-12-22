@@ -21,6 +21,14 @@ JSON_START_MARKER = "<<<GEM_COLAB_JSON_START>>>"
 JSON_END_MARKER = "<<<GEM_COLAB_JSON_END>>>"
 NY_TZ = ZoneInfo("America/New_York")
 
+try:
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
+except ImportError:
+    try:
+        from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
+    except ImportError:
+        DEFAULT_US_FRICTION_HURDLE_PCT = 0.85
+
 _CLOCK_EXIT_SPECS: Tuple[Tuple[str, int], ...] = (
     ("exit_0935_et", 935),
     ("exit_0945_et", 945),
@@ -121,7 +129,7 @@ def main() -> None:
     study = str(inputs.get("study_type") or "overnight_to_morning_peak").strip().lower()
     sym = str(inputs.get("ticker") or "UMAC").strip().upper()
     lb = max(5, min(730, int(inputs.get("lookback_days") or 60)))
-    friction = max(0.0, min(5.0, float(inputs.get("friction_pct") if inputs.get("friction_pct") is not None else 0.85)))
+    friction = max(0.0, min(5.0, float(inputs.get("friction_pct") if inputs.get("friction_pct") is not None else DEFAULT_US_FRICTION_HURDLE_PCT)))
     entry_time = str(inputs.get("entry_time_et") or "15:55")
     cutoff_time = str(inputs.get("exit_cutoff_et") or "10:30")
     stop_pct = _safe_float(inputs.get("stop_loss_pct"))

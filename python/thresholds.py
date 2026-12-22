@@ -26,6 +26,7 @@ RVOL_CONFIRMATION = 1.5
 VWAP_EXECUTION_BLOCK = 3.0          # |distance from VWAP|, %
 
 RISK_FREE_RATE = 0.045              # annual; Black-Scholes GEX and the Merton allocation
+MACRO_CALENDAR_TIER1_HOURS = 24     # hours before Tier-1 macro release (ENH_47 full sizing dampener)
 
 # Rule checks the code enforces (rules_reference.md > Rule Check Thresholds). Percentages are
 # session or VWAP-distance %, times are HHMM New York.
@@ -67,6 +68,7 @@ RULES_SOURCE: Dict[str, Tuple[str, str]] = {
     "RVOL_CONFIRMATION": ("Rvol Confirmation", "value"),
     "VWAP_EXECUTION_BLOCK": ("Vwap Execution Block", "value"),
     "RISK_FREE_RATE": ("Risk Free Rate", "value"),
+    "MACRO_CALENDAR_TIER1_HOURS": ("Macro Calendar Proximity Hours", "tier 1"),
     "MANDATE_38_RSI": ("Check Mandate 38", "rsi"),
     "MANDATE_38_HOURS": ("Check Mandate 38", "hours"),
     "MANDATE_40_VWAP_EXTENSION_PCT": ("Check Mandate 40", "vwap_extension_pct"),

@@ -18,6 +18,12 @@ NORDEA_US_FEES = {  # level: (share of the trade, minimum EUR)
 }
 CURRENCY_FEE = Decimal("0.003")
 ROUND_TRIP_SPREAD = Decimal("0.0013")
+EUR_OMXH_ROUND_TRIP_PCT = 0.25
+# Nordea level-4 US round-trip floor (0.85%); used as baseline default in historical studies/backtests.
+DEFAULT_US_FRICTION_HURDLE_PCT = round(
+    float((2 * (NORDEA_US_FEES[4][0] + CURRENCY_FEE) + ROUND_TRIP_SPREAD) * 100),
+    4,
+)
 
 
 def get_level() -> int:

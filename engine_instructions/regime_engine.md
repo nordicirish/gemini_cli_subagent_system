@@ -14,7 +14,7 @@ Evaluate broader market volatility and trend strength to establish a "Volatility
 The Regime Engine must determine the market state using macro indicators: ADX (Average Directional Index), SPY/QQQ EMAs (20, 50, 200 EMAs), `^VIX`, and the live `DATA_PACKET.volatility_regime` field (`NORMAL` | `ELEVATED` | `HIGH_VOL` | `CRISIS`). It must classify the state into one of the following tags and strictly enforce strategy permissibility:
 
 1. **Bull Quiet / Bull Volatile Regimes:**
-   - **Conditions:** Price above SPY/QQQ 50 EMA, 20 EMA is rising, VIX < 18 or decaying.
+   - **Conditions:** Price above SPY/QQQ 50 EMA, 20 EMA is rising, VIX < `VIX_BULL_QUIET_CEILING` (System Thresholds) or decaying.
    - **Permitted Strategies:** Momentum Breakouts, High Tight Flags (HTFs), Long Pullback Continuations, and Episodic Pivots (Aggressive Mode). Short Pullback Continuations are blocked.
    - **Blocked Strategies:** Mean-Reversion. Fading extremes in a strong trending market is blocked (classified as high risk with negative-expectancy).
 
@@ -24,7 +24,7 @@ The Regime Engine must determine the market state using macro indicators: ADX (A
    - **Blocked Strategies:** Momentum Breakouts. Breakouts have a high failure rate in choppy, non-trending regimes and are blocked.
 
 3. **Bear Volatile / Bear Quiet Regimes:**
-   - **Conditions:** Price below SPY/QQQ 50 EMA (or 200 EMA), VIX > 20, or VIXY velocity > +5.0%.
+   - **Conditions:** Price below SPY/QQQ 50 EMA (or 200 EMA), VIX > `VOLATILITY_REGIME_THRESHOLDS.HIGH`, or VIXY velocity > `VIXY_VELOCITY_CRITICAL` (System Thresholds).
    - **Permitted Strategies:** Mean-Reversion, Parabolic Shorts, Short Pullback Continuations, and Episodic Pivots (Defensive Mode or Short-side).
    - **No Short Entries (ENH_263):** the account cannot sell short, so Parabolic Shorts, short-side Episodic Pivots and Short Pullback Continuations are never entries. On a stock that is not held they are no-trade signals; on a held stock only a Short Pullback Continuation triggers the ENH_263 trim, and only in regular hours after the 10:30 ET MANDATE_47 opening shield, when no other trim rule has already fired on that stock.
    - **Blocked Strategies:** Long Breakouts and Long Pullback Continuations. In a bear regime, long breakouts and long pullbacks are blocked due to high gap-down and breakdown risk.

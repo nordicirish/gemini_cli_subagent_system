@@ -22,7 +22,13 @@ JSON_END_MARKER = "<<<GEM_COLAB_JSON_END>>>"
 
 MAX_EXPIRIES = 6
 MAX_DTE = 90
-DEFAULT_RISK_FREE_RATE = 0.045
+try:
+    from thresholds import RISK_FREE_RATE as DEFAULT_RISK_FREE_RATE
+except ImportError:
+    try:
+        from python.thresholds import RISK_FREE_RATE as DEFAULT_RISK_FREE_RATE
+    except ImportError:
+        DEFAULT_RISK_FREE_RATE = 0.045
 
 
 def black_scholes_greeks(

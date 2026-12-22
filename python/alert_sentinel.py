@@ -26,6 +26,11 @@ except ImportError:
     from python.alert_monitor import ALERT_MONITOR, AlertMonitor, _safe_float
 
 try:
+    import thresholds
+except ImportError:
+    from python import thresholds
+
+try:
     from analytics_engine import _thaw as _thaw_snapshot
 except ImportError:
     try:
@@ -356,7 +361,7 @@ def build_deterministic_triggers(
 
         if not is_held:
             # Watchlist: ENTRY-POINT triggers only (never exit/peak-sell/breakdown triggers).
-            if rsi is not None and rsi >= 75.0:
+            if rsi is not None and rsi >= thresholds.MANDATE_38_RSI:
                 continue
             if vwap is not None and vwap > 0:
                 if price < vwap and VWAP_ARM_MIN_SEPARATION <= (vwap - price) / price <= 0.05:
@@ -492,8 +497,8 @@ def build_deterministic_triggers(
         msym = str(macro.get("ticker") or "").strip().upper()
         mprice = _safe_float(macro.get("price"))
         if msym == "^VIX" and mprice is not None and mprice > 0:
-            if mprice < 20.0:
-                _add_rule({"ticker": "^VIX", "metric": "price", "op": ">=", "target": 20.0, "severity": "critical", "label": "VIX 20 Risk Gate", "one_shot": True})
+            if mprice < thresholds.VIX_FEAR_THRESHOLD:
+                _add_rule({"ticker": "^VIX", "metric": "price", "op": ">=", "target": thresholds.VIX_FEAR_THRESHOLD, "severity": "critical", "label": f"VIX {thresholds.VIX_FEAR_THRESHOLD:g} Risk Gate", "one_shot": True})
             elif mprice < 25.0:
                 _add_rule({"ticker": "^VIX", "metric": "price", "op": ">=", "target": 25.0, "severity": "warning", "label": "VIX 25 Stress Gate", "one_shot": True})
             else:
@@ -666,7 +671,7 @@ class AlertSentinel:
             if deterministic_mode:
                 peak_lim = round(_safe_float((item.get("peak_zone") or {}).get("front_run_sell_limit_usd")) or 0.0, 2)
                 is_held = bool(sym in held_tickers) if held_tickers is not None else True
-                rsi_overbought = (_safe_float(item.get("rsi")) or 50.0) >= 75.0
+                rsi_overbought = (_safe_float(item.get("rsi")) or 50.0) >= thresholds.MANDATE_38_RSI
                 fp: Tuple[Any, ...] = (
                     price,
                     above_vwap,

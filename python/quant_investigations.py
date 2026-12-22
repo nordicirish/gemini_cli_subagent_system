@@ -19,6 +19,11 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+try:
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
+except ImportError:
+    from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
+
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_INVESTIGATION_CACHE_PATH = os.path.join("cache", "last_quant_investigation.json")
 _WORKERS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "colab_workers")
@@ -234,7 +239,7 @@ def evaluate_overnight_to_morning_peak(
     bars_5m: Any = None,
     vix_daily: Any = None,
     lookback_days: int = 60,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     entry_time_et: str = "15:55",
     exit_cutoff_et: str = "10:30",
     stop_loss_pct: Optional[float] = None,
@@ -432,7 +437,7 @@ def evaluate_gap_behavior(
     *,
     bars_5m: Any = None,
     lookback_days: int = 60,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     gap_threshold_pct: float = 2.0,
 ) -> Dict[str, Any]:
     """Analyzes post-open continuation vs fade behavior on >=2% gap-ups and <=-2% gap-downs."""
@@ -490,7 +495,7 @@ def evaluate_vwap_reversion(
     *,
     bars_5m: Any = None,
     lookback_days: int = 60,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
 ) -> Dict[str, Any]:
     """Tests intraday VWAP reclaim longs and +3% VWAP extension exits net of friction."""
     sym = validate_ticker(ticker)
@@ -545,7 +550,7 @@ def evaluate_regime_forward_returns(
     daily_bars: Any = None,
     vix_daily: Any = None,
     lookback_days: int = 365,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
 ) -> Dict[str, Any]:
     """Conditioned 1d/3d/5d/10d forward returns by RSI and VIX regime over 1-2y daily history."""
     sym = validate_ticker(ticker)
@@ -634,7 +639,7 @@ def run_investigation(
     ticker: str,
     *,
     lookback_days: int = 60,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     entry_time_et: str = "15:55",
     exit_cutoff_et: str = "10:30",
     stop_loss_pct: Optional[float] = None,
@@ -655,7 +660,7 @@ def run_investigation(
     if target not in VALID_COMPUTE_TARGETS:
         raise ValueError(f"Unknown compute_target {compute_target!r}; allowed: {list(VALID_COMPUTE_TARGETS)}")
     lb = max(5, min(730, int(lookback_days or 60)))
-    friction = max(0.0, min(5.0, float(friction_pct if friction_pct is not None else 0.85)))
+    friction = max(0.0, min(5.0, float(friction_pct if friction_pct is not None else DEFAULT_US_FRICTION_HURDLE_PCT)))
     stop_clean = _safe_float(stop_loss_pct)
     if stop_clean is not None and (stop_clean <= 0 or stop_clean > 50):
         raise ValueError("stop_loss_pct must be between 0 and 50")

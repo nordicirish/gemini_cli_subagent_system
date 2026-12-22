@@ -34,6 +34,7 @@ try:
         load_colab_artifact,
     )
     from sec_risk_overrides import annotate_sec_nlp_tickers
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
 except ImportError:
     from python.persistence import get_persistence_service, PersistenceError, PersistenceValidationError, strip_ssot_history
     from python.colab_calibration import (
@@ -43,6 +44,7 @@ except ImportError:
         load_colab_artifact,
     )
     from python.sec_risk_overrides import annotate_sec_nlp_tickers
+    from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT
 
 # We import from the existing fetch_stocks to leverage its battle-tested logic
 from fetch_stocks import handle_paste, run_daemon
@@ -953,7 +955,7 @@ def run_quant_investigation(
     study_type: str,
     ticker: str,
     lookback_days: int = 60,
-    friction_pct: float = 0.85,
+    friction_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     entry_time_et: str = "15:55",
     exit_cutoff_et: str = "10:30",
     stop_loss_pct: Optional[float] = None,

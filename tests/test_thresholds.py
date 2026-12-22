@@ -40,8 +40,16 @@ class TestSharedThresholds(unittest.TestCase):
 
     def test_code_derived_factors_match_the_rule_values(self):
         import analytics_engine
+        import broker_fees
+        import macro_calendar
+        from python.colab_workers import vol_surface_worker
+
         self.assertAlmostEqual(analytics_engine.DOUBLE_TOP_RETEST_FLOOR, 0.995)  # ENH_258: within 0.5%
         self.assertEqual(thresholds.MANDATE_38_HOURS * 60.0, 240.0)  # MANDATE_38: 4-hour timer
+        self.assertEqual(macro_calendar.MACRO_CALENDAR_TIER1_HOURS, thresholds.MACRO_CALENDAR_TIER1_HOURS)
+        self.assertEqual(vol_surface_worker.DEFAULT_RISK_FREE_RATE, thresholds.RISK_FREE_RATE)
+        self.assertEqual(broker_fees.DEFAULT_US_FRICTION_HURDLE_PCT, 0.85)
+        self.assertEqual(broker_fees.EUR_OMXH_ROUND_TRIP_PCT, 0.25)
 
 
 if __name__ == "__main__":
