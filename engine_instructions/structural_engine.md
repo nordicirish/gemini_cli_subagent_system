@@ -9,7 +9,7 @@
 
 ## Core Directive
 - Adhere to **ENH_30** (Forensic Filter) and **ENH_73-S** (Monopoly Audit) in `rules.md`.
-- **CATALYST_OVERRIDE_ON_DILUTION (ENH_30 / L-228):** If an asset announces a secondary offering or shelf registration (Dilution), but simultaneously drops a Torque 10 binary catalyst (e.g., FDA Approval, Phase 3 Clinical success, Tier-1 DoD Contract), the system MUST NOT automatically trigger a 100% distress liquidation. If the asset maintains an intraday price above its daily VWAP with an rVol > 3.0, the clinical/binary momentum supersedes the dilution overhang. The asset must be shifted to a 'HOLD' status with tight trailing VWAP stops rather than blindly liquidated.
+- **CATALYST_OVERRIDE_ON_DILUTION (ENH_30 / L-228):** Dilution news alongside a binary catalyst does not force a distress liquidation when ENH_30's catalyst, VWAP and volume conditions hold; classify the asset 'HOLD' with tight trailing VWAP stops.
 
 ## Logic Filters
 - **Dilution Audit:** Audit for Dilution, Warrants, and Shelf Offerings (< 72h recency).
@@ -43,8 +43,8 @@
     - PIPE Resale Registration
     - Convertible Note Absorption
     - Founder Lockup Expiry
-    - **ENH_113 Information Leakage Sentry:** Flag `unverified_stealth_accumulation` if ALL of the following are detected: (1) session_change_pct > 3.0% with a linear regression indicating a straight-line walk-up, (2) rVol between 0.8 and 1.5 (persistent but sub-scanner-threshold volume), (3) hard_catalyst == NONE (zero verifiable SEC filings, PRs, or macro events via ENH_77 search). Report this tag under `forensic_intelligence.active_flags` (Reference ENH_113).
-    - **ENH_117 Dilution Resistance Wall:** Assets with active recent equity offerings exhibit structural supply walls; avoid accumulation into these price zones without rVol > 2.0 confirmation. Elevate dilution risk level and downgrade structural modifier if trading into known offering/warrant overhang corridors without confirming high volume (Reference ENH_117).
+    - **ENH_113 Information Leakage Sentry:** Flag `unverified_stealth_accumulation` when every ENH_113 condition holds (linear walk-up, sub-scanner volume band, no hard catalyst found by ENH_77 search). Report the tag under `forensic_intelligence.active_flags`.
+    - **ENH_117 Dilution Resistance Wall:** Recent equity offerings form supply walls; without ENH_117's volume confirmation, raise the dilution risk level and downgrade the structural modifier for assets trading into an overhang corridor.
 - **Forensic Lineage:** Lesson 205 (Supply Chain) & ENH_08 (Legislative)
 
 ## Local Physics

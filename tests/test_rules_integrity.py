@@ -104,6 +104,50 @@ class TestRulesIntegrity(unittest.TestCase):
             ["ENH_02 says MANDATE_01 covers MANDATE_4, but MANDATE_01 does not mention it."],
         )
 
+    def test_rule_check_values_must_appear_in_their_rule(self):
+        ref = REFERENCE.replace("Block entries below VWAP.", "Block entries below VWAP before 10:30 when rVol < 0.80.")
+        section = (
+            "\n## Rule Check Thresholds\n- **Check Mandate 01:**\n  - **Rule:** MANDATE_01\n"
+            "  - **end_hhmm:** 1030\n  - **rvol:** {rvol}\n"
+        )
+        self.assertEqual(ri.check_rules(_files(reference=ref + section.format(rvol="0.80"))), [])
+        self.assertEqual(
+            ri.check_rules(_files(reference=ref + section.format(rvol="0.75"))),
+            ["Rule Check Thresholds > Check Mandate 01 > rvol is 0.75, which MANDATE_01's text does not state."],
+        )
+        missing = ref + section.format(rvol="0.80").replace("MANDATE_01\n", "MANDATE_99\n")
+        self.assertIn(
+            "Rule Check Thresholds > Check Mandate 01 names MANDATE_99, which has no rule text.",
+            ri.check_rules(_files(reference=missing)),
+        )
+
+    def test_real_engine_files_cite_only_defined_rules(self):
+        texts = {n: (ROOT / "gem_trading_rules" / n).read_text(encoding="utf-8") for n in ("rules.md", "rules_reference.md")}
+        engine = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "engine_instructions").glob("*.md")}
+        self.assertEqual(ri.check_engine_files(texts, engine), [])
+
+    def test_engine_file_numbers_must_come_from_the_cited_rule(self):
+        ref = REFERENCE.replace("Block entries below VWAP.", "Block entries below VWAP before 10:30 when rVol < 0.80 for two turns.")
+        clean = {
+            "engine.md": (
+                "## Gates\n"
+                "- **MANDATE_01 Gate:** block entries as MANDATE_01 sets.\n"
+                "- **MANDATE_01 Detail:**\n  - **Directive:** before 10:30 with rVol < 0.80 for 2 turns.\n"
+                "  1. Step one cites MANDATE_01 (8-K, 144 and item (1) are names).\n"
+            )
+        }
+        self.assertEqual(ri.check_engine_files(_files(reference=ref), clean), [])
+        drifted = {"engine.md": "## Gates\n- **MANDATE_01 Gate:**\n  - **Directive:** block when rVol < 0.75.\n"}
+        self.assertEqual(
+            ri.check_engine_files(_files(reference=ref), drifted),
+            ["engine.md:3 states 0.75, which MANDATE_01 do not; leave the number to the rule text."],
+        )
+        undefined = {"engine.md": "- Apply ENH_99 here.\n"}
+        self.assertEqual(
+            ri.check_engine_files(_files(reference=ref), undefined),
+            ["engine.md cites ENH_99, which the rule files do not define."],
+        )
+
     def test_crlf_files_are_handled(self):
         crlf = {k: v.replace("\n", "\r\n") for k, v in _files().items()}
         self.assertEqual(ri.check_rules(crlf), [])

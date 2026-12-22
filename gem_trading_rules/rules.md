@@ -539,17 +539,12 @@ This registry serves as the system-wide directory mapping all active sub-agent a
     - macro_sentinel
 - **Vix Fear Threshold:**
   - **Value:** 20.0
-  - **Usage:** VIX exact value above this (combined with VIX_FEAR_GAP_PCT) triggers FEAR ALERT in dashboard
-  - **Used By:**
-    - fetch_stocks
-- **Vix Fear Gap Pct:**
-  - **Value:** 2.0
-  - **Usage:** VIX daily gap % that combines with VIX_FEAR_THRESHOLD for FEAR ALERT
+  - **Usage:** FEAR ALERT in the dashboard fires when VIX is above this OR the VIXY session change is above VIXY_VELOCITY_CRITICAL (either alone is enough)
   - **Used By:**
     - fetch_stocks
 - **Vixy Velocity Critical:**
   - **Value:** 5.0
-  - **Usage:** VIXY daily gap % at or above this triggers FEAR ALERT regardless of absolute VIX regime
+  - **Usage:** VIXY session change % above this triggers FEAR ALERT regardless of absolute VIX regime
   - **Used By:**
     - fetch_stocks
     - MANDATE_20

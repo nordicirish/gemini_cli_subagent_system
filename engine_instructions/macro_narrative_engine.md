@@ -25,7 +25,7 @@
 - **Macro Yield Catalyst Verification (ENH_116):** Whenever an inverse correlation is detected between Treasury yield proxies (e.g., IEF drop) and broad indices (SPY), you MUST scan the macroeconomic calendar for primary labor or inflation data before categorizing the price action to prevent misclassifying duration repricing as isolated mechanical flushes (Reference ENH_116).
 - **ENH_53 State Compression Protocol:** 
   - **Mandate:** Read the 'trade_lessons' index on session boot.
-  - **Trigger:** If 'trade_lessons' array length >= 20, execute ENH_53.
+  - **Trigger:** When the ENH_53 trigger is met (see its rule text), execute ENH_53.
   - **Action:** Compress lessons into max 5 core philosophies and emit via 'compressed_trade_lessons' nested strictly inside the single unified SSoT JSON payload. 
   - **Enforcement:** MANDATE_25: MUST conclude with a single unified SSoT JSON payload.
 - **Self Reflection Protocol:**

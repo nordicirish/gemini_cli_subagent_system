@@ -591,7 +591,7 @@ def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, boo
 # ENH_258 double-top confirmation parameters (Peak 1 -> pullback valley -> Peak 2 retest)
 DOUBLE_TOP_MIN_SEPARATION_SEC = 15 * 60  # 15 minutes between Peak 1 and Peak 2
 DOUBLE_TOP_MIN_PULLBACK_PCT = 1.5        # >= 1.5% pullback below Peak 1 required
-DOUBLE_TOP_RETEST_FLOOR = 0.995          # Peak 2 within 0.5% below Peak 1
+DOUBLE_TOP_RETEST_FLOOR = 1.0 - thresholds.ENH_258_RETEST_WITHIN_PCT / 100.0  # Peak 2 within 0.5% below Peak 1
 DOUBLE_TOP_BREAKOUT_BUFFER = 1.005       # > 0.5% above Peak 1 resets to a fresh high
 
 
@@ -660,15 +660,17 @@ class AnalyticsEngine:
 
                 # MANDATE_38 & ENH_111: Overbought RSI > 75 timer & gamma flicker stop tighten
                 rsi = _safe_float(row.get("rsi"))
-                if rsi is not None and rsi > 75.0:
+                if rsi is not None and rsi > thresholds.MANDATE_38_RSI:
                     if st["rsi_gt_75_since_ts"] is None:
                         st["rsi_gt_75_since_ts"] = now_ts
                     st["rsi_overbought_minutes"] = max(0.0, (now_ts - float(st["rsi_gt_75_since_ts"])) / 60.0)
-                    if posture == "SHORT_GAMMA" or ("SHORT_GAMMA" in st["gamma_history"]):
-                        st["gamma_flicker_overbought"] = True
                 elif rsi is not None:
                     st["rsi_gt_75_since_ts"] = None
                     st["rsi_overbought_minutes"] = 0.0
+                if rsi is not None and rsi > thresholds.ENH_111_RSI and (
+                    posture == "SHORT_GAMMA" or ("SHORT_GAMMA" in st["gamma_history"])
+                ):
+                    st["gamma_flicker_overbought"] = True
 
                 # ENH_253: Track 3 consecutive decelerating rVol reads during OPEN
                 rvol = _safe_float(row.get("rvol"))
@@ -679,7 +681,7 @@ class AnalyticsEngine:
                         if len(win) > 3:
                             del win[:-3]
                     # ENH_253: rVol decelerating from > 3.0 to < 1.50 across 3 consecutive turns
-                    if len(win) == 3 and win[0] > win[1] > win[2] and win[0] > 3.0 and win[2] < 1.5:
+                    if len(win) == 3 and win[0] > win[1] > win[2] and win[0] > thresholds.ENH_253_RVOL_START and win[2] < thresholds.ENH_253_RVOL_END:
                         st["rvol_decelerating_3x"] = True
                     else:
                         st["rvol_decelerating_3x"] = False
@@ -798,7 +800,7 @@ class AnalyticsEngine:
         trend_score = _safe_float(row.get("trend_score")) or 0.0
         score = _safe_float(row.get("score")) or 0.0
         posture = str(row.get("dealer_posture") or "NEUTRAL").strip().upper()
-        ssr_active = bool(row.get("ssr_active")) or chg_pct <= -10.0
+        ssr_active = bool(row.get("ssr_active")) or chg_pct <= thresholds.SSR_DROP_PCT
 
         fib = row.get("fib_forecast") if isinstance(row.get("fib_forecast"), dict) else {}
         hod = _safe_float(fib.get("pB")) or 0.0
@@ -812,7 +814,7 @@ class AnalyticsEngine:
                 "severity": "critical",
                 "detail": "SEC Rule 201 SSR active / <= -10% drop; LONG_GAMMA shield overridden.",
             })
-        elif chg_pct <= -8.0:
+        elif chg_pct <= thresholds.MANDATE_54_DRAWDOWN_PCT:
             mandates.append({
                 "rule_id": "MANDATE_54",
                 "action": "MANDATORY_50PCT_TRIM",
@@ -822,7 +824,7 @@ class AnalyticsEngine:
             })
 
         if status_upper == "PRE-MARKET":
-            gap_thresh = -2.50 if spy_short_gamma else -3.00
+            gap_thresh = thresholds.ENH_16_F_SHORT_GAMMA_GAP_PCT if spy_short_gamma else thresholds.ENH_16_F_GAP_PCT
             if gap_pct <= gap_thresh and (trend_score < 0 or score < 0):
                 mandates.append({
                     "rule_id": "ENH_16_F",
@@ -831,7 +833,7 @@ class AnalyticsEngine:
                     "severity": "critical",
                     "detail": f"Pre-market gap {gap_pct:.2f}% <= {gap_thresh:.2f}% with negative trend/score.",
                 })
-            if chg_pct <= -4.0 and posture == "SHORT_GAMMA":
+            if chg_pct <= thresholds.ENH_115_DROP_PCT and posture == "SHORT_GAMMA":
                 mandates.append({
                     "rule_id": "ENH_115",
                     "action": "ADVISE_25PCT_OPEN_TRIM",
@@ -841,7 +843,7 @@ class AnalyticsEngine:
                 })
 
         if status_upper == "OPEN":
-            if spy_short_gamma and vwap > 0 and dist_vwap is not None and dist_vwap <= -2.0:
+            if spy_short_gamma and vwap > 0 and dist_vwap is not None and dist_vwap <= thresholds.MANDATE_52_VWAP_BREACH_PCT:
                 mandates.append({
                     "rule_id": "MANDATE_52",
                     "action": "MANDATORY_25PCT_SWEEP_TRIM",
@@ -850,8 +852,8 @@ class AnalyticsEngine:
                     "detail": f"SPY SHORT_GAMMA and price {dist_vwap:.2f}% below VWAP (<= -2.0%); sweeping limit -0.5% required.",
                 })
 
-            if hhmm < 1030 and vwap > 0 and price < vwap:
-                if rvol >= 3.0 and trend == "DOWN":
+            if hhmm < thresholds.MANDATE_47_SHIELD_END_HHMM and vwap > 0 and price < vwap:
+                if rvol >= thresholds.MANDATE_47_OVERRIDE_RVOL and trend == "DOWN":
                     mandates.append({
                         "rule_id": "MANDATE_43",
                         "action": "VOLUME_OVERRIDE_25_50PCT_TRIM",
@@ -866,7 +868,7 @@ class AnalyticsEngine:
                         "severity": "info",
                         "detail": "Pre-10:30 ET sub-VWAP whipsaw shield active unless 15m confirmed or rVol >= 3.0x.",
                     })
-            elif hhmm >= 1030 and spy_short_gamma and vwap > 0 and price < vwap and trend == "DOWN":
+            elif hhmm >= thresholds.ENH_249_START_HHMM and spy_short_gamma and vwap > 0 and price < vwap and trend == "DOWN":
                 mandates.append({
                     "rule_id": "ENH_249",
                     "action": "MANDATORY_25PCT_TRIM",
@@ -875,7 +877,8 @@ class AnalyticsEngine:
                     "detail": "Post-10:30 ET sub-VWAP downtrend under SPY SHORT_GAMMA.",
                 })
 
-            if 1130 <= hhmm < 1300 and spy_short_gamma and vwap > 0 and dist_vwap is not None and dist_vwap <= -1.5 and rvol < 0.80:
+            if (thresholds.MANDATE_50_START_HHMM <= hhmm < thresholds.MANDATE_50_END_HHMM and spy_short_gamma and vwap > 0
+                    and dist_vwap is not None and dist_vwap <= thresholds.MANDATE_50_SUB_VWAP_PCT and rvol < thresholds.MANDATE_50_RVOL):
                 mandates.append({
                     "rule_id": "MANDATE_50",
                     "action": "MANDATORY_25PCT_MIDDAY_TRIM",
@@ -884,7 +887,7 @@ class AnalyticsEngine:
                     "detail": f"Midday sub-VWAP ({dist_vwap:.2f}%) with contracting volume (rVol {rvol:.2f}x < 0.80).",
                 })
 
-            if tracker.get("double_top_retest") and (rvol < 1.0 or tracker.get("rvol_contracting_2x")):
+            if tracker.get("double_top_retest") and (rvol < thresholds.ENH_258_RVOL or tracker.get("rvol_contracting_2x")):
                 dt_peak = _safe_float(tracker.get("dt_peak_price")) or hod
                 dt_valley = _safe_float(tracker.get("dt_valley_price"))
                 valley_note = (
@@ -900,7 +903,7 @@ class AnalyticsEngine:
                     "detail": f"Double-top retest within 0.5% of Peak 1 (${dt_peak:.2f}{valley_note}) with weak/decelerating rVol ({rvol:.2f}x).",
                 })
 
-        if tracker.get("rsi_overbought_minutes", 0.0) >= 240.0:
+        if tracker.get("rsi_overbought_minutes", 0.0) >= thresholds.MANDATE_38_HOURS * 60.0:
             mandates.append({
                 "rule_id": "MANDATE_38",
                 "action": "MANDATORY_15PCT_TIMER_TRIM",
@@ -909,7 +912,7 @@ class AnalyticsEngine:
                 "detail": f"RSI > 75 sustained for {tracker['rsi_overbought_minutes']:.0f}m (>= 240m timer).",
             })
 
-        if dist_vwap is not None and dist_vwap > 12.0 and rsi > 85.0:  # MANDATE_40: exceeds +12.0%
+        if dist_vwap is not None and dist_vwap > thresholds.MANDATE_40_VWAP_EXTENSION_PCT and rsi > thresholds.MANDATE_40_RSI:
             mandates.append({
                 "rule_id": "MANDATE_40",
                 "action": "MANDATORY_15PCT_SWEEP_TRIM",
@@ -1154,7 +1157,7 @@ class AnalyticsEngine:
             sym = str(item["ticker"]).strip().upper()
             tracker = self._get_tracker_snapshot(sym)
             chg_pct = _safe_float(item.get("session_change_pct")) or 0.0
-            ssr_override = bool(item.get("ssr_active")) or chg_pct <= -10.0
+            ssr_override = bool(item.get("ssr_active")) or chg_pct <= thresholds.SSR_DROP_PCT
             gex_entry = {
                 "ticker": sym,
                 "dealer_posture": str(item.get("dealer_posture") or "NEUTRAL").upper(),

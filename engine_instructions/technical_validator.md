@@ -55,11 +55,11 @@ VALIDATE:
 - **score_rules**: Reference GEM_Rules_Data > score_protocol (Canonical)
 - **signal_consistency**: Reference GEM_Rules_Data > signal_consistency_thresholds (Canonical)
 - **dealer_posture_logic**: Reference GEM_Rules_Data > signal_consistency_thresholds > dealer_posture_logic (Canonical)
-- **ENH_110_validation**: Validate and sign-off on sympathy momentum shield bypass trims of 25% if price >3% daily VWAP and RSI >75 on sympathy-driven momentum.
-- **ENH_111_validation**: Verify mechanical trailing stops are tightened by 50% immediately upon transient SHORT_GAMMA flips with RSI >75.
-- **MANDATE_38_validation**: Enforce a mandatory 15% 'alpha-harvest' trim on crossing 75 RSI sustained over 4 hours measured by an explicit 'Time in Overbought Zone' timer, regardless of underlying dealer posture.
-- **MANDATE_39_validation**: Enforce a mandatory 25-50% risk trim in the final 15 minutes of RTH if an asset finishes the RTH session with an RSI > 80 and is > 3% above its daily VWAP, overriding passive HOLD mandates.
-- **MANDATE_40_validation**: Enforce a mandatory 15% tactical sweep trim if an asset exceeds a +12.0% extension from its intraday VWAP anchor alongside an RSI > 85, regardless of SSR or LONG_GAMMA. Bypassed if the human operator provides an off-chain contextual override per MANDATE_30; an override in the final 30 minutes of RTH widens the Day-2 pre-market trailing stop by 2% per MANDATE_41. Also bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout (MANDATE_40 Momentum Bypass Clause).
+- **ENH_110_validation**: Validate and sign off the ENH_110 sympathy momentum shield bypass trim when its VWAP and RSI conditions hold.
+- **ENH_111_validation**: Verify mechanical trailing stops are tightened as ENH_111 sets after a transient SHORT_GAMMA flip.
+- **MANDATE_38_validation**: Enforce the MANDATE_38 alpha-harvest trim when its 'Time in Overbought Zone' timer expires, regardless of dealer posture.
+- **MANDATE_39_validation**: Enforce the MANDATE_39 end-of-session risk trim when its RSI and VWAP conditions hold, overriding passive HOLD mandates.
+- **MANDATE_40_validation**: Enforce the MANDATE_40 tactical sweep trim regardless of SSR or LONG_GAMMA, unless the user override (MANDATE_30, with the MANDATE_41 penalty) or the MANDATE_40 Momentum Bypass Clause applies.
 
 ## Final Output Template
 - **header**: 🛠️ Technical Validator | {timestamp} EST

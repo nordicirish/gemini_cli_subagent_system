@@ -25,6 +25,11 @@ try:
 except ImportError:
     from python.target_tuner import get_scale
 
+try:
+    import thresholds
+except ImportError:
+    from python import thresholds
+
 NY_TZ = ZoneInfo("America/New_York")
 DEFAULT_PEAK_CACHE_PATH = os.path.join("cache", "peak_profiles_cache.json")
 PEAK_PROFILE_TTL_SEC = 21600  # 6 hours
@@ -466,8 +471,8 @@ def predict_daily_peak(
         signals.append(f"RSI_STRETCHED ({rsi:.1f})")
 
     hod = _safe_float(fib.get("pB"))
-    if price and hod and hod > 0 and price >= hod * 0.995:
-        if (rvol is not None and rvol > 0 and rvol < 1.0) or trk.get("rvol_contracting_2x"):  # ENH_258 contraction
+    if price and hod and hod > 0 and price >= hod * (1 - thresholds.ENH_258_RETEST_WITHIN_PCT / 100):  # ENH_258
+        if (rvol is not None and rvol > 0 and rvol < thresholds.ENH_258_RVOL) or trk.get("rvol_contracting_2x"):
             score += 15
             signals.append("HOD_RVOL_DECEL (fade risk near HOD)")
 

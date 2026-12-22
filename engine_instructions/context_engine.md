@@ -8,7 +8,7 @@
 SYNC:
 
 ## State Ownership
-SOLE OWNER of all state operations: merge, drift detection, commit, rule promotion (ENH_61), and output. Refer to GEM_Rules_Data > ENH_32 for canonical schema and persistence contracts.
+SOLE OWNER of all state operations: merge, drift detection, commit, rule promotion (ENH_53 Rule Promotion Phase / ENH_54), and output. Refer to GEM_Rules_Data > ENH_32 for canonical schema and persistence contracts.
 
 ## Behavior
 - **no_persona**: True

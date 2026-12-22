@@ -107,14 +107,11 @@ def check_rules(texts: Dict[str, str]) -> List[str]:
             if anchor not in per_file.get(target, ()):
                 problems.append(f"{own} links to '{target}#{anchor}', which is not an anchor lookup_rule can follow.")
 
-    defined: Set[str] = {a.upper() for a in seen}
-    for text in texts.values():
-        defined.update(_GATE_ID_RE.findall(text))
-        defined.update(_MIGRATED_RE.findall(text))
+    defined = _defined_ids(texts)
     undefined = set()
     for text in texts.values():
         for token in _CITED_ID_RE.findall(text):
-            if token not in defined and not any(c.upper() in defined for c in _rl._candidate_anchors(token)):
+            if not _is_defined(token, defined):
                 undefined.add(token)
     for token in sorted(undefined):
         problems.append(f"{token} is cited but defined nowhere in the rule files.")
@@ -145,11 +142,26 @@ def check_rules(texts: Dict[str, str]) -> List[str]:
 
     problems.extend(_inline_threshold_problems(texts))
     problems.extend(_stub_scope_problems(texts, index))
+    problems.extend(_rule_check_problems(texts, index))
 
     size = len(core.encode("utf-8"))
     if size >= CORE_MAX_BYTES:
         problems.append(f"{CORE_FILE} is {size:,} bytes; the always-loaded core must stay under {CORE_MAX_BYTES:,}.")
     return problems
+
+
+def _defined_ids(texts: Dict[str, str]) -> Set[str]:
+    """Every rule ID the rule files define: anchors, gate **Id:** fields and migrated IDs."""
+    defined: Set[str] = set()
+    for text in texts.values():
+        defined.update(a.upper() for a in _ANCHOR_RE.findall(text))
+        defined.update(_GATE_ID_RE.findall(text))
+        defined.update(_MIGRATED_RE.findall(text))
+    return defined
+
+
+def _is_defined(token: str, defined: Set[str]) -> bool:
+    return token in defined or any(c.upper() in defined for c in _rl._candidate_anchors(token))
 
 
 def _threshold_values(core: str, name: str) -> Dict[str, str]:
@@ -159,6 +171,48 @@ def _threshold_values(core: str, name: str) -> Dict[str, str]:
     if not m:
         return {}
     return {k.lower(): v for k, v in re.findall(r"^\s+- \*\*(\w+):\*\*\s*(-?[\d.]+)\s*$", m.group(1), re.MULTILINE)}
+
+
+_RULE_CHECK_SECTION = "## Rule Check Thresholds"
+_RULE_CHECK_ENTRY_RE = re.compile(r"^- \*\*(Check [^*:]+):\*\*\n((?:[ \t]+.*\n?)*)", re.MULTILINE)
+
+
+_NUMBER_WORDS = {"two": 2.0, "three": 3.0, "four": 4.0, "five": 5.0, "six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0}
+
+
+def _rule_numbers(body: str) -> set:
+    """Absolute values of every number in a rule's text; '10:30' also counts as 1030 and 'two' as 2."""
+    nums = {abs(float(n)) for n in re.findall(r"\d+(?:\.\d+)?", body)}
+    nums |= {v for w, v in _NUMBER_WORDS.items() if re.search(rf"\b{w}\b", body, re.IGNORECASE)}
+    nums |= {float(h) * 100 + float(m) for h, m in re.findall(r"\b(\d{1,2}):(\d{2})\b", body)}
+    return nums
+
+
+def _rule_check_problems(texts: Dict[str, str], index: "_rl._Index") -> List[str]:
+    """Every value in a Rule Check Thresholds entry must also appear in the text of the rule it names."""
+    problems: List[str] = []
+    for text in texts.values():
+        start = text.find(_RULE_CHECK_SECTION)
+        if start == -1:
+            continue
+        end = text.find("\n## ", start + len(_RULE_CHECK_SECTION))
+        section = text[start:] if end == -1 else text[start:end + 1]
+        for label, body in _RULE_CHECK_ENTRY_RE.findall(section):
+            rule = re.search(r"^\s+- \*\*Rule:\*\*\s*(\S+)", body, re.MULTILINE)
+            if not rule:
+                problems.append(f"Rule Check Thresholds > {label} does not name its rule.")
+                continue
+            anchor = next((a for a in _rl._candidate_anchors(rule.group(1)) if a in index.anchors), None)
+            if anchor is None:
+                problems.append(f"Rule Check Thresholds > {label} names {rule.group(1)}, which has no rule text.")
+                continue
+            numbers = _rule_numbers(_rl._rule_text(index, anchor)[1])
+            for key, value in re.findall(r"^\s+- \*\*(\w+):\*\*\s*(-?[\d.]+)\s*$", body, re.MULTILINE):
+                if abs(float(value)) not in numbers:
+                    problems.append(
+                        f"Rule Check Thresholds > {label} > {key} is {value}, which {rule.group(1)}'s text does not state."
+                    )
+    return problems
 
 
 def system_threshold_values(core: str, label: str) -> Dict[str, str]:
@@ -207,6 +261,79 @@ def _stub_scope_problems(texts: Dict[str, str], index: "_rl._Index") -> List[str
                     problems.append(
                         f"{group[0].upper()} says {target_anchor.upper()} covers {token}, but {target_anchor.upper()} does not mention it."
                     )
+    return problems
+
+
+_ENGINE_ID_RE = re.compile(r"\b(?:ENH|MANDATE)_(?:FIN_)?\d+(?:_[A-Z](?![A-Za-z0-9]))?")
+# Rule IDs, lesson / procedure labels and step labels such as '9a' are names, not values.
+_ENGINE_NAME_RE = re.compile(
+    r"\b(?:ENH|MANDATE)_[A-Z0-9_]*(?:-\d+)?|\b(?:L|A)-\d+\b|\bPROC_\d+|\bLesson \d+|\b\d+[a-z]\b"
+    r"|\b(?:8-K|10-[KQ]|S-[13]|144|424B\d?)\b"  # SEC form names
+    r"|^\s*(?:[-*]\s+)?\d+\.\s|\(\d\)"  # list step numbers ('3. ') and item markers ('(1)')
+)
+_ENGINE_NUMBER_RE = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w])")
+_ENGINE_TRIVIAL = {0.0, 1.0}
+
+
+def _engine_line_numbers(line: str) -> Set[float]:
+    rest = _ENGINE_NAME_RE.sub(" ", line)
+    times = {float(h) * 100 + float(m) for h, m in re.findall(r"\b(\d{1,2}):(\d{2})\b", rest)}
+    rest = re.sub(r"\b\d{1,2}:\d{2}\b", " ", rest)
+    nums = {abs(float(n)) for n in _ENGINE_NUMBER_RE.findall(rest)} | times
+    return nums - _ENGINE_TRIVIAL
+
+
+def check_engine_files(rule_texts: Dict[str, str], engine_texts: Dict[str, str]) -> List[str]:
+    """Problems in the Council's engine files (engine_instructions/*.md) measured against the rule files.
+
+    Engine files keep one-line role notes; each rule's numbers live only in the rule files. So:
+      - every ENH_ / MANDATE_ ID an engine file cites must be defined in the rule files;
+      - a number on a line that cites rules must appear in the text of one of those rules, or the line
+        restates (and may contradict) a value the rule files own. A nested line without IDs of its own
+        (e.g. '  - **Directive:** ...' under '- **ENH_112 ...:**') belongs to the rules its parent cites.
+    """
+    rule_texts = _normalise(rule_texts)
+    index = _rl._Index(rule_texts)
+    defined = _defined_ids(rule_texts)
+    numbers_of: Dict[str, Set[float]] = {}
+
+    def rule_numbers(token: str) -> Set[float]:
+        if token not in numbers_of:
+            anchor = next((a for a in _rl._candidate_anchors(token) if a in index.anchors), None)
+            numbers_of[token] = _rule_numbers(_rl._rule_text(index, anchor)[1]) if anchor else set()
+        return numbers_of[token]
+
+    problems: List[str] = []
+    for name, text in sorted(_normalise(engine_texts).items()):
+        undefined: Set[str] = set()
+        parents: List[tuple] = []  # (indent, ids) of the enclosing list items
+        for lineno, line in enumerate(text.split("\n"), 1):
+            if not line.strip():
+                continue
+            if line.startswith("#"):
+                parents = []
+                continue
+            indent = len(line) - len(line.lstrip())
+            while parents and parents[-1][0] >= indent:
+                parents.pop()
+            own = sorted(set(_ENGINE_ID_RE.findall(line)))
+            ids = own or (parents[-1][1] if parents else [])
+            parents.append((indent, ids))
+            if not ids:
+                continue
+            undefined.update(t for t in own if not _is_defined(t, defined))
+            stated: Set[float] = set()
+            for token in ids:
+                stated |= rule_numbers(token)
+            extra = sorted(n for n in _engine_line_numbers(line) if n not in stated)
+            if extra:
+                shown = ", ".join(f"{n:g}" for n in extra)
+                problems.append(
+                    f"{name}:{lineno} states {shown}, which {' / '.join(ids)} do not; "
+                    "leave the number to the rule text."
+                )
+        for token in sorted(undefined):
+            problems.append(f"{name} cites {token}, which the rule files do not define.")
     return problems
 
 

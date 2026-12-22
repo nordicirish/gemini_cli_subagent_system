@@ -151,25 +151,25 @@ STEWARD_REVIEW_PATHS = ("gem_trading_rules/", "engine_instructions/")
 
 
 def check_rules_integrity(repo_root: Path, changed_files: Sequence[str]) -> Dict[str, Any]:
-    """Runs python/rules_integrity.py when the rule files changed, and asks for a rules-steward review
+    """Runs python/rules_integrity.py (rule files and engine files) when either changed, and asks for a rules-steward review
     (required before an agent commits rule or engine-instruction changes, AGENTS.md section 3)."""
     touched = [p for p in changed_files if p.startswith(STEWARD_REVIEW_PATHS)]
     if not touched:
         return {"ok": True, "checked": False, "problems": [], "steward_required": False}
     problems: List[str] = []
-    checked = any(p.startswith("gem_trading_rules/") for p in touched)
-    if checked:
-        python_dir = str(repo_root / "python")
-        if python_dir not in sys.path:
-            sys.path.insert(0, python_dir)
-        import rules_integrity  # noqa: E402
+    checked = True  # rule edits can break engine files and engine edits can contradict rules: check both
+    python_dir = str(repo_root / "python")
+    if python_dir not in sys.path:
+        sys.path.insert(0, python_dir)
+    import rules_integrity  # noqa: E402
 
-        texts = {}
-        for name in ("rules.md", "rules_reference.md"):
-            path = repo_root / "gem_trading_rules" / name
-            if path.exists():
-                texts[name] = path.read_text(encoding="utf-8")
-        problems = rules_integrity.check_rules(texts)
+    texts = {}
+    for name in ("rules.md", "rules_reference.md"):
+        path = repo_root / "gem_trading_rules" / name
+        if path.exists():
+            texts[name] = path.read_text(encoding="utf-8")
+    engine = {p.name: p.read_text(encoding="utf-8") for p in sorted((repo_root / "engine_instructions").glob("*.md"))}
+    problems = rules_integrity.check_rules(texts) + rules_integrity.check_engine_files(texts, engine)
     return {"ok": not problems, "checked": checked, "problems": problems, "steward_required": True}
 
 

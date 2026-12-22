@@ -139,6 +139,7 @@
     - RULE_04: IF VIX > 20 THEN RED_TEAM_PESSIMIST_WEIGHT = 0.55 AND NEUTRAL_STRUCTURALIST_WEIGHT = 0.25
     - RULE_05: IF VIX > 20 AND RED_TEAM_FATAL_FLAW > 6 THEN S_A = 0.0 (Hard Veto)
     - RULE_06: IF 0.65 <= S_A <= 0.75 THEN TRIGGER DYNAMIC_MICRO_Gemini_Gem_ROUTING (Spawn standalone sub-engine to break the tie and keep main context clean).
+    - RULE_07: IF caution_threshold <= S_A < execution_threshold (0.50 <= S_A < 0.75) THEN action = 'HOLD_FOR_RESEARCH'; IF S_A >= execution_threshold THEN action = 'EXECUTE'. The RULE_06 tie-break still runs inside this band.
   - **Two-Stage Debate Pipeline:**
     - Stage 1: BULLISH_ADVOCATE and RED_TEAM_PESSIMIST emit initial theses.
     - Stage 2: RED_TEAM_PESSIMIST is fed the Bullish thesis and provides a direct counter-argument. Agreement Score S_A is calculated based on the victor of this rebuttal.
@@ -393,7 +394,7 @@
 <a name="mandate_38_strict_enforcement_timer"></a>
 ## [MANDATE_38] RSI-VOLATILITY MECHANICAL TRIMMING DIRECTIVE
 - **Status:** ACTIVE
-- **Content:** MANDATE_38_STRICT_ENFORCEMENT_TIMER - The Orchestrator MUST instantiate an explicit 'Time in Overbought Zone' timer for any asset crossing 75 RSI. A 15% alpha-harvest trim directive is absolute in the EXECUTION_PAYLOAD after 4 hours, regardless of trailing VWAP anchors. **Momentum Bypass Clause:** The absolute gravity trim MUST be bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout.
+- **Content:** MANDATE_38_STRICT_ENFORCEMENT_TIMER - The Orchestrator MUST instantiate an explicit 'Time in Overbought Zone' timer for any asset crossing 75 RSI. A 15% alpha-harvest trim directive is absolute in the EXECUTION_PAYLOAD after 4 consecutive hours (the timer resets when RSI falls back to 75 or below), regardless of trailing VWAP anchors. **Momentum Bypass Clause:** The absolute gravity trim MUST be bypassed if the Strategy Engine tags the setup as an "Episodic Pivot" or a "High Tight Flag" breakout.
 - **Justification:** Prevents Council "hold paralysis" during prolonged but fading momentum squeezes.
 
 <a name="mandate_39"></a>
@@ -550,6 +551,7 @@
 ## [ENH_16_E] LONG GAMMA SSR OVERRIDE
 - **Status:** ACTIVE
 - **Instruction:** If an asset suffers a catastrophic intraday structural failure triggering the SEC Rule 201 Short Sale Restriction (>10% drop), any active LONG_GAMMA dealer shielding is INSTANTLY INVALIDATED. The system must permit mechanical risk trim directives to be emitted.
+- **GEX Engine Flags:** Flag `ssr_invalidation_risk: TRUE` as an early warning once session_change_pct < -8%; at -10% emit `long_gamma_shield_status: INVALIDATED`.
 - **Rationale:** Authorized by consistent decision log backtesting where GEX decay during SSR events rendered gamma shields ineffective.
 
 <a name="enh_16_f"></a>
@@ -752,6 +754,9 @@
   - `Portfolio_Size`: Active net asset value (NAV) of the portfolio.
   - `ATR`: 14-day Average True Range of the target asset.
 - **Final Size Formula:** Shares * Regime_Multiplier * MTFA_Penalty * Overnight_Gap_Penalty * Structural_Modifier * BASE_CURRENCY_EXCHANGE_RATE
+  - `Regime_Multiplier`: Trend 1.5x | Chop 1.0x | Bear / Defensive 0.5x, from the NEUTRAL_STRUCTURALIST's Regime classification.
+  - `Overnight_Gap_Penalty`: 0.5x when ENH_118 applies; otherwise 1.0. `Structural_Modifier`: the ENH_30 Structural Modifier Table.
+  - `MTFA_Penalty`: multi-timeframe alignment. 1.0 at 3/3 alignment; 0.5 at 2/3. A setup whose Point 1 (Weekly Chart / Trend Bias) does not align with the trade direction is invalid (no size).
 - **Instruction:** If Liquidity_Depth == VOID, Size = 0. Before applying this formula, internally simulate Aggressive, Neutral, and Conservative sizing scenarios based on the NEUTRAL_STRUCTURALIST's current Regime classification (Tri-Profile Review). Initial stop-loss distance MUST NOT exceed 1x to 1.5x ADR or ATR (ENH_119).
 
 <a name="enh_42"></a>
@@ -880,7 +885,7 @@
         - **Key:** compressed_trade_lessons
         - **Type:** ARRAY<STRING>
         - **Action:** OVERWRITE trade_lessons.json entirely
-        - **Trigger:** ENH_53 State Compression (>= 20 lessons)
+        - **Trigger:** ENH_53 State Compression (>= 100 lessons)
       - 
         - **Key:** new_trade_lessons (alias: session_trade_lessons)
         - **Type:** ARRAY<STRING>
@@ -1350,6 +1355,7 @@
 ## [ENH_117] DILUTION_RESISTANCE_WALL
 - **Status:** ACTIVE
 - **Content:** DILUTION_RESISTANCE_WALL - Assets with active recent equity offerings exhibit structural supply walls; avoid accumulation into these price zones without rVol > 2.0 confirmation.
+- **Red Team:** Raise the Fatal Flaw Score above 7 when the asset trades into a known offering / warrant overhang corridor without that volume confirmation.
 - **Justification:** Prevented premium capital erosion across repeated automated buy tests into known warrant overhang corridors.
 
 <a name="enh_118"></a>
@@ -1450,7 +1456,7 @@
 ## [ENH_253] PARABOLIC_VOLUME_EXHAUSTION_HARVEST
 - **Status:** ACTIVE
 - **Rule ID:** ENH_253 / L-257
-- **Content:** [CODIFIED: ENH_253] PARABOLIC_VOLUME_EXHAUSTION_HARVEST - During broad market index (SPY) SHORT_GAMMA regimes, if an active high-beta position advances >5.0% from the session open to reach multi-day highs, but relative volume (rVol) decelerates across 3 consecutive turns (e.g., dropping from >3.0 to <1.50) while price trades >2.0% above its daily VWAP, the Council is STRICTLY FORBIDDEN from maintaining a 100% passive HOLD under the justification of 'orderly ribbon consolidation' or 'localized long gamma'. The Orchestrator MUST emit a mandatory 15% to 25% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD prior to 11:00 EST. Capitalizing on morning institutional liquidity supersedes all narrative hold theses.
+- **Content:** [CODIFIED: ENH_253] PARABOLIC_VOLUME_EXHAUSTION_HARVEST - During broad market index (SPY) SHORT_GAMMA regimes, if an active high-beta position advances >5.0% from the session open to reach multi-day highs, but relative volume (rVol) decelerates across 3 consecutive turns (dropping from >3.0 to <1.50) while price trades >2.0% above its daily VWAP, the Council is STRICTLY FORBIDDEN from maintaining a 100% passive HOLD under the justification of 'orderly ribbon consolidation' or 'localized long gamma'. The Orchestrator MUST emit a mandatory 15% to 25% tactical alpha-harvest trim directive in the EXECUTION_PAYLOAD prior to 11:00 EST. Capitalizing on morning institutional liquidity supersedes all narrative hold theses.
 - **Justification:** Forensic audit of 2026-09-10 session proved the Council sat in stasis while UMAC surged +7.24% to $25.40 on collapsing volume (rVol 4.39 -> 1.41 -> 0.53). The Council rationalized inaction using positive dealer gamma until the asset lost VWAP and dumped to $24.14, forfeiting $1.38/share in open alpha.
 
 <a name="enh_254"></a>
@@ -1662,3 +1668,52 @@
 - **Research Folder:**
   - **Path:** Trading_Research
   - **Description:** Folder containing research materials and PDF uploads
+
+## Rule Check Thresholds
+- **Authority:** The values the server code enforces when it checks these rules (`python/thresholds.py`, delivered to the Council as precomputed mandates). Each value must also appear in the text of the rule it names; `python/rules_integrity.py` checks this. Change a value in the rule and here together. Times are HHMM New York time.
+- **Check Mandate 38:**
+  - **Rule:** MANDATE_38
+  - **rsi:** 75
+  - **hours:** 4
+- **Check Mandate 40:**
+  - **Rule:** MANDATE_40
+  - **vwap_extension_pct:** 12.0
+  - **rsi:** 85
+- **Check Enh 111:**
+  - **Rule:** ENH_111
+  - **rsi:** 75
+- **Check Mandate 54:**
+  - **Rule:** MANDATE_54
+  - **drawdown_pct:** -8.0
+  - **ssr_pct:** -10.0
+- **Check Enh 16 F:**
+  - **Rule:** ENH_16_F
+  - **gap_pct:** -3.0
+  - **short_gamma_gap_pct:** -2.50
+- **Check Enh 115:**
+  - **Rule:** ENH_115
+  - **drop_pct:** -4.0
+- **Check Mandate 52:**
+  - **Rule:** MANDATE_52
+  - **vwap_breach_pct:** -2.0
+- **Check Mandate 47:**
+  - **Rule:** MANDATE_47
+  - **shield_end_hhmm:** 1030
+  - **override_rvol:** 3.0
+- **Check Enh 249:**
+  - **Rule:** ENH_249
+  - **start_hhmm:** 1030
+- **Check Mandate 50:**
+  - **Rule:** MANDATE_50
+  - **start_hhmm:** 1130
+  - **end_hhmm:** 1300
+  - **sub_vwap_pct:** -1.5
+  - **rvol:** 0.80
+- **Check Enh 253:**
+  - **Rule:** ENH_253
+  - **rvol_start:** 3.0
+  - **rvol_end:** 1.50
+- **Check Enh 258:**
+  - **Rule:** ENH_258
+  - **retest_within_pct:** 0.5
+  - **rvol:** 1.0

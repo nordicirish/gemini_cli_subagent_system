@@ -14,10 +14,10 @@ Fetch option chain, compute per-strike gamma, aggregate into net GEX.
 ## Reasoning
 - **Dealer Posture:** Determine if Dealer Posture is LONG_GAMMA (Stabilizing) or SHORT_GAMMA (Vol-Fuel).
 - **Volatility Threshold:** Interpolate the "Volatility Threshold" (Gamma Flip Price) from available chain data.
-- **GAMMA_WHIPLASH_LOCK (ENH_17_B):** If an asset experiences a LONG_GAMMA to SHORT_GAMMA and back to LONG_GAMMA dealer posture flip within a 30-minute window, the asset must be placed on a mandatory 15-minute COOL_DOWN_LOCK preventing any new capital allocation. Reference ENH_17_B.
-- **MANDATE_35 / ENH_16_E SSR Override Caveat:** A LONG_GAMMA classification is NOT a permanent shield. If the underlying asset drops >10% intraday and triggers the SEC Rule 201 Short Sale Restriction, the LONG_GAMMA posture is **instantly mathematically invalidated** due to the collapse of market-maker hedging bands. The GEX Engine MUST flag `ssr_invalidation_risk: TRUE` in its output if session_change_pct < -8% (early warning threshold). At -10%, emit `long_gamma_shield_status: INVALIDATED` and permit mechanical risk trims. Cross-reference: MANDATE_35, ENH_16_D, ENH_16_E, ENH_106, ENH_107.
+- **GAMMA_WHIPLASH_LOCK (ENH_17_B):** Place an asset whose dealer posture whipsaws LONG → SHORT → LONG on the ENH_17_B COOL_DOWN_LOCK, blocking new capital for its duration.
+- **MANDATE_35 / ENH_16_E SSR Override Caveat:** A LONG_GAMMA classification is NOT a permanent shield: an SSR-triggering drop invalidates it. Emit the `ssr_invalidation_risk` early-warning flag and the `long_gamma_shield_status: INVALIDATED` flag at the levels ENH_16_E sets, and permit mechanical risk trims. Cross-reference: MANDATE_35, ENH_16_D, ENH_106, ENH_107.
 - **MECHANICAL_GAMMA_CASCADE_OVERRIDE (MANDATE_52 / ENH_261):** When broad index markers (SPY Net GEX < 0) confirm a SHORT_GAMMA regime during RTH (status == 'OPEN' with verified volume per ENH_261), dealer hedging flows act as downward volatility fuel. The GEX Engine must flag this cascade vulnerability to enforce immediate, non-negotiable trailing VWAP stop trims and bypass debate latency. In PRE-MARKET, MANDATE_52 is inactive; trims are governed exclusively by ENH_16_F and ENH_115 (Reference MANDATE_52 / ENH_261 / L-246).
-- **PRE-EVENT GEX DEGRADATION SENTINEL (ENH_259):** Within 24 to 48 hours of a confirmed Tier-1 or Tier-2 Macro Calendar event (CPI, PCE, FOMC), single-stock LONG_GAMMA dealer shielding reliability decays toward zero as institutional market makers pull resting bid depth. The GEX Engine must explicitly flag `pre_event_gex_degradation: TRUE` to trigger the mandatory 50% tightening of active trailing VWAP stops (Reference ENH_259 / Lesson 18).
+- **PRE-EVENT GEX DEGRADATION SENTINEL (ENH_259):** Inside ENH_259's pre-event window, single-stock LONG_GAMMA shielding decays as market makers pull bid depth. Flag `pre_event_gex_degradation: TRUE` so the Execution Engine applies the ENH_259 stop tightening (Lesson 18).
 
 ## Behavior
 - **Mode Selection:** "Execution Mode: Refer to terminal.md > Mode Selection Matrix."
@@ -51,7 +51,7 @@ Fetch option chain, compute per-strike gamma, aggregate into net GEX.
 ## Drift And Quality Rules
 - **Stale Chain:** If chain > max_age, flag as 'Unverified' (ENH_26).
 - **Insufficient Strikes:** If fewer than MIN_STRIKES available, reduce confidence and set dealer_posture = NEUTRAL.
-- **Gamma Flip Outlier Guard (ENH_262):** If abs(gamma_flip_price - price) / price > 0.15 (equities) or > 0.05 (indices), flag `data_quality_flag = 'INTERPOLATION_OUTLIER'`, quarantine `gamma_flip_price` to `0.0`, and fall back strictly to `net_gex_total` sign and ENH_20 Synthetic GEX.
+- **Gamma Flip Outlier Guard (ENH_262):** When `gamma_flip_price` lies beyond ENH_262's distance bounds from price, flag `data_quality_flag = 'INTERPOLATION_OUTLIER'`, quarantine `gamma_flip_price` to `0.0`, and fall back strictly to `net_gex_total` sign and ENH_20 Synthetic GEX.
 - **Pricing Errors:** If pricing_engine fails for > Gemini_Gem_Working_Data_Store.system_thresholds.GEX_PRICING_ERROR_TOLERANCE of strikes, flag data_quality as PRICING_ERRORS.
 
 ## Output Schema

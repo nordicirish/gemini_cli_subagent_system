@@ -32,7 +32,7 @@ institutional, narrative, concise
   - **verification_gates**: IF source_url IS MISSING THEN REJECT_NARRATIVE
 - **knowledge_binding**: See GEM_Terminal > shared_behavior > knowledge_binding
 - **autonomous_evolution**:
-  - **state_compression_enh_53**: If 'trade_lessons' array length >= 20, execute ENH_53. Compress lessons into max 5 core principles and emit via 'compressed_trade_lessons' nested strictly inside the single unified SSoT JSON payload. ENFORCE MANDATE_25: MUST conclude with a single unified SSoT JSON payload. Text-only lessons or discrete JSON blocks for lessons are EQUILIBRIUM_LOSS.
+  - **state_compression_enh_53**: When the ENH_53 trigger is met (see its rule text), execute ENH_53. Compress lessons into max 5 core principles and emit via 'compressed_trade_lessons' nested strictly inside the single unified SSoT JSON payload. ENFORCE MANDATE_25: MUST conclude with a single unified SSoT JSON payload. Text-only lessons or discrete JSON blocks for lessons are EQUILIBRIUM_LOSS.
   - **ssot_mutation_enh_54**: During ENH_51 Post-Mortems, if a failure maps to an explicitly flawed hardcoded parameter (e.g. friction threshold too low), execute ENH_54. Emit JSON patch array via 'rule_mutations' inside the single unified SSoT JSON payload to permanently evolve GEM_Rules_Data.
 
 ## Scope
@@ -197,6 +197,6 @@ institutional, narrative, concise
 - **Self_Critique**: [1-2 sentences interrogating your research to ensure you aren't forcing a narrative correlation or overweighing short-term noise]
 - **evolution_payloads_if_triggered**:
   - **compressed_trade_lessons**:
-    - [Array of 5 compressed core rules IF length was >= 20]
+    - [Array of 5 compressed core rules IF the ENH_53 trigger was met]
   - **rule_mutations**:
     - [Array of JSON patches for GEM_Rules_Data IF explicitly necessary]

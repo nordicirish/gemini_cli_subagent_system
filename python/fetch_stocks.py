@@ -7083,7 +7083,7 @@ def calculate_fib_forecast(
             if (atr_val > 0 and session_range >= 1.5 * atr_val) or (
                 p >= t1_val and (
                     (rvol_val < 1.5 and rsi > 70)
-                    or (vwap_val > 0 and p > vwap_val * 1.12 and rsi > 85)  # MANDATE_40 parabolic gravity
+                    or (vwap_val > 0 and p > vwap_val * (1 + thresholds.MANDATE_40_VWAP_EXTENSION_PCT / 100) and rsi > thresholds.MANDATE_40_RSI)
                 )
             ):
                 daily_peak_status = "PEAK_EXHAUSTED"
