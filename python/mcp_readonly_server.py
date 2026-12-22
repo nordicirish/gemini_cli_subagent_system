@@ -19,21 +19,21 @@ SERVER_NAME = "gem_readonly"
 URL_ENV = "GEM_MCP_BRIDGE_URL"
 TOKEN_ENV = "GEM_MCP_BRIDGE_TOKEN"
 TOKEN_HEADER = "X-GEM-MCP-Token"
-CALL_TIMEOUT_SECONDS = 30
+CALL_TIMEOUT_SECONDS = 75
 PROTOCOL_VERSION = "2025-11-25"
 
 
-def _tool(name, description, properties, required=()):
+def _tool(name, description, properties, required=(), open_world=False):
     return {
         "name": name,
         "description": description,
         "inputSchema": {"type": "object", "properties": properties, "required": list(required),
                         "additionalProperties": False},
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": bool(open_world)},
     }
 
 
-# Single source of truth for what the server offers. Every entry must be a local READ tool in tools.py.
+# Single source of truth for what the server offers. Every entry must be a READ tool in tools.py.
 TOOLS = [
     _tool("lookup_rule", "Verbatim text of one trading rule by registry ID (e.g. MANDATE_48, ENH_117, L-251, A-3).",
           {"rule_id": {"type": "string"}}, ("rule_id",)),
@@ -43,6 +43,22 @@ TOOLS = [
     _tool("search_trade_memory", "Searches past trade lessons and Council decisions; returns the best matches.",
           {"query": {"type": "string"}, "ticker": {"type": "string"},
            "top_k": {"type": "integer", "minimum": 1, "maximum": 10}}, ("query",)),
+    _tool("fetch_sec_filings", "Recent SEC EDGAR filings and 72h dilution flags for one ticker (default limit 6).",
+          {"ticker": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}},
+          ("ticker",), open_world=True),
+    _tool("read_colab_quant_signals",
+          "Cached read-only Google Colab quant artifact for one ticker (use function_calls for unfiltered 'all').",
+          {"artifact_type": {"type": "string",
+                             "enum": ["vol_surface", "sec_nlp", "quant_scout", "backtest_evidence", "news_digest"]},
+           "ticker": {"type": "string"}},
+          ("artifact_type", "ticker")),
+    _tool("run_decision_backtest", "Deterministic forward-return and MAE backtest across recent decision_log entries.",
+          {"limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+    _tool("get_prediction_odds", "Live Polymarket event odds for a macro/policy topic (never send holdings or cash).",
+          {"topic": {"type": "string"}}, ("topic",), open_world=True),
+    _tool("perform_web_forensic_search",
+          "Live web search via isolated gem-news agent for current filings, news catalysts, or disconfirming evidence.",
+          {"query": {"type": "string"}}, ("query",), open_world=True),
 ]
 TOOL_NAMES = frozenset(t["name"] for t in TOOLS)
 

@@ -42,11 +42,26 @@ def _registry(**funcs):
 
 class TestToolList(unittest.TestCase):
     def test_only_plain_read_tools_are_offered(self):
-        self.assertEqual(server.TOOL_NAMES, {"lookup_rule", "read_ssot", "read_decision_log", "search_trade_memory"})
-        for name in server.TOOL_NAMES:
+        expected = {
+            "lookup_rule",
+            "read_ssot",
+            "read_decision_log",
+            "search_trade_memory",
+            "fetch_sec_filings",
+            "read_colab_quant_signals",
+            "run_decision_backtest",
+            "get_prediction_odds",
+            "perform_web_forensic_search",
+        }
+        self.assertEqual(server.TOOL_NAMES, expected)
+        self.assertGreaterEqual(server.CALL_TIMEOUT_SECONDS, 75)
+        open_world_tools = {"fetch_sec_filings", "get_prediction_odds", "perform_web_forensic_search"}
+        for spec in server.TOOLS:
+            name = spec["name"]
             tool = GLOBAL_TOOL_REGISTRY.get(name)
             self.assertEqual(tool.classification, "READ", name)
             self.assertFalse(tool.affects_financial_state or tool.requires_human_approval, name)
+            self.assertEqual(spec["annotations"]["openWorldHint"], name in open_world_tools, name)
 
     def test_settings_allow_exactly_those_tools(self):
         args = af.agy_lockdown_args(af.MCP_AGENT_NAME)
@@ -147,6 +162,14 @@ class TestBridge(unittest.TestCase):
         for limit in (0, 51, True, "5"):
             self.assertIsNotNone(mcp_bridge._argument_error("read_decision_log", {"limit": limit}), limit)
         self.assertIsNone(mcp_bridge._argument_error("read_decision_log", {"limit": 5}))
+        self.assertIsNone(mcp_bridge._argument_error("read_colab_quant_signals", {"artifact_type": "vol_surface", "ticker": "UMAC"}))
+        self.assertIsNotNone(mcp_bridge._argument_error("read_colab_quant_signals", {"artifact_type": "all", "ticker": "UMAC"}))
+        self.assertIsNotNone(mcp_bridge._argument_error("read_colab_quant_signals", {"artifact_type": "vol_surface"}))
+        self.assertIsNone(mcp_bridge._argument_error("fetch_sec_filings", {"ticker": "UMAC", "limit": 6}))
+        self.assertIsNotNone(mcp_bridge._argument_error("fetch_sec_filings", {"ticker": "UMAC", "limit": 21}))
+        self.assertIsNone(mcp_bridge._argument_error("run_decision_backtest", {"limit": 25}))
+        self.assertIsNone(mcp_bridge._argument_error("get_prediction_odds", {"topic": "Fed rate cut"}))
+        self.assertIsNone(mcp_bridge._argument_error("perform_web_forensic_search", {"query": "NVDA earnings"}))
 
     def test_oversized_result_points_to_the_text_route(self):
         is_error, text = self._call(self._open(), "read_ssot", {})
@@ -306,7 +329,7 @@ class TestRuns(unittest.TestCase):
             return calls[0].get("mcp_tools")
 
         self.assertEqual(names(None), server.TOOL_NAMES)
-        self.assertEqual(names(web_server.QUICK_MODE_ALLOWED_TOOLS), server.TOOL_NAMES - {"lookup_rule"})
+        self.assertEqual(names(web_server.QUICK_MODE_ALLOWED_TOOLS), server.TOOL_NAMES & web_server.QUICK_MODE_ALLOWED_TOOLS)
         self.assertIsNone(names({"get_market_data"}))
 
     def test_orchestrator_and_subagent_sessions_pass_mcp_tools_and_render_guidance(self):
@@ -351,6 +374,9 @@ class TestRuns(unittest.TestCase):
         def perform_web_forensic_search(query):
             """Web search."""
 
+        def run_quant_investigation(study_type, ticker):
+            """Heavy study."""
+
         fw = af.AgentFramework.__new__(af.AgentFramework)
         fw.antigravity_runner = MagicMock()
         fw.log = MagicMock()
@@ -369,13 +395,14 @@ class TestRuns(unittest.TestCase):
         sub_tool = fw.create_agent_tool(
             name="Bullish Advocate",
             file_path="engine_instructions/bullish_gem.md",
-            agent_tools=[lookup_rule, perform_web_forensic_search],
+            agent_tools=[lookup_rule, perform_web_forensic_search, run_quant_investigation],
         )
         out = sub_tool("Check ENH_86 on NVDA")
         self.assertIn("Subagent analysis complete.", out)
         self.assertEqual(len(captured_kwargs), 1)
-        self.assertEqual(captured_kwargs[0]["mcp_tools"], {"lookup_rule"})
+        self.assertEqual(captured_kwargs[0]["mcp_tools"], {"lookup_rule", "perform_web_forensic_search"})
         self.assertIn("- lookup_rule(rule_id):", captured_kwargs[0]["instruction"])
+        self.assertIn("- run_quant_investigation(study_type, ticker):", captured_kwargs[0]["instruction"])
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ logger = logging.getLogger("gem.mcp_bridge")
 
 # agy returned 8,000 bytes inline but wrote 11,000 bytes to a file instead (probe 2026-12-21).
 MAX_RESULT_BYTES = 7_500
-MAX_CALLS_PER_RUN = 12
+MAX_CALLS_PER_RUN = 20
 MAX_REQUEST_BYTES = 16_384
 _SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
 _TYPES = {"string": str, "integer": int}
@@ -59,6 +59,8 @@ def _argument_error(name: str, args: Any) -> Optional[str]:
             return "Unknown argument."
         if not isinstance(value, _TYPES[spec["type"]]) or isinstance(value, bool):
             return f"Argument '{key}' must be of type {spec['type']}."
+        if "enum" in spec and value not in spec["enum"]:
+            return f"Argument '{key}' must be one of: {', '.join(spec['enum'])}."
         if spec["type"] == "integer" and not spec["minimum"] <= value <= spec["maximum"]:
             return f"Argument '{key}' must be from {spec['minimum']} to {spec['maximum']}."
     return None
@@ -173,6 +175,12 @@ class ReadonlyToolBridge:
             def do_POST(self) -> None:  # noqa: N802 (http.server naming)
                 run = bridge._find_run(self.headers.get(TOKEN_HEADER) or "")
                 if run is None or self.path != "/call":
+                    try:
+                        raw_len = int(self.headers.get("Content-Length") or "0")
+                        if 0 < raw_len <= MAX_REQUEST_BYTES:
+                            self.rfile.read(raw_len)
+                    except (ValueError, OSError):
+                        pass
                     self._send(403, {"error": "forbidden"})
                     return
                 try:
