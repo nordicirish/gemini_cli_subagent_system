@@ -86,7 +86,9 @@ class TestRegimeAndSizing(unittest.TestCase):
         )
         self.assertEqual(bear["volatility_state"], "BEAR_VOLATILE")
         self.assertFalse(bear["strategy_permissibility"]["Momentum_Breakouts"])
-        self.assertFalse(bear["strategy_permissibility"]["Pullback_Continuations"])
+        self.assertFalse(bear["strategy_permissibility"]["Long_Pullback_Continuations"])
+        self.assertTrue(bear["strategy_permissibility"]["Short_Pullback_Continuations"])
+        self.assertNotIn("Pullback_Continuations", bear["strategy_permissibility"])
         self.assertTrue(bear["strategy_permissibility"]["Mean_Reversion"])
         self.assertTrue(bear["strategy_permissibility"]["Parabolic_Shorts"])
 
@@ -101,6 +103,8 @@ class TestRegimeAndSizing(unittest.TestCase):
         self.assertEqual(bull["volatility_state"], "BULL_QUIET")
         self.assertTrue(bull["strategy_permissibility"]["Momentum_Breakouts"])
         self.assertFalse(bull["strategy_permissibility"]["Mean_Reversion"])
+        self.assertTrue(bull["strategy_permissibility"]["Long_Pullback_Continuations"])
+        self.assertFalse(bull["strategy_permissibility"]["Short_Pullback_Continuations"])
 
         neutral = classify_regime(
             [
@@ -113,6 +117,8 @@ class TestRegimeAndSizing(unittest.TestCase):
         self.assertEqual(neutral["volatility_state"], "NEUTRAL")
         self.assertFalse(neutral["strategy_permissibility"]["Momentum_Breakouts"])
         self.assertTrue(neutral["strategy_permissibility"]["Episodic_Pivots"])
+        self.assertFalse(neutral["strategy_permissibility"]["Long_Pullback_Continuations"])
+        self.assertFalse(neutral["strategy_permissibility"]["Short_Pullback_Continuations"])
 
     def test_exact_decimal_trim_sizing_and_proofs(self):
         res = compute_position_tranches(

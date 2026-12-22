@@ -276,7 +276,8 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
         permissibility = {
             "Momentum_Breakouts": True,
             "High_Tight_Flags": True,
-            "Pullback_Continuations": True,
+            "Long_Pullback_Continuations": True,
+            "Short_Pullback_Continuations": False,
             "Mean_Reversion": False,
             "Episodic_Pivots": True,
             "Parabolic_Shorts": False,
@@ -285,7 +286,8 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
         permissibility = {
             "Momentum_Breakouts": False,
             "High_Tight_Flags": False,
-            "Pullback_Continuations": False,
+            "Long_Pullback_Continuations": False,
+            "Short_Pullback_Continuations": True,
             "Mean_Reversion": True,
             "Episodic_Pivots": True,
             "Parabolic_Shorts": True,
@@ -294,7 +296,8 @@ def classify_regime(tickers: List[Dict[str, Any]], market_status: str = "UNKNOWN
         permissibility = {
             "Momentum_Breakouts": False,
             "High_Tight_Flags": False,
-            "Pullback_Continuations": False,
+            "Long_Pullback_Continuations": False,
+            "Short_Pullback_Continuations": False,
             "Mean_Reversion": True,
             "Episodic_Pivots": True,
             "Parabolic_Shorts": False,
@@ -556,19 +559,29 @@ def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, boo
 
     setup = "RANGE_WAIT"
     perm_key = "Mean_Reversion"
+    direction = None
     if valid and (gap_pct >= 10.0 or (gap_pct >= 5.0 and (rvol or 0.0) >= 3.0)):
         setup = "EPISODIC_PIVOT"
         perm_key = "Episodic_Pivots"
+        direction = "LONG"
     elif valid and trend == "UP" and vwap and price and price >= vwap:
+        direction = "LONG"
         if fib.get("mode") == "EXTENSION" and (rvol or 0.0) >= RVOL_CONFIRMATION:
             setup = "MOMENTUM_BREAKOUT"
             perm_key = "Momentum_Breakouts"
         else:
             setup = "PULLBACK_CONTINUATION"
-            perm_key = "Pullback_Continuations"
+            perm_key = "Long_Pullback_Continuations"
     elif valid and ((rsi is not None and rsi < 38.0) or (dist_vwap is not None and dist_vwap <= -1.5)):
         setup = "MEAN_REVERSION"
         perm_key = "Mean_Reversion"
+        direction = "LONG"
+    elif valid and trend == "DOWN" and vwap and price and price <= vwap:
+        # Mirror of the long pullback: a downtrend trading at or below VWAP that is not
+        # oversold (oversold names were taken by the mean-reversion branch above).
+        setup = "PULLBACK_CONTINUATION"
+        perm_key = "Short_Pullback_Continuations"
+        direction = "SHORT"
 
     rvol_confirmed = bool(valid and rvol is not None and rvol >= RVOL_CONFIRMATION)
     vwap_blocked = bool(valid and dist_vwap is not None and abs(dist_vwap) > VWAP_EXECUTION_BLOCK_PCT)
@@ -577,6 +590,7 @@ def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, boo
         "ticker": sym,
         "valid_telemetry": valid,
         "setup": setup,
+        "direction": direction,
         "strategy_permissible": bool(permissibility.get(perm_key, False)),
         "rvol": round(rvol, 2) if rvol is not None else None,
         "rvol_confirmed": rvol_confirmed,
@@ -1310,12 +1324,13 @@ class AnalyticsEngine:
             else:
                 status = "BLOCKED_BY_REGIME"
             justification = (
-                f"Setup={target_setup}, rVol={sig['rvol']}x, dist_VWAP={sig['distance_from_vwap']}%, "
+                f"Setup={target_setup}, Direction={sig['direction'] or 'NONE'}, rVol={sig['rvol']}x, dist_VWAP={sig['distance_from_vwap']}%, "
                 f"Regime={reg['volatility_state']}."
             )
             setups.append({
                 "Ticker": sym,
                 "Target_Setup": target_setup,
+                "Direction": sig["direction"] if target_setup != "UNKNOWN" and sig["direction"] else "NONE",
                 "Strategy_Status": status,
                 "Setup_Justification": justification,
                 "rvol_confirmed": sig["rvol_confirmed"],

@@ -140,7 +140,48 @@ class TestPhase3RuleEnforcerAndStrategy(unittest.TestCase):
         res_bq = json.loads(engine.format_strategy_engine_response(bull_quiet_state, ssot=bull_quiet_state["local_storage_state"]))
         self.assertEqual(res_bq["Volatility_State"], "BULL_QUIET")
         self.assertEqual(res_bq["setups"][0]["Target_Setup"], "PULLBACK_CONTINUATION")
+        self.assertEqual(res_bq["setups"][0]["Direction"], "LONG")
         self.assertEqual(res_bq["setups"][0]["Strategy_Status"], "PERMITTED")
+        self.assertEqual(by_sym["NVDA"]["Direction"], "LONG")
+        self.assertEqual(by_sym["EPST"]["Direction"], "LONG")
+
+    def test_short_pullback_has_its_own_direction_and_permission(self):
+        engine = AnalyticsEngine()
+
+        def state(vix, spy, ma50, posture, gex):
+            return {
+                "status": "OPEN",
+                "tickers": [
+                    {"ticker": "^VIX", "price": vix, "price_validity": "VALID", "freshness": "CURRENT"},
+                    {"ticker": "SPY", "price": spy, "ma_50": ma50, "price_validity": "VALID", "freshness": "CURRENT", "dealer_posture": posture, "net_gex_total": gex},
+                    # Downtrend at VWAP, not oversold: short pullback.
+                    {"ticker": "SNAP", "price": 9.9, "vwap": 10.0, "distance_from_vwap": -1.0, "rvol": 1.2, "trend": "DOWN", "rsi": 44.0, "gap_percent": -0.5, "price_validity": "VALID", "freshness": "CURRENT"},
+                    # Downtrend but oversold: still a long mean-reversion bounce.
+                    {"ticker": "RIVN", "price": 11.0, "vwap": 11.5, "distance_from_vwap": -4.3, "rvol": 1.5, "trend": "DOWN", "rsi": 31.0, "gap_percent": -1.0, "price_validity": "VALID", "freshness": "CURRENT"},
+                    # Downtrend trading above VWAP: no setup.
+                    {"ticker": "LYFT", "price": 15.2, "vwap": 15.0, "distance_from_vwap": 1.3, "rvol": 1.0, "trend": "DOWN", "rsi": 50.0, "gap_percent": 0.2, "price_validity": "VALID", "freshness": "CURRENT"},
+                ],
+                "local_storage_state": {"mutable_state": {"portfolio_snapshot": [], "watched_tickers": ["SNAP", "RIVN", "LYFT"]}},
+            }
+
+        bear = state(23.0, 590.0, 580.0, "SHORT_GAMMA", -0.02)
+        res = json.loads(engine.format_strategy_engine_response(bear, ssot=bear["local_storage_state"]))
+        self.assertEqual(res["Volatility_State"], "BEAR_VOLATILE")
+        by_sym = {s["Ticker"]: s for s in res["setups"]}
+        self.assertEqual(by_sym["SNAP"]["Target_Setup"], "PULLBACK_CONTINUATION")
+        self.assertEqual(by_sym["SNAP"]["Direction"], "SHORT")
+        self.assertEqual(by_sym["SNAP"]["Strategy_Status"], "PERMITTED")
+        self.assertEqual(by_sym["RIVN"]["Target_Setup"], "MEAN_REVERSION")
+        self.assertEqual(by_sym["RIVN"]["Direction"], "LONG")
+        self.assertEqual(by_sym["LYFT"]["Target_Setup"], "UNKNOWN")
+        self.assertEqual(by_sym["LYFT"]["Direction"], "NONE")
+
+        bull = state(15.0, 605.0, 580.0, "LONG_GAMMA", 0.04)
+        res = json.loads(engine.format_strategy_engine_response(bull, ssot=bull["local_storage_state"]))
+        self.assertEqual(res["Volatility_State"], "BULL_QUIET")
+        snap = {s["Ticker"]: s for s in res["setups"]}["SNAP"]
+        self.assertEqual(snap["Direction"], "SHORT")
+        self.assertEqual(snap["Strategy_Status"], "BLOCKED_BY_REGIME")
 
     def test_web_server_rule_enforcer_and_strategy_deterministic_in_council(self):
         self.assertTrue(getattr(web_server.rule_enforcer_engine, "_is_deterministic_python", False))

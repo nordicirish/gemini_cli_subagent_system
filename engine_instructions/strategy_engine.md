@@ -40,5 +40,6 @@ The Strategy Engine must evaluate price structure, volume profile, relative volu
 
 ## Output Schema
 - Target_Setup: STRING ("MOMENTUM_BREAKOUT" | "HIGH_TIGHT_FLAG" | "EPISODIC_PIVOT" | "PULLBACK_CONTINUATION" | "MEAN_REVERSION" | "UNKNOWN")
+- Direction: STRING ("LONG" | "SHORT" | "NONE"; NONE when Target_Setup is UNKNOWN). A Pullback Continuation is checked against Long_Pullback_Continuations or Short_Pullback_Continuations by its Direction.
 - Strategy_Status: STRING ("PERMITTED" | "BLOCKED_BY_REGIME" | "INVALID_SETUP")
 - Setup_Justification: STRING (Forensic price/volume evidence)

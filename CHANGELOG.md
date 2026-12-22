@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: pullback setups have a direction (`python/analytics_engine.py`, `static/app.js`)
+- The regime permission `Pullback_Continuations` is split into `Long_Pullback_Continuations` (allowed in bull regimes) and `Short_Pullback_Continuations` (allowed in bear regimes); both stay off in neutral regimes.
+- The setup classifier now names a short pullback (a downtrend at or below VWAP that is not oversold; oversold names stay long mean-reversion), and every setup carries a `direction` (`LONG`, `SHORT`, or none). The strategy engine output adds `Direction`.
+- The Quant panel shows separate **Long Pullback** and **Short Pullback** chips, and short setups are tagged **SHORT**.
+
 ### Fix: findings from the independent chart review (`quant-terminal/`, `python/chart_terminal.py`)
 - Council levels, break-even and stop lines now also appear for class shares (BRK-B) and indices (^VIX); their symbols did not match the terminal's.
 - A level the price has already passed is no longer labelled "Next", scrolling back in history no longer flattens the chart, and switching **Fib targets** off and on keeps its settings.

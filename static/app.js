@@ -4604,7 +4604,8 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
     const permTags = [
         ['Breakout', Boolean(perm.Momentum_Breakouts) && !a3Blocked.has('MOMENTUM_BREAKOUT')],
         ['EP', Boolean(perm.Episodic_Pivots) && !a3Blocked.has('EPISODIC_PIVOT')],
-        ['Pullback', Boolean(perm.Pullback_Continuations)],
+        ['Long Pullback', Boolean(perm.Long_Pullback_Continuations)],
+        ['Short Pullback', Boolean(perm.Short_Pullback_Continuations)],
         ['Mean-Rev', Boolean(perm.Mean_Reversion)],
     ].map(([label, ok]) => `<span class="quant-perm-tag ${ok ? 'allowed' : 'blocked'}">${ok ? '✓' : '✕'} ${label}</span>`).join('');
     const buyLimitText = _newBuyLimitText(buyLimits);
@@ -4653,10 +4654,11 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             const sym = _escAlertHtml(w.ticker || '');
             const rawSetup = String(w.setup || 'RANGE_WAIT');
             const shortSetup = _escAlertHtml(rawSetup.replace('PULLBACK_CONTINUATION', 'PULLBACK').replace('MOMENTUM_BREAKOUT', 'BREAKOUT').replace('EPISODIC_PIVOT', 'EP').replace('MEAN_REVERSION', 'MEAN_REV').replace('RANGE_WAIT', 'WAIT'));
+            const dirTxt = w.direction === 'SHORT' ? ' SHORT' : '';
             const ok = Boolean(w.strategy_permissible);
             const rvolTxt = w.rvol != null ? ` · ${Number(w.rvol).toFixed(1)}x` : '';
             const blockTitle = w.blocked_by === 'A-3' ? ' title="Blocked: bonds and credit are selling off together (Bonds warning)"' : '';
-            return `<div class="quant-setup-row"><strong>${sym}</strong><span class="quant-setup-pill ${ok ? 'ok' : 'blocked'}"${blockTitle}>${shortSetup}${rvolTxt}</span></div>`;
+            return `<div class="quant-setup-row"><strong>${sym}</strong><span class="quant-setup-pill ${ok ? 'ok' : 'blocked'}"${blockTitle}>${shortSetup}${dirTxt}${rvolTxt}</span></div>`;
         }).join('')
         : '<div class="empty-msg">No watchlist telemetry yet</div>';
 

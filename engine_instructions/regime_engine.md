@@ -15,7 +15,7 @@ The Regime Engine must determine the market state using macro indicators: ADX (A
 
 1. **Bull Quiet / Bull Volatile Regimes:**
    - **Conditions:** Price above SPY/QQQ 50 EMA, 20 EMA is rising, VIX < 18 or decaying.
-   - **Permitted Strategies:** Momentum Breakouts, High Tight Flags (HTFs), Pullback Continuations, and Episodic Pivots (Aggressive Mode).
+   - **Permitted Strategies:** Momentum Breakouts, High Tight Flags (HTFs), Long Pullback Continuations, and Episodic Pivots (Aggressive Mode). Short Pullback Continuations are blocked.
    - **Blocked Strategies:** Mean-Reversion. Fading extremes in a strong trending market is blocked (classified as high risk with negative-expectancy).
 
 2. **Neutral / Range-Bound Regimes:**
@@ -25,7 +25,7 @@ The Regime Engine must determine the market state using macro indicators: ADX (A
 
 3. **Bear Volatile / Bear Quiet Regimes:**
    - **Conditions:** Price below SPY/QQQ 50 EMA (or 200 EMA), VIX > 20, or VIXY velocity > +5.0%.
-   - **Permitted Strategies:** Mean-Reversion, Parabolic Shorts, and Episodic Pivots (Defensive Mode or Short-side).
+   - **Permitted Strategies:** Mean-Reversion, Parabolic Shorts, Short Pullback Continuations, and Episodic Pivots (Defensive Mode or Short-side).
    - **Blocked Strategies:** Long Breakouts and Long Pullback Continuations. In a bear regime, long setups are blocked due to high gap-down and breakdown risk.
 
 ## Input Schema
@@ -42,7 +42,8 @@ The Regime Engine must determine the market state using macro indicators: ADX (A
 - Strategy_Permissibility:
   - Momentum_Breakouts: BOOLEAN
   - High_Tight_Flags: BOOLEAN
-  - Pullback_Continuations: BOOLEAN
+  - Long_Pullback_Continuations: BOOLEAN
+  - Short_Pullback_Continuations: BOOLEAN
   - Mean_Reversion: BOOLEAN
   - Episodic_Pivots: BOOLEAN
   - Parabolic_Shorts: BOOLEAN

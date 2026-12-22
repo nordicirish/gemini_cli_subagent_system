@@ -137,7 +137,7 @@ function buildDemoApi() {
             alerts: { rules: [], unacknowledged_events: [], active_rules_count: 0, unacknowledged_count: 0 },
         },
         '/api/analytics': {
-            regime: { volatility_state: 'ELEVATED_VOLATILITY', strategy_permissibility: { Momentum_Breakouts: false, Episodic_Pivots: false, Pullback_Continuations: true, Mean_Reversion: true } },
+            regime: { volatility_state: 'ELEVATED_VOLATILITY', strategy_permissibility: { Momentum_Breakouts: false, Episodic_Pivots: false, Long_Pullback_Continuations: true, Short_Pullback_Continuations: false, Mean_Reversion: true } },
             macro_calendar: { shield_active: true, stop_tighten_factor: 0.5, sizing_dampener: 0.5, next_event: fomc, upcoming_events: [fomc] },
             global_vetoes: [{ rule_id: 'ENH_72', reason: 'VIX >= 20 new-risk long veto' }],
             positions: holdings.map(position),

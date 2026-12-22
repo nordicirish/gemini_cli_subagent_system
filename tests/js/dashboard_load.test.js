@@ -114,7 +114,8 @@ const API = {
             strategy_permissibility: {
                 Momentum_Breakouts: false,
                 Episodic_Pivots: false,
-                Pullback_Continuations: false,
+                Long_Pullback_Continuations: false,
+                Short_Pullback_Continuations: true,
                 Mean_Reversion: true,
             },
         },
@@ -144,7 +145,8 @@ const API = {
             },
         ],
         watchlist_signals: [
-            { ticker: 'PLTR', setup: 'PULLBACK_CONTINUATION', strategy_permissible: false, rvol: 0.62 },
+            { ticker: 'PLTR', setup: 'PULLBACK_CONTINUATION', direction: 'LONG', strategy_permissible: false, rvol: 0.62 },
+            { ticker: 'SNAP', setup: 'PULLBACK_CONTINUATION', direction: 'SHORT', strategy_permissible: true, rvol: 0.9 },
         ],
         colab_vol_surface: {
             loaded: true,
@@ -893,6 +895,8 @@ async function main() {
 
         const quantPanel = window.document.getElementById('analytics-quant-panel');
         assert(quantPanel.textContent.includes('PLTR') && quantPanel.textContent.includes('PULLBACK'), 'watchlist setup tag missing');
+        assert(quantPanel.textContent.includes('PULLBACK SHORT'), 'short pullback setup should show its direction');
+        assert(quantPanel.textContent.includes('✕ Long Pullback') && quantPanel.textContent.includes('✓ Short Pullback'), 'pullback permission chips should be split by direction');
         assert(planBtn, 'Execution Plan button missing in Quant panel');
 
         const execOverlay = window.document.getElementById('execution-plan-modal-overlay');
