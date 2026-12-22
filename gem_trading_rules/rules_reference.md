@@ -756,7 +756,10 @@
 - **Final Size Formula:** Shares * Regime_Multiplier * MTFA_Penalty * Overnight_Gap_Penalty * Structural_Modifier * BASE_CURRENCY_EXCHANGE_RATE
   - `Regime_Multiplier`: Trend 1.5x | Chop 1.0x | Bear / Defensive 0.5x, from the NEUTRAL_STRUCTURALIST's Regime classification.
   - `Overnight_Gap_Penalty`: 0.5x when ENH_118 applies; otherwise 1.0. `Structural_Modifier`: the ENH_30 Structural Modifier Table.
-  - `MTFA_Penalty`: multi-timeframe alignment. 1.0 at 3/3 alignment; 0.5 at 2/3. A setup at 1/3 alignment, or whose Point 1 (Weekly Chart / Trend Bias) does not align with the trade direction, is invalid (no size).
+  - `MTFA_Penalty`: multi-timeframe alignment. 1.0 at 3/3 alignment; 0.5 at 2/3. A setup at 1/3 alignment, or whose Point 1 (Weekly Chart / Trend Bias) does not align with the trade direction, is invalid (no size). One point each, scored in the trade direction:
+    - Point 1 (Weekly Chart / Trend Bias): long, price above a rising 20-week MA with higher highs and higher lows; short, price below a falling 20-week MA with lower highs and lower lows.
+    - Point 2 (Daily Chart / Setup): a valid setup in the trade direction, e.g. long, an orderly pullback to the rising 21-day EMA on declining volume; short, an orderly rally into the falling 21-day EMA on declining volume.
+    - Point 3 (4-Hour Chart / Trigger): an entry trigger in the trade direction with volume at least 1.5x its 20-period average, e.g. long, a bullish engulfing or pin bar at daily support; short, a bearish engulfing or shooting star at daily resistance.
 - **Instruction:** If Liquidity_Depth == VOID, Size = 0. Before applying this formula, internally simulate Aggressive, Neutral, and Conservative sizing scenarios based on the NEUTRAL_STRUCTURALIST's current Regime classification (Tri-Profile Review). Initial stop-loss distance MUST NOT exceed 1x to 1.5x ADR or ATR (ENH_119).
 
 <a name="enh_42"></a>
