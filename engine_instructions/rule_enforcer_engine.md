@@ -52,6 +52,7 @@ VETO any passive HOLD, debate or delay that would skip these directives; each mu
 - **MANDATE_50 Midday Basing Loop Breaker (L-256):** forbid the 'midday consolidation' justifications it lists; require the midday trim.
 - **ENH_253 Parabolic Volume Exhaustion Harvest (L-257):** forbid a 100% passive HOLD; require the morning alpha-harvest trim.
 - **ENH_258 Double Top Intraday Ceiling Trim:** forbid a passive HOLD on theoretical higher Fibonacci extensions; require the double-top trim.
+- **ENH_263 Short Setup Trim Signal:** the account cannot sell short; require the ENH_263 trim when it appears in the precomputed position mandates (a TRIM_SIGNAL status alone is not enough), and reject any proposal to open a short position.
 - **MANDATE_53 Opportunity Cost Alpha Rotation (Lesson 19):** with zero cash, forbid passive stasis on laggards; run the Pairwise Opportunity Cost Audit against the `GLOBAL_ALPHA_FRICTION_HURDLE` and require the rotation tranche.
 - **ENH_259 Pre-Event GEX Degradation Sentinel (Lesson 18):** require the pre-event tightening of trailing VWAP stops.
 - **MANDATE_54 SSR Proximity Liquidation:** forbid using the absence of an SSR circuit breaker as a reason to hold; require the defensive trim.

@@ -8,6 +8,9 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: short setups trim held stocks (ENH_263) (`python/analytics_engine.py`, `static/app.js`, `gem_trading_rules/`)
+- The account cannot sell short, so a short setup is never an entry. On a held stock, a short pullback the regime permits requires a 25% trim during regular hours after 10:30 ET, when no other trim has already fired on that stock (it shows in the trim mandates, alerts and execution plan, and the strategy engine reports `TRIM_SIGNAL`). On a stock you don't hold it is reported as `NO_SHORTING` and shown blocked on the watchlist, with a tooltip.
+
 ### Change: pullback setups have a direction (`python/analytics_engine.py`, `static/app.js`)
 - The regime permission `Pullback_Continuations` is split into `Long_Pullback_Continuations` (allowed in bull regimes) and `Short_Pullback_Continuations` (allowed in bear regimes); both stay off in neutral regimes.
 - The setup classifier now names a short pullback (a downtrend at or below VWAP that is not oversold; oversold names stay long mean-reversion), and every setup carries a `direction` (`LONG`, `SHORT`, or none). The strategy engine output adds `Direction`.

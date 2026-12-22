@@ -602,6 +602,24 @@ def _classify_watchlist_setup(row: Dict[str, Any], permissibility: Dict[str, boo
     }
 
 
+def _short_setup_trim(row: Dict[str, Any], permissibility: Dict[str, bool]) -> Optional[Dict[str, Any]]:
+    """ENH_263: a held stock that classifies as a permitted short pullback gets a trim, since
+    the account cannot sell short."""
+    sig = _classify_watchlist_setup(row, permissibility)
+    if sig["direction"] != "SHORT" or not sig["strategy_permissible"]:
+        return None
+    return {
+        "rule_id": "ENH_263",
+        "action": f"MANDATORY_{thresholds.ENH_263_TRIM_PCT}PCT_SHORT_SETUP_TRIM",
+        "trim_pct": thresholds.ENH_263_TRIM_PCT,
+        "severity": "warning",
+        "detail": (
+            f"Short pullback setup on a held stock (downtrend at or below VWAP, "
+            f"dist_VWAP={sig['distance_from_vwap']}%); the account cannot short, so trim."
+        ),
+    }
+
+
 # ENH_258 double-top confirmation parameters (Peak 1 -> pullback valley -> Peak 2 retest)
 DOUBLE_TOP_MIN_SEPARATION_SEC = 15 * 60  # 15 minutes between Peak 1 and Peak 2
 DOUBLE_TOP_MIN_PULLBACK_PCT = 1.5        # >= 1.5% pullback below Peak 1 required
@@ -981,6 +999,7 @@ class AnalyticsEngine:
 
         eurusd_rate = _fx_rate_from(fx_info)
 
+        permissibility = regime["strategy_permissibility"]
         held_symbols = set()
         positions_out: List[Dict[str, Any]] = []
         for pos in (portfolio_rows or []):
@@ -1005,6 +1024,16 @@ class AnalyticsEngine:
             )
             tracker = self._get_tracker_snapshot(sym)
             mandates = self._evaluate_position_mandates(row, tracker, regime, market_status, now_ny)
+            # ENH_263 runs like the other intraday trims: regular hours only, never inside the
+            # MANDATE_47 opening shield, and only when no other trim has fired on this stock.
+            if (
+                market_status == "OPEN"
+                and now_ny.hour * 100 + now_ny.minute >= thresholds.MANDATE_47_SHIELD_END_HHMM
+                and not any(isinstance(m, dict) and m.get("trim_pct") is not None for m in mandates)
+            ):
+                short_trim = _short_setup_trim(row, permissibility)
+                if short_trim:
+                    mandates.append(short_trim)
             sizing["valid_telemetry"] = valid
             sizing["valuation"] = _position_valuation(sym, pos, row, sizing, valid, eurusd_rate)
             sizing["triggered_mandates"] = mandates
@@ -1015,14 +1044,19 @@ class AnalyticsEngine:
             positions_out.append(sizing)
 
         watchlist_out: List[Dict[str, Any]] = []
-        permissibility = regime["strategy_permissibility"]
         for w in (watched_raw or []):
             wsym = str(w).strip().upper()
             if not wsym or wsym in held_symbols:
                 continue
             row = by_sym.get(wsym)
             if row:
-                watchlist_out.append(_classify_watchlist_setup(row, permissibility))
+                sig = _classify_watchlist_setup(row, permissibility)
+                if sig["direction"] == "SHORT":
+                    # ENH_263: the account cannot sell short, so a short setup on a stock that
+                    # is not held is never an entry.
+                    sig["strategy_permissible"] = False
+                    sig["blocked_by"] = "ENH_263"
+                watchlist_out.append(sig)
 
         macro_cal = get_macro_calendar_status(now_ny=now_ny)
         new_buy_limits = compute_new_buy_limits(bond_stress.safe_council_summary(), macro_cal)
@@ -1304,6 +1338,9 @@ class AnalyticsEngine:
             if isinstance(t, dict) and t.get("ticker")
         }
 
+        held = {
+            str(p.get("ticker") or "").strip().upper() for p in bundle["positions"] if isinstance(p, dict)
+        }
         target_syms: List[str] = []
         seen = set()
         for entry in bundle["positions"] + bundle["watchlist_signals"]:
@@ -1319,6 +1356,10 @@ class AnalyticsEngine:
             target_setup = "UNKNOWN" if sig["setup"] == "RANGE_WAIT" else sig["setup"]
             if not sig["valid_telemetry"] or target_setup == "UNKNOWN":
                 status = "INVALID_SETUP"
+            elif sig["direction"] == "SHORT" and sym not in held:
+                status = "NO_SHORTING"
+            elif sig["direction"] == "SHORT" and sig["strategy_permissible"]:
+                status = "TRIM_SIGNAL"
             elif sig["strategy_permissible"]:
                 status = "PERMITTED"
             else:

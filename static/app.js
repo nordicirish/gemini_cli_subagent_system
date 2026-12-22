@@ -4657,7 +4657,11 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             const dirTxt = w.direction === 'SHORT' ? ' SHORT' : '';
             const ok = Boolean(w.strategy_permissible);
             const rvolTxt = w.rvol != null ? ` · ${Number(w.rvol).toFixed(1)}x` : '';
-            const blockTitle = w.blocked_by === 'A-3' ? ' title="Blocked: bonds and credit are selling off together (Bonds warning)"' : '';
+            const blockTitle = w.blocked_by === 'A-3'
+                ? ' title="Blocked: bonds and credit are selling off together (Bonds warning)"'
+                : w.blocked_by === 'ENH_263'
+                    ? ' title="Not tradable: the account cannot sell short. On a stock you hold this setup is a trim signal."'
+                    : '';
             return `<div class="quant-setup-row"><strong>${sym}</strong><span class="quant-setup-pill ${ok ? 'ok' : 'blocked'}"${blockTitle}>${shortSetup}${dirTxt}${rvolTxt}</span></div>`;
         }).join('')
         : '<div class="empty-msg">No watchlist telemetry yet</div>';

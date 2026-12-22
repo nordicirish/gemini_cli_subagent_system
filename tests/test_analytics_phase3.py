@@ -170,7 +170,8 @@ class TestPhase3RuleEnforcerAndStrategy(unittest.TestCase):
         by_sym = {s["Ticker"]: s for s in res["setups"]}
         self.assertEqual(by_sym["SNAP"]["Target_Setup"], "PULLBACK_CONTINUATION")
         self.assertEqual(by_sym["SNAP"]["Direction"], "SHORT")
-        self.assertEqual(by_sym["SNAP"]["Strategy_Status"], "PERMITTED")
+        # ENH_263: not held, and the account cannot sell short.
+        self.assertEqual(by_sym["SNAP"]["Strategy_Status"], "NO_SHORTING")
         self.assertEqual(by_sym["RIVN"]["Target_Setup"], "MEAN_REVERSION")
         self.assertEqual(by_sym["RIVN"]["Direction"], "LONG")
         self.assertEqual(by_sym["LYFT"]["Target_Setup"], "UNKNOWN")
@@ -181,7 +182,77 @@ class TestPhase3RuleEnforcerAndStrategy(unittest.TestCase):
         self.assertEqual(res["Volatility_State"], "BULL_QUIET")
         snap = {s["Ticker"]: s for s in res["setups"]}["SNAP"]
         self.assertEqual(snap["Direction"], "SHORT")
-        self.assertEqual(snap["Strategy_Status"], "BLOCKED_BY_REGIME")
+        self.assertEqual(snap["Strategy_Status"], "NO_SHORTING")
+
+    def test_enh_263_short_setup_trims_a_held_stock_and_never_opens_a_short(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        engine = AnalyticsEngine()
+        ny = ZoneInfo("America/New_York")
+        at_11 = datetime(2026, 12, 21, 11, 0, tzinfo=ny)
+
+        def state(vix, spy, posture, gex, held, status="OPEN"):
+            return {
+                "status": status,
+                "tickers": [
+                    {"ticker": "^VIX", "price": vix, "price_validity": "VALID", "freshness": "CURRENT"},
+                    {"ticker": "SPY", "price": spy, "ma_50": 580.0, "price_validity": "VALID", "freshness": "CURRENT", "dealer_posture": posture, "net_gex_total": gex},
+                    {"ticker": "SNAP", "price": 9.9, "vwap": 10.0, "distance_from_vwap": -1.0, "rvol": 1.2, "trend": "DOWN", "rsi": 44.0, "gap_percent": -0.5, "price_validity": "VALID", "freshness": "CURRENT"},
+                ],
+                "local_storage_state": {
+                    "mutable_state": {
+                        "portfolio_snapshot": [{"ticker": "SNAP", "shares": "100", "wac": "12"}] if held else [],
+                        "watched_tickers": [] if held else ["SNAP"],
+                    }
+                },
+            }
+
+        def rule_ids(st, when):
+            bundle = engine.evaluate(st, ssot=st["local_storage_state"], ny_dt=when)
+            return [m["rule_id"] for m in bundle["positions"][0]["triggered_mandates"]], bundle
+
+        # Bear regime (VIX), SPY not in SHORT_GAMMA so ENH_249 stays quiet: ENH_263 trims 25%.
+        bear_held = state(23.0, 590.0, "LONG_GAMMA", 0.01, held=True)
+        ids, bundle = rule_ids(bear_held, at_11)
+        self.assertEqual(bundle["regime"]["volatility_state"], "BEAR_VOLATILE")
+        self.assertEqual(ids, ["ENH_263"])
+        enh_263 = bundle["positions"][0]["triggered_mandates"][0]
+        self.assertEqual(enh_263["trim_pct"], 25)
+        self.assertEqual(enh_263["action"], "MANDATORY_25PCT_SHORT_SETUP_TRIM")
+        res = json.loads(engine.format_strategy_engine_response(bear_held, ssot=bear_held["local_storage_state"], ny_dt=at_11))
+        self.assertEqual(res["setups"][0]["Strategy_Status"], "TRIM_SIGNAL")
+        enforcer = json.loads(engine.format_rule_enforcer_response(bear_held, ssot=bear_held["local_storage_state"], ny_dt=at_11))
+        self.assertEqual(enforcer["verdict"], "TRIM_REQUIRED")
+
+        # Not before 10:30 ET (MANDATE_47 opening shield) and not outside regular hours.
+        ids, _ = rule_ids(bear_held, datetime(2026, 12, 21, 10, 0, tzinfo=ny))
+        self.assertNotIn("ENH_263", ids)
+        self.assertIn("MANDATE_47", ids)
+        pre = state(23.0, 590.0, "LONG_GAMMA", 0.01, held=True, status="PRE-MARKET")
+        ids, _ = rule_ids(pre, datetime(2026, 12, 21, 11, 0, tzinfo=ny))
+        self.assertNotIn("ENH_263", ids)
+
+        # Another trim already fired (ENH_249 under SPY SHORT_GAMMA): no second sell order.
+        short_gamma = state(23.0, 590.0, "SHORT_GAMMA", -0.02, held=True)
+        ids, _ = rule_ids(short_gamma, at_11)
+        self.assertIn("ENH_249", ids)
+        self.assertNotIn("ENH_263", ids)
+
+        # Bull regime: short pullbacks are not permitted, so no trim.
+        bull_held = state(15.0, 605.0, "LONG_GAMMA", 0.04, held=True)
+        ids, _ = rule_ids(bull_held, at_11)
+        self.assertNotIn("ENH_263", ids)
+        res = json.loads(engine.format_strategy_engine_response(bull_held, ssot=bull_held["local_storage_state"], ny_dt=at_11))
+        self.assertEqual(res["setups"][0]["Strategy_Status"], "BLOCKED_BY_REGIME")
+
+        # Not held: the watchlist signal is never permissible.
+        bear_watch = state(23.0, 590.0, "LONG_GAMMA", 0.01, held=False)
+        bundle = engine.evaluate(bear_watch, ssot=bear_watch["local_storage_state"], ny_dt=at_11)
+        sig = bundle["watchlist_signals"][0]
+        self.assertEqual(sig["direction"], "SHORT")
+        self.assertFalse(sig["strategy_permissible"])
+        self.assertEqual(sig["blocked_by"], "ENH_263")
 
     def test_web_server_rule_enforcer_and_strategy_deterministic_in_council(self):
         self.assertTrue(getattr(web_server.rule_enforcer_engine, "_is_deterministic_python", False))

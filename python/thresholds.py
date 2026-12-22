@@ -51,6 +51,7 @@ ENH_253_RVOL_START = 3.0
 ENH_253_RVOL_END = 1.5
 ENH_258_RETEST_WITHIN_PCT = 0.5
 ENH_258_RVOL = 1.0
+ENH_263_TRIM_PCT = 25
 
 # Constant name -> (System Thresholds entry, value key within it)
 RULES_SOURCE: Dict[str, Tuple[str, str]] = {
@@ -88,4 +89,5 @@ RULES_SOURCE: Dict[str, Tuple[str, str]] = {
     "ENH_253_RVOL_END": ("Check Enh 253", "rvol_end"),
     "ENH_258_RETEST_WITHIN_PCT": ("Check Enh 258", "retest_within_pct"),
     "ENH_258_RVOL": ("Check Enh 258", "rvol"),
+    "ENH_263_TRIM_PCT": ("Check Enh 263", "trim_pct"),
 }

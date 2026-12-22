@@ -133,6 +133,7 @@
 - [ENH_259](rules_reference.md#enh_259): PRE_EVENT_GEX_DEGRADATION_SENTINEL
 - [ENH_261](rules_reference.md#enh_261): RTH_SESSION_GATE_FOR_GAMMA_CASCADES (MANDATE_52 Pre-Market Protection)
 - [ENH_262](rules_reference.md#enh_262): GAMMA_FLIP_INTERPOLATION_BOUND_GUARD (Outlier Quarantine Protocol)
+- [ENH_263](rules_reference.md#enh_263): SHORT_SETUP_TRIM_SIGNAL (short setups trim held stocks; the account cannot short)
 - [ENH_FIN_02](rules_reference.md#enh_fin_02): Alpha-Friction / Nordea ESA Protocol (friction gate of MANDATE_18)
 - [L-251](#l-251): SHORT_GAMMA_RTH_LIQUIDATION_EXPEDITER
 

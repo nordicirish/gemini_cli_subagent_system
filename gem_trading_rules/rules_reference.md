@@ -764,7 +764,7 @@
 
 <a name="enh_42"></a>
 ## [ENH_42] Trade State Emission
-- **Instruction:** Every turn MUST emit an explicit 'trade_state' [LONG | NO_TRADE | EXIT]. A 'NO_TRADE' state requires a mandatory 'no_trade_reason'.
+- **Instruction:** Every turn MUST emit an explicit 'trade_state' [LONG | NO_TRADE | EXIT]. A 'NO_TRADE' state requires a mandatory 'no_trade_reason'. There is no SHORT state: the account cannot sell short, and short setups act as trim signals under ENH_263.
 
 <a name="enh_43"></a>
 ## [ENH_43] Correlation Advisory Guard
@@ -1522,6 +1522,15 @@
 - **Justification:** Prevents ungrounded mathematical artifacts ($428.86 on SPY, $11.35 on UMAC) from corrupting the SSoT during sparse options chains.
 - **Cross-Reference:** MANDATE_51 / ENH_256 (Fail-Fast Data Invariants), `gex_engine.md`, `rule_enforcer_engine.md`.
 
+<a name="enh_263"></a>
+## [ENH_263] SHORT_SETUP_TRIM_SIGNAL
+- **Status:** ACTIVE
+- **Rule ID:** ENH_263_SHORT_SETUP_TRIM_SIGNAL
+- **Classification:** RISK_REDUCTION_TRIGGER
+- **Content:** [ENH_263] SHORT_SETUP_TRIM_SIGNAL — The Nordea ESA cannot sell short, and inverse ETFs are not assumed to be available, so a setup the Strategy Engine classifies with Direction SHORT is never an entry. On a held position, when the regime permits Short_Pullback_Continuations and the stock classifies as a SHORT Pullback Continuation, the engine requires a 25% trim (`trim_pct` 25, Strategy_Status `TRIM_SIGNAL`). Like the other intraday trims it runs only in regular hours (status OPEN), never before 10:30 ET while the MANDATE_47 opening shield holds, and only when no other trim rule has already fired on that stock, so it never adds a second sell order on top of ENH_249, MANDATE_50 or another trim. A partial trim keeps `trade_state` LONG. On a stock that is not held, a SHORT setup is NO_TRADE (Strategy_Status `NO_SHORTING`, no_trade_reason: the account cannot sell short) and is shown for information only. `trade_state` stays within ENH_42 [LONG | NO_TRADE | EXIT].
+- **Justification:** Lets the short-side setup classification reduce long exposure in a falling stock without placing trades the account cannot hold.
+- **Cross-Reference:** ENH_42 (Trade State Emission), ENH_41 (MTFA direction), `strategy_engine.md`, `regime_engine.md`, `rule_enforcer_engine.md`.
+
 <a name="enh_fin_02"></a>
 ## [ENH_FIN_02] Alpha-Friction / Nordea ESA Protocol (friction gate of MANDATE_18; ENH_FIN_01 Fin Account Gate is in rules.md)
 - **Status:** ACTIVE
@@ -1720,3 +1729,6 @@
   - **Rule:** ENH_258
   - **retest_within_pct:** 0.5
   - **rvol:** 1.0
+- **Check Enh 263:**
+  - **Rule:** ENH_263
+  - **trim_pct:** 25
