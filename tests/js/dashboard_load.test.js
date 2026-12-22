@@ -1321,14 +1321,25 @@ async function main() {
     window.adjustChatSize(1);
     const dynamicStyle = window.document.getElementById('dynamic-chat-style');
     const intradayCtxBtn = window.document.getElementById('toggle-intraday-ctx-btn');
+    const ctxDefaultOn = window.chatUI.includeChartsNext === true
+        && intradayCtxBtn.getAttribute('aria-pressed') === 'true'
+        && intradayCtxBtn.classList.contains('active')
+        && window.chatUI.shouldCaptureCharts('Review my portfolio') === true;
     intradayCtxBtn.click();
-    const ctxOn = window.chatUI.includeChartsNext === true && intradayCtxBtn.getAttribute('aria-pressed') === 'true';
+    const ctxOff = window.chatUI.includeChartsNext === false
+        && intradayCtxBtn.getAttribute('aria-pressed') === 'false'
+        && window.localStorage.getItem('gem_chat_intraday_ctx') === '0'
+        && window.chatUI.shouldCaptureCharts('Review my portfolio') === false
+        && window.chatUI.shouldCaptureCharts('Review my portfolio', { includeCharts: true }) === true;
     intradayCtxBtn.click();
-    const ctxOff = window.chatUI.includeChartsNext === false && intradayCtxBtn.getAttribute('aria-pressed') === 'false';
+    const ctxOn = window.chatUI.includeChartsNext === true
+        && intradayCtxBtn.getAttribute('aria-pressed') === 'true'
+        && window.localStorage.getItem('gem_chat_intraday_ctx') === '1';
     check('Stage C: adjustChatSize and 1m intraday context toggle work cleanly', () => {
         assert(dynamicStyle && dynamicStyle.textContent.includes('1.05rem'), `unexpected dynamic-chat-style: ${dynamicStyle && dynamicStyle.textContent}`);
-        assert.strictEqual(ctxOn, true);
+        assert.strictEqual(ctxDefaultOn, true);
         assert.strictEqual(ctxOff, true);
+        assert.strictEqual(ctxOn, true);
     });
 
     const closeExecBtn = window.document.getElementById('close-exec-modal');

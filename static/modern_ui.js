@@ -191,7 +191,7 @@ const ModernChat = {
         this.activeTurnId = null;
         this._turnSeq = 0;
         this.activeAbortController = null;
-        this.includeChartsNext = false;
+        this.includeChartsNext = true;
         this.isAborted = false;
 
         if (this.launcher) this.launcher.onclick = () => this.toggle();
@@ -224,10 +224,17 @@ const ModernChat = {
             this._syncQuickModeBtn();
         }
 
+        try {
+            this.includeChartsNext = localStorage.getItem('gem_chat_intraday_ctx') !== '0';
+        } catch (_) {}
+
         this.intradayCtxBtn = document.getElementById('toggle-intraday-ctx-btn');
         if (this.intradayCtxBtn) {
             this.intradayCtxBtn.onclick = () => {
                 this.includeChartsNext = !this.includeChartsNext;
+                try {
+                    localStorage.setItem('gem_chat_intraday_ctx', this.includeChartsNext ? '1' : '0');
+                } catch (_) {}
                 this._syncIntradayCtxBtn();
             };
             this._syncIntradayCtxBtn();
@@ -1628,7 +1635,7 @@ const ModernChat = {
     },
 
     shouldCaptureCharts(text, options = {}) {
-        if (options && options.includeCharts === true) return true;
+        if (options && typeof options.includeCharts === 'boolean') return options.includeCharts;
         if (this.includeChartsNext === true) return true;
         if (!text) return false;
         if (text === this.BOOT_PROMPT || text.startsWith('SYSTEM DIRECTIVE:')) return false;
@@ -1792,8 +1799,6 @@ const ModernChat = {
 
         this.isAborted = false;
         const includeCharts = this.shouldCaptureCharts(text, options);
-        this.includeChartsNext = false;
-        this._syncIntradayCtxBtn();
 
         // Show friendly label in the chat bubble for quick-prompts; full text goes to the API
         const displayLabel = this._pendingDisplayLabel || null;
