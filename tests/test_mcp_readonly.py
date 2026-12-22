@@ -309,9 +309,12 @@ class TestRuns(unittest.TestCase):
         self.assertEqual(names(web_server.QUICK_MODE_ALLOWED_TOOLS), server.TOOL_NAMES - {"lookup_rule"})
         self.assertIsNone(names({"get_market_data"}))
 
-    def test_only_the_orchestrator_session_passes_mcp_tools(self):
+    def test_orchestrator_and_subagent_sessions_pass_mcp_tools_and_render_guidance(self):
         def lookup_rule(rule_id):
             """Rule text."""
+
+        def perform_web_forensic_search(query):
+            """Web search."""
 
         def update_ssot(payload_json):
             """Write."""
@@ -320,13 +323,59 @@ class TestRuns(unittest.TestCase):
         fw.antigravity_runner = MagicMock()
         session = fw.create_chat_session("SYS", [lookup_rule, update_ssot])
         self.assertEqual(session.mcp_tools, {"lookup_rule"})
-        for is_subagent, expected in ((False, {"lookup_rule"}), (True, None)):
+
+        for is_subagent in (False, True):
             calls = []
-            s = af.AntigravityChatSession(MagicMock(), "SYS", [lookup_rule], is_subagent=is_subagent,
-                                          generate_fn=lambda p, i, m, **extra: calls.append(extra) or af.AntigravityResponse("x"))
+            s = af.AntigravityChatSession(
+                MagicMock(),
+                "SYS",
+                [lookup_rule, perform_web_forensic_search],
+                is_subagent=is_subagent,
+                generate_fn=lambda p, i, m, **extra: calls.append((p, i, extra)) or af.AntigravityResponse("x"),
+            )
             s.mcp_tools = {"lookup_rule"}
             s.send_message("a")
-            self.assertEqual(calls[0].get("mcp_tools"), expected)
+            prompt_sent, sys_sent, extra = calls[0]
+            self.assertEqual(extra.get("mcp_tools"), {"lookup_rule"})
+            # Parameter signatures and direct MCP guidance are present; Available Tools marker preserved.
+            self.assertIn("\n\nAvailable Tools:\n", sys_sent)
+            self.assertIn("- lookup_rule(rule_id): Rule text.", sys_sent)
+            self.assertIn("- perform_web_forensic_search(query): Web search.", sys_sent)
+            self.assertIn("call the `gem_readonly` MCP tools directly", sys_sent)
+            self.assertNotIn('"args": {"query": "..."}', sys_sent)
+
+    def test_create_agent_tool_enables_readonly_mcp_tools_for_subagents(self):
+        def lookup_rule(rule_id):
+            """Rule text."""
+
+        def perform_web_forensic_search(query):
+            """Web search."""
+
+        fw = af.AgentFramework.__new__(af.AgentFramework)
+        fw.antigravity_runner = MagicMock()
+        fw.log = MagicMock()
+        fw.cancel_check = lambda: False
+        fw.load_system_instruction = lambda _path: "Base prompt"
+        fw.load_temporal_anchor_prompt = lambda *_a, **_kw: ""
+        fw._get_cached_subagent_response = lambda _k: None
+        fw._set_cached_subagent_response = lambda _k, _v: None
+        captured_kwargs = []
+
+        def fake_gen(prompt, instruction, mode="FAST", tools=None, timeout=None, mcp_tools=None):
+            captured_kwargs.append({"mcp_tools": mcp_tools, "instruction": instruction})
+            return af.AntigravityResponse("Subagent analysis complete.")
+
+        fw.generate_response_with_fallback = fake_gen
+        sub_tool = fw.create_agent_tool(
+            name="Bullish Advocate",
+            file_path="engine_instructions/bullish_gem.md",
+            agent_tools=[lookup_rule, perform_web_forensic_search],
+        )
+        out = sub_tool("Check ENH_86 on NVDA")
+        self.assertIn("Subagent analysis complete.", out)
+        self.assertEqual(len(captured_kwargs), 1)
+        self.assertEqual(captured_kwargs[0]["mcp_tools"], {"lookup_rule"})
+        self.assertIn("- lookup_rule(rule_id):", captured_kwargs[0]["instruction"])
 
 
 if __name__ == "__main__":

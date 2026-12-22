@@ -1145,8 +1145,8 @@ def agy_data_dir() -> str:
 
 
 def agy_mcp_workspace_dir() -> str:
-    """Working directory for Council runs that may use the read-only MCP server. Separate from
-    agy_workspace_dir(), so its mcp_config.json is never loaded by subagent, news or scout runs."""
+    """Working directory for Council runs (Orchestrator and read-only subagents) that may use the read-only
+    MCP server. Separate from agy_workspace_dir(), so its mcp_config.json is never loaded by news or scout runs."""
     path = agy_workspace_dir() + "_mcp"
     os.makedirs(path, exist_ok=True)
     return path
@@ -2464,13 +2464,61 @@ class AntigravityChatSession:
     def get_history(self):
         return self.history
 
+    def _active_mcp_tools_for_turn(self) -> Set[str]:
+        if not self.mcp_tools:
+            return set()
+        turn_tools = get_active_allowed_tools()  # e.g. Quick Check allows fewer tools than the session has
+        return set(self.mcp_tools if turn_tools is None else self.mcp_tools & turn_tools)
+
+    @staticmethod
+    def _format_tool_signature(name: str, fn: Any) -> str:
+        import inspect as _inspect
+        try:
+            sig = _inspect.signature(fn)
+        except (TypeError, ValueError):
+            return name
+        parts: List[str] = []
+        for pname, param in sig.parameters.items():
+            if param.kind in (_inspect.Parameter.VAR_POSITIONAL, _inspect.Parameter.VAR_KEYWORD):
+                continue
+            if param.default is _inspect.Parameter.empty:
+                parts.append(pname)
+            else:
+                parts.append(f"{pname}={param.default!r}")
+        return f"{name}({', '.join(parts)})"
+
     def send_message(self, message):
-        # Format available tools
-        tool_desc = []
+        active_mcp = self._active_mcp_tools_for_turn()
+        mcp_desc: List[str] = []
+        fc_desc: List[str] = []
         for name, fn in self.tool_map.items():
             doc = getattr(fn, "__doc__", "") or f"Tool {name}"
-            tool_desc.append(f"- {name}: {doc.strip()}")
-        tools_block = "Available Tools:\n" + "\n".join(tool_desc) if tool_desc else ""
+            sig_label = self._format_tool_signature(name, fn)
+            entry = f"- {sig_label}: {doc.strip()}"
+            if name in active_mcp:
+                mcp_desc.append(entry)
+            else:
+                fc_desc.append(entry)
+
+        if mcp_desc or fc_desc:
+            sections: List[str] = []
+            if mcp_desc:
+                sections.append(
+                    f"[Direct MCP lookup tools on `{MCP_SERVER_NAME}` — call these natively via MCP while answering; "
+                    "do NOT put them in a function_calls JSON block unless a lookup says its result is too large:]\n"
+                    + "\n".join(mcp_desc)
+                )
+            if fc_desc:
+                if mcp_desc:
+                    sections.append(
+                        "[Other tools — request these in a function_calls JSON block using the exact parameter names shown:]\n"
+                        + "\n".join(fc_desc)
+                    )
+                else:
+                    sections.append("\n".join(fc_desc))
+            tools_block = "Available Tools:\n" + "\n\n".join(sections)
+        else:
+            tools_block = ""
 
         # The agy CLI is stateless per invocation, so every call replays the context it needs:
         # the original request, earlier steps on it, and a condensed recap of earlier exchanges.
@@ -2506,17 +2554,38 @@ class AntigravityChatSession:
             + USER_FACING_RULE_ID_INSTRUCTION + "\n" + AGREEMENT_SCORE_INSTRUCTION
         )
 
+        if active_mcp:
+            mcp_names_csv = ", ".join(sorted(active_mcp))
+            tool_protocol_block = (
+                f"For read-only lookups ({mcp_names_csv}), call the `{MCP_SERVER_NAME}` MCP tools directly while answering "
+                "(do NOT emit a function_calls JSON block for them unless an MCP call refuses due to size).\n"
+                "If you need to query subagents or execute any other tool listed above, output ONLY a JSON block specifying "
+                "function calls using the exact parameter names from each tool's signature:\n"
+                "```json\n"
+                "{\n"
+                '  "function_calls": [\n'
+                '    {"name": "tool_name", "args": {"<param>": "..."}}\n'
+                "  ]\n"
+                "}\n"
+                "```\n"
+            )
+        else:
+            tool_protocol_block = (
+                "If you need to query subagents or execute tools, output ONLY a JSON block specifying function calls "
+                "using the exact parameter names from each tool's signature:\n"
+                "```json\n"
+                "{\n"
+                '  "function_calls": [\n'
+                '    {"name": "tool_name", "args": {"<param>": "..."}}\n'
+                "  ]\n"
+                "}\n"
+                "```\n"
+            )
+
         full_sys = (
             f"{self.sys_instruction}\n\n"
             f"{tools_block}\n\n"
-            "If you need to query subagents or execute tools, output ONLY a JSON block specifying function calls:\n"
-            "```json\n"
-            "{\n"
-            '  "function_calls": [\n'
-            '    {"name": "tool_name", "args": {"query": "..."}}\n'
-            "  ]\n"
-            "}\n"
-            "```\n"
+            f"{tool_protocol_block}"
             f"{closing_instruction}"
         )
 
@@ -2536,12 +2605,21 @@ class AntigravityChatSession:
 
         # S5b: a resumed agy conversation already holds the instructions, rules and earlier steps,
         # so only the new material is sent (tool results, or the new message with its fresh DATA_PACKET).
-        format_reminder = (
-            "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
-            + ("or your synthesized analysis.]" if self.is_subagent else
-               "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
-               + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
-        )
+        if active_mcp:
+            format_reminder = (
+                f"\n\n[Respond per your instructions: call `{MCP_SERVER_NAME}` MCP tools directly for read-only lookups; "
+                "output ONLY a function_calls JSON block if you need other tools or oversized lookup fallbacks, "
+                + ("or your synthesized analysis.]" if self.is_subagent else
+                   "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
+                   + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
+            )
+        else:
+            format_reminder = (
+                "\n\n[Respond per your instructions: either ONLY a function_calls JSON block, "
+                + ("or your synthesized analysis.]" if self.is_subagent else
+                   "or the complete Markdown analysis followed by the single ```json EXECUTION_PAYLOAD ``` block. "
+                   + USER_FACING_RULE_ID_INSTRUCTION + " " + AGREEMENT_SCORE_INSTRUCTION + "]")
+            )
         if _is_tool_result_message(message):
             delta_input = latest_block
         else:
@@ -2579,11 +2657,9 @@ class AntigravityChatSession:
             raise
 
     def _invoke_unchecked(self, prompt: str, system: str, extra: Dict[str, Any]):
-        if self.mcp_tools and not self.is_subagent:
-            turn_tools = get_active_allowed_tools()  # e.g. Quick Check allows fewer tools than the session has
-            offered = self.mcp_tools if turn_tools is None else self.mcp_tools & turn_tools
-            if offered:
-                extra = {**extra, "mcp_tools": set(offered)}
+        offered = self._active_mcp_tools_for_turn()
+        if offered:
+            extra = {**extra, "mcp_tools": set(offered)}
         if self.generate_fn is not None:
             return self.generate_fn(prompt, system, self.mode, **extra) if extra else self.generate_fn(prompt, system, self.mode)
         run_extra = dict(extra)
@@ -3372,26 +3448,29 @@ class AgentFramework:
                     from tool_dispatcher import GLOBAL_TOOL_DISPATCHER
                     allowed_tool_names = {getattr(t, "__name__", str(t)) for t in agent_tools}
 
-                    def _subagent_gen(p, sys_inst, m):
+                    def _subagent_gen(p, sys_inst, m, **run_extra):
                         gen_fn = self.generate_response_with_fallback
                         try:
-                            accepts_timeout = "timeout" in _inspect.signature(gen_fn).parameters
+                            params = _inspect.signature(gen_fn).parameters
+                            accepts_timeout = "timeout" in params
+                            has_var_kw = any(
+                                par.kind == _inspect.Parameter.VAR_KEYWORD for par in params.values()
+                            )
+                            accepts_mcp = "mcp_tools" in params or (accepts_timeout and has_var_kw)
                         except Exception:
                             accepts_timeout = False
+                            accepts_mcp = False
+                        call_kwargs: Dict[str, Any] = {
+                            "prompt": p,
+                            "instruction": sys_inst,
+                            "mode": m,
+                            "tools": agent_tools,
+                        }
                         if accepts_timeout:
-                            return gen_fn(
-                                prompt=p,
-                                instruction=sys_inst,
-                                mode=m,
-                                tools=agent_tools,
-                                timeout=SUBAGENT_TURN_TIMEOUT_SECONDS,
-                            )
-                        return gen_fn(
-                            prompt=p,
-                            instruction=sys_inst,
-                            mode=m,
-                            tools=agent_tools,
-                        )
+                            call_kwargs["timeout"] = run_extra.pop("timeout", None) or SUBAGENT_TURN_TIMEOUT_SECONDS
+                        if accepts_mcp and run_extra.get("mcp_tools"):
+                            call_kwargs["mcp_tools"] = run_extra["mcp_tools"]
+                        return gen_fn(**call_kwargs)
 
                     sub_session = AntigravityChatSession(
                         runner=self.antigravity_runner,
@@ -3401,6 +3480,7 @@ class AgentFramework:
                         generate_fn=_subagent_gen,
                         is_subagent=True,
                     )
+                    sub_session.mcp_tools = set(sub_session.tool_map) & MCP_TOOL_NAMES
                     dispatch_res = GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session(
                         session=sub_session,
                         initial_message=sliced_query,
