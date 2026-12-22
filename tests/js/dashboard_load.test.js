@@ -337,6 +337,13 @@ const API = {
             news_digest: { loaded: true, item_count: 3, freshness: { fresh: true, stale: false, age_hours: 2.5, ttl_hours: 24 } },
             tail_risk: { loaded: true, item_count: 2, freshness: { fresh: true, stale: false, age_hours: 0.4, ttl_hours: 24 } },
         },
+        schedule: {
+            enabled: false,
+            slots_et: ['09:45', '12:30', '15:15'],
+            jobs: ['vol_surface', 'sec_nlp', 'tail_risk', 'quant_scout'],
+            next_slot_et: 'Tomorrow 09:45 ET',
+            last_slot_key: null,
+        },
         pipeline: {
             state: 'setup_required',
             trigger: 'startup',
@@ -570,6 +577,24 @@ async function main() {
             const base = JSON.parse(JSON.stringify(API['/api/colab/status']));
             base.pipeline = mockColabPipeline;
             return { ok: true, status: 200, json: async () => base };
+        }
+        if (pathOnly === '/api/colab/schedule' && method === 'POST') {
+            const body = JSON.parse(opts.body || '{}');
+            colabJobPosts.push({ path: pathOnly, body });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    status: 'success',
+                    schedule: {
+                        enabled: Boolean(body.enabled),
+                        jobs: Array.isArray(body.jobs) ? body.jobs : ['vol_surface'],
+                        slots_et: ['09:45', '12:30', '15:15'],
+                        next_slot_et: 'Tomorrow 09:45 ET',
+                        last_slot_key: null,
+                    },
+                }),
+            };
         }
         if (pathOnly.startsWith('/api/colab/jobs/') && method === 'POST') {
             colabJobPosts.push({ path: pathOnly, body: JSON.parse(opts.body || '{}') });
@@ -3619,6 +3644,27 @@ async function main() {
             const wfPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/walk_forward');
             assert(trPost && trPost.body && trPost.body.options && trPost.body.options.n_paths === 100000, 'Expected POST /api/colab/jobs/tail_risk with n_paths=100000');
             assert(wfPost && wfPost.body && wfPost.body.options && wfPost.body.options.gpu_grid === true, 'Expected POST /api/colab/jobs/walk_forward with gpu_grid=true');
+        });
+
+        const viewWfBtn = window.document.getElementById('colab-view-walk-forward-btn');
+        const wfCard = window.document.getElementById('colab-walk-forward-card');
+        const wfTbody = window.document.getElementById('colab-wf-tbody');
+        const schedToggle = window.document.getElementById('colab-auto-schedule-toggle');
+        const schedStatus = window.document.getElementById('colab-schedule-status-text');
+        if (viewWfBtn) viewWfBtn.click();
+        if (schedToggle) {
+            schedToggle.checked = true;
+            schedToggle.dispatchEvent(new window.Event('change', { bubbles: true }));
+        }
+        await new Promise((r) => setTimeout(r, 40));
+        check('Research UI redesign: 6 semantic cards, View Results backtest card, and session auto-schedule toggle', () => {
+            const cards = window.document.querySelectorAll('#research-content article.colab-card');
+            assert.strictEqual(cards.length, 6, `Expected 6 organized Research cards, got ${cards.length}`);
+            assert(wfCard && !wfCard.hidden, '#colab-walk-forward-card should reveal after clicking View Results');
+            assert(wfTbody && wfTbody.textContent.includes('Sharpe Ratio'), `Missing OOS metrics table in backtest card: ${wfTbody && wfTbody.textContent}`);
+            const schedPost = colabJobPosts.find((p) => p.path === '/api/colab/schedule');
+            assert(schedPost && schedPost.body && schedPost.body.enabled === true, 'Expected POST /api/colab/schedule with enabled=true');
+            assert(schedStatus && schedStatus.textContent.includes('Active'), `Expected Active schedule status, got: ${schedStatus && schedStatus.textContent}`);
         });
     })();
 

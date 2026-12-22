@@ -6067,8 +6067,197 @@ async function fetchColabMcpStatus() {
         } else {
             renderTailRiskCard(null);
         }
+        renderColabCardBadges(data && data.artifacts ? data.artifacts : {});
+        renderColabScheduleControls(data && data.schedule ? data.schedule : null);
         renderNewsDigestMeta(data && data.artifacts ? data.artifacts.news_digest : null);
         renderWalkForwardMeta(data && data.artifacts ? data.artifacts.backtest_evidence : null);
+    } catch (_) {}
+}
+
+function renderColabCardBadges(artifacts) {
+    const map = artifacts || {};
+    const keys = ['vol_surface', 'sec_nlp', 'tail_risk', 'quant_scout', 'backtest_evidence', 'news_digest'];
+    keys.forEach((key) => {
+        const st = map[key] || null;
+        const pill = document.getElementById(`colab-status-${key}`);
+        if (pill) {
+            if (!st || !st.loaded) {
+                pill.textContent = 'Not run';
+                pill.className = 'colab-state-pill';
+            } else {
+                const fresh = Boolean(st.freshness && st.freshness.fresh);
+                const age = st.freshness && st.freshness.age_hours != null ? `${Number(st.freshness.age_hours).toFixed(1)}h` : '';
+                pill.textContent = fresh ? `Fresh${age ? ` · ${age}` : ''}` : `Stale${age ? ` · ${age}` : ''}`;
+                pill.className = `colab-state-pill ${fresh ? 'is-fresh' : 'is-stale'}`;
+            }
+        }
+        if (key === 'vol_surface' || key === 'sec_nlp' || key === 'quant_scout') {
+            const meta = document.getElementById(`colab-meta-${key}`);
+            if (meta && st && st.loaded) {
+                const cnt = Number(st.item_count || 0);
+                const ageTxt = st.freshness && st.freshness.age_hours != null
+                    ? `${Number(st.freshness.age_hours).toFixed(1)}h ago`
+                    : 'cached';
+                if (key === 'vol_surface') meta.textContent = `${cnt} ticker vol surfaces cached (${ageTxt}).`;
+                else if (key === 'sec_nlp') meta.textContent = `${cnt} held/watched ticker filing scans (${ageTxt}).`;
+                else if (key === 'quant_scout') meta.textContent = `${cnt} ranked candidates scanned (${ageTxt}).`;
+            }
+        }
+    });
+    const viewWfBtn = document.getElementById('colab-view-walk-forward-btn');
+    if (viewWfBtn) {
+        viewWfBtn.hidden = !(map.backtest_evidence && map.backtest_evidence.loaded);
+    }
+}
+
+function renderColabScheduleControls(sched) {
+    const toggle = document.getElementById('colab-auto-schedule-toggle');
+    const statusEl = document.getElementById('colab-schedule-status-text');
+    const cbs = document.querySelectorAll('.colab-sched-job-cb');
+    if (!sched) return;
+    const enabled = Boolean(sched.enabled);
+    if (toggle) toggle.checked = enabled;
+    const selected = new Set(Array.isArray(sched.jobs) ? sched.jobs : []);
+    cbs.forEach((cb) => {
+        const jt = cb.getAttribute('data-sched-job');
+        if (jt && selected.size > 0) cb.checked = selected.has(jt);
+    });
+    if (statusEl) {
+        if (enabled) {
+            const nextTxt = sched.next_slot_et ? `Next: ${sched.next_slot_et}` : 'Active';
+            const lastTxt = sched.last_slot_key ? ` · Last: ${sched.last_slot_key}` : '';
+            statusEl.textContent = `Active · ${nextTxt}${lastTxt}`;
+            statusEl.className = 'colab-schedule-status is-active';
+        } else {
+            statusEl.textContent = 'Auto-schedule: Off (manual runs only)';
+            statusEl.className = 'colab-schedule-status';
+        }
+    }
+}
+
+async function saveColabScheduleFromUI() {
+    const toggle = document.getElementById('colab-auto-schedule-toggle');
+    const cbs = Array.from(document.querySelectorAll('.colab-sched-job-cb'));
+    const jobStatusEl = document.getElementById('colab-mcp-job-status');
+    const enabled = Boolean(toggle && toggle.checked);
+    const jobs = cbs.filter((cb) => cb.checked).map((cb) => cb.getAttribute('data-sched-job')).filter(Boolean);
+    if (jobs.length === 0) {
+        _setColabJobStatus([jobStatusEl], 'Select at least one job for session auto-schedule.', 'status-message inline-feedback colab-feedback-bar active text-red');
+        return;
+    }
+    try {
+        const res = await fetch(`${API_BASE}/colab/schedule`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled, jobs }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        if (data.schedule) renderColabScheduleControls(data.schedule);
+        _setColabJobStatus(
+            [jobStatusEl],
+            enabled
+                ? `Session auto-schedule enabled (${jobs.length} jobs · Next: ${(data.schedule && data.schedule.next_slot_et) || '09:45 ET'}).`
+                : 'Session auto-schedule disabled.',
+            'status-message inline-feedback colab-feedback-bar active text-green'
+        );
+    } catch (err) {
+        _setColabJobStatus([jobStatusEl], err.message || 'Failed to update session schedule.', 'status-message inline-feedback colab-feedback-bar active text-red');
+    }
+}
+
+function renderWalkForwardCard(fullPayload) {
+    const card = document.getElementById('colab-walk-forward-card');
+    const metaEl = document.getElementById('colab-wf-detail-meta');
+    const kpisEl = document.getElementById('colab-wf-kpis');
+    const tbody = document.getElementById('colab-wf-tbody');
+    const deltasEl = document.getElementById('colab-wf-deltas');
+    if (!card || !kpisEl || !tbody || !deltasEl) return;
+    if (!fullPayload || !fullPayload.baseline_metrics || !fullPayload.candidate_metrics) {
+        card.hidden = true;
+        return;
+    }
+    const base = fullPayload.baseline_metrics;
+    const cand = fullPayload.candidate_metrics;
+    const sv = fullPayload.statistical_validation || {};
+    if (metaEl) {
+        const parts = [
+            fullPayload.universe_count ? `${fullPayload.universe_count} tickers` : '',
+            fullPayload.folds ? `${fullPayload.folds} OOS folds` : '',
+            sv.grid_size ? `${sv.grid_size} combos` : '',
+            sv.device_used ? String(sv.device_used) : '',
+        ].filter(Boolean);
+        metaEl.textContent = parts.join(' · ');
+    }
+    kpisEl.textContent = '';
+    const ci = Array.isArray(sv.bootstrap_sharpe_ci95) && sv.bootstrap_sharpe_ci95.length === 2
+        ? `[${Number(sv.bootstrap_sharpe_ci95[0]).toFixed(2)}, ${Number(sv.bootstrap_sharpe_ci95[1]).toFixed(2)}]`
+        : '—';
+    const kpis = [
+        ['OOS Sharpe', `${Number(base.sharpe_ratio || 0).toFixed(2)} → ${Number(cand.sharpe_ratio || 0).toFixed(2)}`],
+        ['Stability', `${(Number(fullPayload.stability_score || 0) * 100).toFixed(0)}%`],
+        ['Deflated Sharpe', Number.isFinite(Number(sv.deflated_sharpe_prob)) ? `${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%` : '—'],
+        ['Bootstrap p / CI', Number.isFinite(Number(sv.bootstrap_p_value)) ? `p=${Number(sv.bootstrap_p_value).toFixed(2)} · ${ci}` : '—'],
+    ];
+    kpis.forEach(([label, val]) => {
+        const box = document.createElement('div');
+        box.className = 'colab-tail-risk-kpi';
+        const lEl = document.createElement('span');
+        lEl.className = 'colab-tail-risk-kpi-label';
+        lEl.textContent = label;
+        const vEl = document.createElement('span');
+        vEl.className = 'colab-tail-risk-kpi-val';
+        vEl.textContent = val;
+        box.appendChild(lEl);
+        box.appendChild(vEl);
+        kpisEl.appendChild(box);
+    });
+    tbody.textContent = '';
+    const metricRows = [
+        ['Sharpe Ratio', base.sharpe_ratio, cand.sharpe_ratio, ''],
+        ['Sortino Ratio', base.sortino_ratio, cand.sortino_ratio, ''],
+        ['Max Drawdown', base.max_drawdown_pct, cand.max_drawdown_pct, '%'],
+        ['Hit Rate', base.hit_rate_pct, cand.hit_rate_pct, '%'],
+        ['Profit Factor', base.profit_factor, cand.profit_factor, ''],
+    ];
+    metricRows.forEach(([name, bVal, cVal, unit]) => {
+        const tr = document.createElement('tr');
+        const bNum = Number(bVal || 0);
+        const cNum = Number(cVal || 0);
+        const diff = cNum - bNum;
+        const sign = diff > 0 ? '+' : '';
+        [name, `${bNum.toFixed(2)}${unit}`, `${cNum.toFixed(2)}${unit}`, `${sign}${diff.toFixed(2)}${unit}`].forEach((txt) => {
+            const td = document.createElement('td');
+            td.textContent = txt;
+            tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+    });
+    deltasEl.textContent = '';
+    const deltas = Array.isArray(fullPayload.proposed_rule_deltas) ? fullPayload.proposed_rule_deltas : [];
+    if (deltas.length === 0) {
+        const note = document.createElement('div');
+        note.textContent = 'Proposed rule tweaks: None — candidate parameters did not simultaneously clear OOS Sharpe, drawdown, and stability (>= 50%) gates.';
+        deltasEl.appendChild(note);
+    } else {
+        deltas.forEach((d) => {
+            const row = document.createElement('div');
+            row.className = 'colab-wf-delta-row';
+            row.textContent = `${d.rule_id || 'RULE'} · ${d.parameter}: ${d.current_value} → ${d.proposed_value} — ${d.rationale || ''}`;
+            deltasEl.appendChild(row);
+        });
+    }
+    card.hidden = false;
+}
+
+async function fetchWalkForwardArtifactAndShow() {
+    try {
+        const wfRes = await fetch(`${API_BASE}/colab/artifacts/backtest_evidence`);
+        if (!wfRes.ok) return;
+        const wfData = await wfRes.json();
+        const payload = wfData && wfData.data ? wfData.data : wfData;
+        renderWalkForwardMeta(null, payload);
+        renderWalkForwardCard(payload);
     } catch (_) {}
 }
 
@@ -6124,6 +6313,10 @@ function renderTailRiskCard(data) {
         return;
     }
     const p = data.portfolio;
+    const cardSummary = document.getElementById('colab-meta-tail_risk');
+    if (cardSummary) {
+        cardSummary.textContent = `5d 99% CVaR ${Number(p.cvar_99_5d_pct || 0).toFixed(1)}% · VIX>30 Stress ${Number(p.stress_vix30_cvar_99_5d_pct || 0).toFixed(1)}%`;
+    }
     if (metaEl) {
         const pathsStr = data.n_paths ? `${Number(data.n_paths).toLocaleString()} paths` : '';
         const devStr = data.device_used ? String(data.device_used) : '';
@@ -6285,13 +6478,7 @@ async function launchColabJob(jobType, btnEl) {
                         _setColabJobStatus(statusEls, `${pData.label || jobType} completed cleanly.`, 'status-message inline-feedback active text-green');
                         await fetchColabMcpStatus();
                         if (jobType === 'walk_forward') {
-                            try {
-                                const wfRes = await fetch(`${API_BASE}/colab/artifacts/backtest_evidence`);
-                                if (wfRes.ok) {
-                                    const wfData = await wfRes.json();
-                                    renderWalkForwardMeta(null, wfData && wfData.data ? wfData.data : wfData);
-                                }
-                            } catch (_) {}
+                            await fetchWalkForwardArtifactAndShow();
                         }
                         if (typeof fetchAnalyticsAndBacktest === 'function') fetchAnalyticsAndBacktest();
                     } else if (pData.status === 'failed') {
@@ -6361,6 +6548,19 @@ const dColabTailRiskBtn = document.getElementById('colab-run-tail-risk-btn');
 if (dColabTailRiskBtn) dColabTailRiskBtn.addEventListener('click', () => launchColabJob('tail_risk', dColabTailRiskBtn));
 const dColabGpuWfBtn = document.getElementById('colab-run-gpu-walk-forward-btn');
 if (dColabGpuWfBtn) dColabGpuWfBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabGpuWfBtn));
+const dColabViewWfBtn = document.getElementById('colab-view-walk-forward-btn');
+if (dColabViewWfBtn) dColabViewWfBtn.addEventListener('click', () => fetchWalkForwardArtifactAndShow());
+const dColabOpenOppsBtn = document.getElementById('colab-open-opportunities-btn');
+if (dColabOpenOppsBtn) {
+    dColabOpenOppsBtn.addEventListener('click', () => {
+        if (typeof setActiveView === 'function') setActiveView('opportunities');
+    });
+}
+const dColabAutoSchedToggle = document.getElementById('colab-auto-schedule-toggle');
+if (dColabAutoSchedToggle) dColabAutoSchedToggle.addEventListener('change', () => saveColabScheduleFromUI());
+document.querySelectorAll('.colab-sched-job-cb').forEach((cb) => {
+    cb.addEventListener('change', () => saveColabScheduleFromUI());
+});
 const dColabNewsDigestBtn = document.getElementById('colab-run-news-digest-btn');
 if (dColabNewsDigestBtn) dColabNewsDigestBtn.addEventListener('click', () => launchColabJob('news_digest', dColabNewsDigestBtn));
 if (dColabScoutRefreshBtn) dColabScoutRefreshBtn.addEventListener('click', () => fetchQuantScoutCandidates());
@@ -6386,8 +6586,11 @@ if (dScoutModalTbody) {
 
 window.fetchColabMcpStatus = fetchColabMcpStatus;
 window.fetchTailRiskArtifact = fetchTailRiskArtifact;
+window.fetchWalkForwardArtifactAndShow = fetchWalkForwardArtifactAndShow;
 window.renderTailRiskCard = renderTailRiskCard;
+window.renderWalkForwardCard = renderWalkForwardCard;
 window.renderWalkForwardMeta = renderWalkForwardMeta;
+window.renderColabScheduleControls = renderColabScheduleControls;
 window.fetchQuantScoutCandidates = fetchQuantScoutCandidates;
 window.openScoutRankingsModal = openScoutRankingsModal;
 window.renderScoutRankingsModal = renderScoutRankingsModal;

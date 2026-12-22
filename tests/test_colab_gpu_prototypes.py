@@ -194,5 +194,51 @@ class TestWalkForwardGpuPrototype(unittest.TestCase):
         self.assertLess(res["bootstrap_p_value"], 0.05)
 
 
+class TestColabSessionAutoScheduler(unittest.TestCase):
+    def test_schedule_persistence_validation_and_slot_dispatch(self):
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+
+        ny = ZoneInfo("America/New_York")
+        with tempfile.TemporaryDirectory() as td:
+            mgr = colab_jobs.ColabJobManager(cache_dir=td)
+            init_st = mgr.get_schedule_status()
+            self.assertFalse(init_st["enabled"])
+            self.assertEqual(init_st["slots_et"], ["09:45", "12:30", "15:15"])
+
+            # Reject heavy/manual jobs from intraday auto-schedule
+            with self.assertRaises(ValueError):
+                mgr.update_schedule(enabled=True, jobs=["news_digest"])
+            with self.assertRaises(ValueError):
+                mgr.update_schedule(enabled=True, jobs=["walk_forward"])
+
+            # Persist valid selection
+            updated = mgr.update_schedule(enabled=True, jobs=["vol_surface", "sec_nlp", "tail_risk"])
+            self.assertTrue(updated["enabled"])
+            self.assertEqual(updated["jobs"], ["vol_surface", "sec_nlp", "tail_risk"])
+
+            # Slot matching: Tue 15:20 ET is inside 15:15 slot; Sat 10:00 ET is weekend (None)
+            tue_1520 = dt.datetime(2026, 12, 22, 15, 20, tzinfo=ny)
+            sat_1000 = dt.datetime(2026, 12, 26, 10, 0, tzinfo=ny)
+            self.assertEqual(mgr.active_session_slot(tue_1520), ("2026-12-22@15:15", "15:15"))
+            self.assertIsNone(mgr.active_session_slot(sat_1000))
+
+            # Due run at 15:15 dispatches vol_surface, sec_nlp (use_llm=False), tail_risk once (idempotent)
+            dispatched = []
+            with patch.object(
+                mgr,
+                "run_pipeline",
+                side_effect=lambda **kw: dispatched.append(kw) or {"state": "running"},
+            ):
+                p1 = mgr.run_scheduled_slot_if_due(now=tue_1520, daemon=False)
+                p2 = mgr.run_scheduled_slot_if_due(now=tue_1520, daemon=False)
+            self.assertIsNotNone(p1)
+            self.assertIsNone(p2)  # idempotent within same slot
+            self.assertEqual(len(dispatched), 1)
+            self.assertEqual(dispatched[0]["job_types"], ["vol_surface", "sec_nlp", "tail_risk"])
+            self.assertEqual(dispatched[0]["options_by_job"]["sec_nlp"], {"use_llm": False})
+            self.assertEqual(dispatched[0]["trigger"], "session_schedule")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import inspect
 import json
 import os
@@ -19,6 +19,12 @@ import threading
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+try:
+    from atomic_io import atomic_read_json, atomic_write_json
+except ImportError:
+    from python.atomic_io import atomic_read_json, atomic_write_json
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.abspath(os.path.join(_THIS_DIR, ".."))
@@ -73,6 +79,20 @@ STARTUP_PIPELINE_ORDER: Tuple[str, ...] = (
     "sec_nlp",
     "quant_scout",
 )
+
+NY_TZ = ZoneInfo("America/New_York")
+SESSION_AUTO_SLOTS_ET: Tuple[str, ...] = ("09:45", "12:30", "15:15")
+SESSION_AUTO_ALLOWED_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "quant_scout")
+# Which slots each auto-eligible job runs on: fast/intraday jobs on all 3; tail_risk open+preclose; scout open+midday.
+SESSION_AUTO_JOB_SLOTS: Dict[str, Tuple[str, ...]] = {
+    "vol_surface": ("09:45", "12:30", "15:15"),
+    "sec_nlp": ("09:45", "12:30", "15:15"),
+    "tail_risk": ("09:45", "15:15"),
+    "quant_scout": ("09:45", "12:30"),
+}
+DEFAULT_SESSION_AUTO_JOBS: Tuple[str, ...] = ("vol_surface", "sec_nlp", "tail_risk", "quant_scout")
+SESSION_SCHEDULER_POLL_SECONDS = 60
+SCHEDULE_FILENAME = "colab_schedule.json"
 
 JOB_SPEC: Dict[str, Dict[str, Any]] = {
     "vol_surface": {
@@ -874,6 +894,196 @@ class ColabJobManager:
             items = list(reversed(self._jobs.values()))[:max_n]
             return copy.deepcopy(items)
 
+    def _schedule_path(self) -> str:
+        return os.path.join(self.cache_dir, SCHEDULE_FILENAME)
+
+    def _load_schedule_state(self) -> Dict[str, Any]:
+        default_state: Dict[str, Any] = {
+            "enabled": False,
+            "jobs": list(DEFAULT_SESSION_AUTO_JOBS),
+            "slots_et": list(SESSION_AUTO_SLOTS_ET),
+            "last_slot_key": None,
+            "last_run_at_utc": None,
+            "last_run_jobs": [],
+            "last_status": "idle",
+        }
+        path = self._schedule_path()
+        if not os.path.exists(path):
+            return default_state
+        try:
+            raw = atomic_read_json(path, default={})
+        except Exception:
+            return default_state
+        if not isinstance(raw, dict):
+            return default_state
+        clean_jobs = [
+            j for j in (raw.get("jobs") or [])
+            if isinstance(j, str) and j in SESSION_AUTO_ALLOWED_JOBS
+        ]
+        default_state["enabled"] = bool(raw.get("enabled", False))
+        default_state["jobs"] = clean_jobs if clean_jobs else list(DEFAULT_SESSION_AUTO_JOBS)
+        if isinstance(raw.get("last_slot_key"), str) and raw["last_slot_key"].strip():
+            default_state["last_slot_key"] = raw["last_slot_key"].strip()
+        if isinstance(raw.get("last_run_at_utc"), str) and raw["last_run_at_utc"].strip():
+            default_state["last_run_at_utc"] = raw["last_run_at_utc"].strip()
+        if isinstance(raw.get("last_run_jobs"), list):
+            default_state["last_run_jobs"] = [str(x) for x in raw["last_run_jobs"] if str(x) in JOB_SPEC]
+        if isinstance(raw.get("last_status"), str) and raw["last_status"].strip():
+            default_state["last_status"] = raw["last_status"].strip()[:64]
+        return default_state
+
+    def _save_schedule_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        path = self._schedule_path()
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        atomic_write_json(path, state)
+        return state
+
+    @staticmethod
+    def compute_next_slot_et(now: Optional[datetime] = None) -> str:
+        """Returns the next upcoming US Mon-Fri ET slot label (e.g. '2026-12-23 09:45 ET')."""
+        eff = (now or datetime.now(NY_TZ)).astimezone(NY_TZ)
+        for day_offset in range(0, 8):
+            cand_day = eff.date() + timedelta(days=day_offset)
+            if cand_day.weekday() >= 5:
+                continue
+            for slot in SESSION_AUTO_SLOTS_ET:
+                hh, mm = (int(x) for x in slot.split(":"))
+                slot_dt = datetime(cand_day.year, cand_day.month, cand_day.day, hh, mm, tzinfo=NY_TZ)
+                if slot_dt > eff:
+                    day_lbl = "Today" if day_offset == 0 else ("Tomorrow" if day_offset == 1 else cand_day.strftime("%a %m-%d"))
+                    return f"{day_lbl} {slot} ET"
+        return "09:45 ET"
+
+    @staticmethod
+    def active_session_slot(now: Optional[datetime] = None, window_minutes: int = 20) -> Optional[Tuple[str, str]]:
+        """If `now` falls within `[slot, slot + window_minutes)` on a Mon-Fri, returns `(slot_key, slot_hhmm)`."""
+        eff = (now or datetime.now(NY_TZ)).astimezone(NY_TZ)
+        if eff.weekday() >= 5:
+            return None
+        cur_min = eff.hour * 60 + eff.minute
+        for slot in SESSION_AUTO_SLOTS_ET:
+            hh, mm = (int(x) for x in slot.split(":"))
+            slot_min = hh * 60 + mm
+            if slot_min <= cur_min < (slot_min + window_minutes):
+                return f"{eff.date().isoformat()}@{slot}", slot
+        return None
+
+    def get_schedule_status(self, *, now: Optional[datetime] = None) -> Dict[str, Any]:
+        with self._lock:
+            st = self._load_schedule_state()
+        return {
+            **st,
+            "allowed_jobs": list(SESSION_AUTO_ALLOWED_JOBS),
+            "job_slots_et": {k: list(v) for k, v in SESSION_AUTO_JOB_SLOTS.items()},
+            "next_slot_et": self.compute_next_slot_et(now=now),
+        }
+
+    def update_schedule(
+        self,
+        *,
+        enabled: Optional[bool] = None,
+        jobs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            st = self._load_schedule_state()
+            if enabled is not None:
+                if not isinstance(enabled, bool):
+                    raise ValueError("enabled must be a boolean.")
+                st["enabled"] = bool(enabled)
+            if jobs is not None:
+                if not isinstance(jobs, list):
+                    raise ValueError("jobs must be a list of job type strings.")
+                cleaned: List[str] = []
+                for raw in jobs:
+                    jt = str(raw or "").strip().lower()
+                    if jt not in SESSION_AUTO_ALLOWED_JOBS:
+                        raise ValueError(
+                            f"Job {raw!r} cannot be auto-scheduled intraday; allowed: {list(SESSION_AUTO_ALLOWED_JOBS)}"
+                        )
+                    if jt not in cleaned:
+                        cleaned.append(jt)
+                if not cleaned:
+                    raise ValueError("Select at least one auto-schedule job.")
+                st["jobs"] = cleaned
+            self._save_schedule_state(st)
+        return self.get_schedule_status()
+
+    def run_scheduled_slot_if_due(
+        self,
+        *,
+        now: Optional[datetime] = None,
+        log: Optional[Callable[[str], Any]] = None,
+        daemon: bool = True,
+    ) -> Optional[Dict[str, Any]]:
+        """Executes due auto-scheduled jobs once per ET session slot (idempotent on `last_slot_key`)."""
+        with self._lock:
+            st = self._load_schedule_state()
+            if not st.get("enabled"):
+                return None
+            slot_info = self.active_session_slot(now=now)
+            if slot_info is None:
+                return None
+            slot_key, slot_hhmm = slot_info
+            if st.get("last_slot_key") == slot_key:
+                return None
+            if self._pipeline_active or self._active_by_type:
+                return None
+            due_jobs = [
+                jt for jt in st.get("jobs", [])
+                if jt in SESSION_AUTO_ALLOWED_JOBS and slot_hhmm in SESSION_AUTO_JOB_SLOTS.get(jt, ())
+            ]
+            if not due_jobs:
+                return None
+
+        options_by_job: Dict[str, Dict[str, Any]] = {}
+        if "sec_nlp" in due_jobs:
+            options_by_job["sec_nlp"] = {"use_llm": False}  # never auto-burn L4 CUs
+        if "tail_risk" in due_jobs:
+            options_by_job["tail_risk"] = {"n_paths": 100_000}
+
+        pipe = self.run_pipeline(
+            job_types=due_jobs,
+            only_stale=False,
+            trigger="session_schedule",
+            options_by_job=options_by_job,
+            daemon=daemon,
+        )
+        with self._lock:
+            st = self._load_schedule_state()
+            st["last_slot_key"] = slot_key
+            st["last_run_at_utc"] = _utc_now_iso()
+            st["last_run_jobs"] = list(due_jobs)
+            st["last_status"] = str(pipe.get("state") or "running")
+            self._save_schedule_state(st)
+        if log:
+            log(f"[Colab Schedule] Slot {slot_key} triggered {due_jobs} -> state={pipe.get('state')}")
+        return pipe
+
+    def start_session_scheduler(
+        self,
+        *,
+        log: Optional[Callable[[str], Any]] = None,
+        poll_interval_sec: float = SESSION_SCHEDULER_POLL_SECONDS,
+    ) -> threading.Thread:
+        """Starts the lightweight Mon-Fri ET intraday scheduler thread (idle unless enabled by Owner)."""
+        stop_wait = threading.Event()
+
+        def _loop() -> None:
+            stop_wait.wait(30)
+            while not stop_wait.is_set():
+                try:
+                    self.run_scheduled_slot_if_due(log=log, daemon=True)
+                except Exception as exc:
+                    if log:
+                        log(f"[Colab Schedule] Tick failed: {type(exc).__name__}")
+                stop_wait.wait(poll_interval_sec)
+
+        t = threading.Thread(target=_loop, name="colab-session-scheduler", daemon=True)
+        t.start()
+        return t
+
     def get_status(self) -> Dict[str, Any]:
         cfg = self._config_loader()
         with self._lock:
@@ -888,6 +1098,7 @@ class ColabJobManager:
         return {
             "transport": self._transport_prober(cfg),
             "session": session_status,
+            "schedule": self.get_schedule_status(),
             "job_types": {
                 k: {
                     "label": v.get("label", k),

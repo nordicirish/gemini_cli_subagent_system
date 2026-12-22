@@ -3722,6 +3722,32 @@ async def launch_all_colab_mcp_jobs_endpoint(req: Request):
         return JSONResponse({"status": "error", "detail": "Failed to launch Colab pipeline."}, status_code=500)
 
 
+@app.post("/api/colab/schedule")
+async def update_colab_schedule_endpoint(req: Request):
+    """Updates and persists the Owner's Mon-Fri ET intraday Colab auto-refresh schedule."""
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"status": "error", "detail": "Invalid JSON body."}, status_code=422)
+    if not isinstance(body, dict):
+        return JSONResponse({"status": "error", "detail": "Request body must be a JSON object."}, status_code=422)
+    unknown = set(body.keys()) - {"enabled", "jobs"}
+    if unknown:
+        return JSONResponse({"status": "error", "detail": f"Unknown key(s): {sorted(unknown)}"}, status_code=422)
+    try:
+        sched = get_colab_job_manager().update_schedule(
+            enabled=body.get("enabled"),
+            jobs=body.get("jobs"),
+        )
+        framework.log(
+            f"[Colab Schedule] Updated: enabled={sched.get('enabled')}, jobs={sched.get('jobs')} "
+            f"(next: {sched.get('next_slot_et')})."
+        )
+        return {"status": "success", "schedule": sched}
+    except ValueError as ve:
+        return JSONResponse({"status": "error", "detail": redact_secrets(str(ve))}, status_code=422)
+
+
 @app.post("/api/colab/jobs/{job_type}")
 async def launch_colab_mcp_job_endpoint(job_type: str, req: Request):
     """Launches a single-flight background Google Colab MCP quant job."""
@@ -4000,8 +4026,10 @@ def main() -> int:
         print(f"Failed to start alert monitors: {e}")
 
     try:
-        pipe = get_colab_job_manager().maybe_start_startup_pipeline()
+        mgr = get_colab_job_manager()
+        pipe = mgr.maybe_start_startup_pipeline()
         framework.log(f"[Colab MCP] Startup pipeline: {pipe.get('state')} — {pipe.get('step_label')}")
+        mgr.start_session_scheduler(log=framework.log)
     except Exception as e:
         framework.log(f"[Colab MCP] Startup pipeline skipped: {redact_secrets(str(e))}")
 

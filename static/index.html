@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.33">
+    <link rel="stylesheet" href="styles.css?v=19.34">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -939,8 +939,12 @@
                         <div class="workspace-pane" data-tab-pane="quant-colab" role="tabpanel">
                             <div class="colab-mcp-panel">
                                 <div class="colab-mcp-header">
-                                    <span class="subtitle">Google Colab Cloud Research</span>
-                                    <span id="colab-mcp-transport-status" class="colab-mcp-transport-pill">Cloud: Checking…</span>
+                                    <div class="colab-header-title">
+                                        <span class="subtitle">Google Colab Cloud Research</span>
+                                        <span id="colab-mcp-transport-status" class="colab-mcp-transport-pill">Cloud: Checking…</span>
+                                    </div>
+                                    <button id="colab-run-all-btn" type="button" class="glow-btn outline mini colab-run-all-btn"
+                                        title="Run all 3 Google Colab cloud research tasks sequentially with live progress">▶ Refresh All Cloud Insights</button>
                                 </div>
                                 <div id="colab-setup-guidance" class="colab-setup-guidance" style="display: none;">
                                     <details class="tech-settings">
@@ -955,24 +959,171 @@
                                         </div>
                                     </details>
                                 </div>
-                                <button id="colab-run-all-btn" type="button" class="glow-btn outline mini colab-run-all-btn"
-                                    title="Run all 3 Google Colab cloud research tasks sequentially with live progress">▶ Refresh All Cloud Insights</button>
-                                <div class="colab-job-grid">
-                                    <button id="colab-run-vol-surface-btn" type="button" class="glow-btn outline mini"
-                                        title="Run Multi-Expiry Options Vol Surface &amp; 2nd-Order Greeks on Colab MCP">⚡ Options Flow</button>
-                                    <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
-                                        title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">📑 Filing Risk</button>
-                                    <button id="colab-run-tail-risk-btn" type="button" class="glow-btn outline mini"
-                                        title="Run GPU Fat-Tail Student-t + Merton Jump-Diffusion Monte Carlo CVaR &amp; Stop-Slippage Simulator on Colab T4 (~20s; zero-secret weights only)">📉 Tail Risk &amp; CVaR (T4)</button>
-                                    <button id="colab-run-gpu-walk-forward-btn" type="button" class="glow-btn outline mini"
-                                        title="Run GPU-Vectorized 180-Combo Walk-Forward Strategy Backtest with Deflated Sharpe &amp; Block Bootstrap on Colab T4 (read-only)">🧪 Strategy Backtest (T4)</button>
-                                    <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
-                                        title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">📰 Run News &amp; Earnings Digest (L4)</button>
+
+                                <!-- ─── Session Auto-Schedule Bar ─── -->
+                                <div class="colab-schedule-bar" id="colab-schedule-bar">
+                                    <div class="colab-schedule-main">
+                                        <label class="colab-switch-label" title="Automatically refresh selected low-cost Colab insights up to 3 times per US market session (09:45, 12:30, 15:15 ET Mon–Fri). Heavy L4 News Digest and multi-year Backtests stay manual.">
+                                            <input type="checkbox" switch id="colab-auto-schedule-toggle" class="colab-switch-input">
+                                            <span>Auto-run during US session (09:45 · 12:30 · 15:15 ET)</span>
+                                        </label>
+                                        <span id="colab-schedule-status-text" class="colab-schedule-status">Auto-schedule: Off</span>
+                                    </div>
+                                    <div class="colab-schedule-jobs" id="colab-schedule-jobs" role="group" aria-label="Jobs included in session auto-schedule">
+                                        <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45, 12:30, 15:15 ET">
+                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="vol_surface" checked> Options Flow (3×)
+                                        </label>
+                                        <label class="colab-sched-chip" title="T4 GPU (~15s, no LLM) · Runs 09:45, 12:30, 15:15 ET">
+                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="sec_nlp" checked> Filing Risk (3×)
+                                        </label>
+                                        <label class="colab-sched-chip" title="T4 GPU (~20s) · Runs 09:45 &amp; 15:15 ET">
+                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="tail_risk" checked> Tail Risk T4 (2×)
+                                        </label>
+                                        <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45 &amp; 12:30 ET">
+                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="quant_scout" checked> Stock Finder (2×)
+                                        </label>
+                                    </div>
                                 </div>
-                                <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
-                                <div id="colab-walk-forward-meta" class="colab-digest-meta">Strategy backtest (T4): not run yet</div>
-                                <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
-                                <div id="colab-tail-risk-card" class="colab-tail-risk-card" hidden>
+
+                                <div id="colab-mcp-job-status" class="status-message inline-feedback colab-feedback-bar"></div>
+
+                                <!-- ─── Section 1: Core Session Insights ─── -->
+                                <div class="colab-section-heading">Core Session Insights</div>
+                                <div class="colab-cards-grid">
+                                    <article class="colab-card" data-colab-card="vol_surface">
+                                        <header class="colab-card-header">
+                                            <h4>⚡ Options Flow</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-cpu">CPU</span>
+                                                <span id="colab-status-vol_surface" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <p id="colab-meta-vol_surface" class="colab-card-meta">Multi-expiry SVI vol surface &amp; Vanna/Charm Greeks.</p>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Auto: 3×/day</span>
+                                            <button id="colab-run-vol-surface-btn" type="button" class="glow-btn outline mini"
+                                                title="Run Multi-Expiry Options Vol Surface &amp; 2nd-Order Greeks on Colab MCP">▶ Run</button>
+                                        </footer>
+                                    </article>
+
+                                    <article class="colab-card" data-colab-card="sec_nlp">
+                                        <header class="colab-card-header">
+                                            <h4>📑 Filing Risk</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-t4">T4 GPU</span>
+                                                <span id="colab-status-sec_nlp" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <div class="colab-card-body">
+                                            <p id="colab-meta-sec_nlp" class="colab-card-meta">SEC 8-K/S-3 dilution &amp; filing NLP risk scan.</p>
+                                            <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
+                                                <input type="checkbox" switch id="colab-sec-use-llm-toggle" class="colab-switch-input"> Deeper AI review of filings (L4)
+                                            </label>
+                                        </div>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Auto: 3×/day (fast)</span>
+                                            <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
+                                                title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">▶ Run</button>
+                                        </footer>
+                                    </article>
+
+                                    <article class="colab-card" data-colab-card="tail_risk">
+                                        <header class="colab-card-header">
+                                            <h4>📉 Tail Risk &amp; CVaR</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-t4">T4 GPU</span>
+                                                <span id="colab-status-tail_risk" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <p id="colab-meta-tail_risk" class="colab-card-meta">100k-path Student-t + Merton jump CVaR, VIX&gt;30 stress &amp; gap-stop odds.</p>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <button id="colab-run-tail-risk-btn" type="button" class="glow-btn outline mini"
+                                                title="Run GPU Fat-Tail Student-t + Merton Jump-Diffusion Monte Carlo CVaR &amp; Stop-Slippage Simulator on Colab T4 (~20s; zero-secret weights only)">▶ Run</button>
+                                        </footer>
+                                    </article>
+
+                                    <article class="colab-card" data-colab-card="quant_scout">
+                                        <header class="colab-card-header">
+                                            <h4>🔭 Stock Finder (500+)</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-cpu">CPU</span>
+                                                <span id="colab-status-quant_scout" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <div class="colab-card-body">
+                                            <p id="colab-meta-quant_scout" class="colab-card-meta">500+ ticker momentum, PEAD &amp; correlation scan.</p>
+                                            <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
+                                        </div>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <button id="colab-open-opportunities-btn" type="button" class="glow-btn outline mini"
+                                                title="Open Opportunities tab to run or inspect Stock Finder">Opportunities →</button>
+                                        </footer>
+                                    </article>
+                                </div>
+
+                                <!-- ─── Section 2: Deep On-Demand GPU Research ─── -->
+                                <div class="colab-section-heading">Deep On-Demand GPU Research (Manual)</div>
+                                <div class="colab-cards-grid is-two-col">
+                                    <article class="colab-card" data-colab-card="walk_forward">
+                                        <header class="colab-card-header">
+                                            <h4>🧪 Strategy Backtest (180-Combo)</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-t4">T4 GPU</span>
+                                                <span id="colab-status-backtest_evidence" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <div id="colab-walk-forward-meta" class="colab-digest-meta">Strategy backtest (T4): not run yet</div>
+                                        <footer class="colab-card-footer">
+                                            <button id="colab-view-walk-forward-btn" type="button" class="glow-btn outline mini"
+                                                title="Display the latest cached GPU walk-forward metrics, DSR, and proposed rule deltas" hidden>View Results</button>
+                                            <button id="colab-run-gpu-walk-forward-btn" type="button" class="glow-btn outline mini"
+                                                title="Run GPU-Vectorized 180-Combo Walk-Forward Strategy Backtest with Deflated Sharpe &amp; Block Bootstrap on Colab T4 (read-only)">▶ Run Backtest</button>
+                                        </footer>
+                                    </article>
+
+                                    <article class="colab-card" data-colab-card="news_digest">
+                                        <header class="colab-card-header">
+                                            <h4>📰 News &amp; Earnings Digest (500+)</h4>
+                                            <div class="colab-card-badges">
+                                                <span class="colab-tier-badge tier-l4">L4 GPU · ~12m</span>
+                                                <span id="colab-status-news_digest" class="colab-state-pill">Not run</span>
+                                            </div>
+                                        </header>
+                                        <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
+                                        <footer class="colab-card-footer">
+                                            <span class="colab-card-cadence">Manual (uses L4 CUs)</span>
+                                            <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
+                                                title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">▶ Run Digest</button>
+                                        </footer>
+                                    </article>
+                                </div>
+
+                                <!-- ─── Detailed Output Panels ─── -->
+                                <section id="colab-walk-forward-card" class="colab-detail-card" hidden aria-label="GPU Strategy Backtest Results">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">🧪 GPU Walk-Forward Strategy Backtest Results (Protocol 06 Read-Only)</span>
+                                        <span id="colab-wf-detail-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-wf-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div class="colab-tail-risk-table-wrap">
+                                        <table class="colab-tail-risk-table" aria-label="Baseline vs Candidate walk-forward metrics">
+                                            <thead>
+                                                <tr>
+                                                    <th>Metric (OOS)</th>
+                                                    <th>Baseline</th>
+                                                    <th>Candidate</th>
+                                                    <th>Delta</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="colab-wf-tbody"></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="colab-wf-deltas" class="colab-wf-deltas"></div>
+                                </section>
+
+                                <section id="colab-tail-risk-card" class="colab-tail-risk-card" hidden aria-label="Fat-Tail Portfolio Stress and CVaR">
                                     <div class="colab-tail-risk-header">
                                         <span class="colab-tail-risk-title">📉 Fat-Tail Portfolio Stress &amp; CVaR</span>
                                         <span id="colab-tail-risk-meta" class="colab-tail-risk-meta"></span>
@@ -992,11 +1143,8 @@
                                             <tbody id="colab-tail-risk-tbody"></tbody>
                                         </table>
                                     </div>
-                                </div>
-                                <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
-                                    <input type="checkbox" id="colab-sec-use-llm-toggle"> Deeper AI review of filings (slower; needs a cloud GPU)
-                                </label>
-                                <div id="colab-mcp-job-status" class="status-message inline-feedback"></div>
+                                </section>
+
                                 <details class="colab-offline-details">
                                     <summary>Offline Colab Calibration (JSON)</summary>
                                     <div class="btn-row" style="gap: 6px; flex-wrap: wrap; margin-top: 8px;">
@@ -1237,7 +1385,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.65"></script>
+    <script src="app.js?v=19.66"></script>
     <script src="modern_ui.js?v=18.93"></script>
 </body>
 
