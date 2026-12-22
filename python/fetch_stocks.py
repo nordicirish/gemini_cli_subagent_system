@@ -3600,6 +3600,38 @@ def _acquire_historical_and_technicals_raw(
         raise RuntimeError("Cancelled after historical retrieval")
 
     is_valid, reason = validate_historical_dataframe(hist, existing_hist)
+    if not is_valid and source_name == "YAHOO_HISTORY":
+        # Yahoo occasionally emits an inconsistent High/Low/Close tuple on today's unclosed bar;
+        # keep completed historical sessions rather than discarding 2 years of valid history.
+        if (
+            isinstance(hist, pd.DataFrame)
+            and len(hist) >= 6
+            and "Invalid OHLC relationship" in reason
+            and str(hist.index[-1])[:10] == eff_today_str
+            and str(hist.index[-1]) in reason
+        ):
+            trimmed = hist.iloc[:-1]
+            trim_valid, _ = validate_historical_dataframe(trimmed, existing_hist)
+            if trim_valid:
+                logger.warning(
+                    "[History] Dropped malformed unclosed today bar (%s) for %s; using %d completed sessions.",
+                    eff_today_str,
+                    sym_clean,
+                    len(trimmed),
+                )
+                hist = trimmed
+                is_valid, reason = True, ""
+        if not is_valid:
+            try:
+                poly_hist = get_polygon_history_df(sym_clean)
+                if poly_hist is not None and not poly_hist.empty:
+                    poly_valid, _ = validate_historical_dataframe(poly_hist, existing_hist)
+                    if poly_valid:
+                        hist = poly_hist
+                        source_name = "POLYGON_HISTORY"
+                        is_valid, reason = True, ""
+            except Exception:
+                pass
     if not is_valid:
         raise ValueError(f"Historical refresh rejected for {sym_clean}: {reason}")
 
@@ -5824,10 +5856,21 @@ def coordinate_market_data_cycle(
         applicator=applicator,
         fallback_requests=eff_fb_store,
     )
-    batch_accepted, _ = enqueue_market_batch_quotes(
-        symbols,
-        status=status,
-        coordinator=coordinator,
+    with _MARKET_DATA_FALLBACK_STATE_LOCK:
+        fallback_queue = dict(eff_fb_store)
+        eff_fb_store.clear()
+
+    # Exclude symbols already queued for individual fallback on this tick so BATCH_QUOTE and
+    # FALLBACK_REQ never race on the same per-symbol SESSION_VOLUME/QUOTE child sequence.
+    batch_symbols = [s for s in symbols if str(s).strip().upper() not in fallback_queue]
+    batch_accepted, _ = (
+        enqueue_market_batch_quotes(
+            batch_symbols,
+            status=status,
+            coordinator=coordinator,
+        )
+        if batch_symbols
+        else (False, None)
     )
 
     vwap_accepted = 0
@@ -5839,10 +5882,6 @@ def coordinate_market_data_cycle(
         )
         if acc:
             vwap_accepted += 1
-
-    with _MARKET_DATA_FALLBACK_STATE_LOCK:
-        fallback_queue = dict(eff_fb_store)
-        eff_fb_store.clear()
 
     fallback_enqueued = 0
     for sym in symbols:

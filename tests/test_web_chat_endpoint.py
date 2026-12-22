@@ -3009,6 +3009,58 @@ const panel = sandbox.window.PortfolioPanel;
         self.assertNotIn("GIANT_TRANSCRIPT", sent_msg)
         self.assertNotIn("HUGE" * 10, sent_msg)
 
+    def test_compact_data_packet_for_llm_deduplicates_colab_and_trims_without_mutation(self):
+        slim_tickers = [
+            {
+                "ticker": "UMAC",
+                "price": 12.25,
+                "price_validity": "LIVE",
+                "freshness": "FRESH",
+                "note": "",
+                "fib_forecast": None,
+                "rsi": 55.2,
+            }
+        ]
+        analytics = {
+            "positions": [
+                {
+                    "ticker": "UMAC",
+                    "sec_nlp": {
+                        "dilution_risk": "LOW",
+                        "risk_score": 0.1,
+                        "snippets": ["huge quote 1", "huge quote 2"],
+                        "evidence_quotes": ["raw text"],
+                    },
+                }
+            ],
+            "watchlist_signals": [],
+            "colab_sec_nlp": {"loaded": True, "stale": False, "tickers": {"UMAC": {"risk_score": 0.1}}},
+            "colab_vol_surface": {"loaded": True, "stale": False, "tickers": {"UMAC": {"net_vanna": 1.2}}},
+        }
+        lessons = [{"rule_code": "L-250", "category": "RISK", "directive_text": "Long lesson " * 40}]
+
+        c_tickers, c_analytics, c_lessons = web_server._compact_data_packet_for_llm(slim_tickers, analytics, lessons)
+
+        # Drops None / empty optional ticker keys while preserving fail-closed fields
+        self.assertNotIn("note", c_tickers[0])
+        self.assertNotIn("fib_forecast", c_tickers[0])
+        self.assertEqual(c_tickers[0]["price_validity"], "LIVE")
+        self.assertEqual(c_tickers[0]["rsi"], 55.2)
+
+        # Deduplicates top-level colab tickers and strips inline raw snippets without mutating input
+        self.assertNotIn("tickers", c_analytics["colab_sec_nlp"])
+        self.assertEqual(c_analytics["colab_sec_nlp"]["ticker_count"], 1)
+        self.assertNotIn("tickers", c_analytics["colab_vol_surface"])
+        self.assertNotIn("snippets", c_analytics["positions"][0]["sec_nlp"])
+        self.assertNotIn("evidence_quotes", c_analytics["positions"][0]["sec_nlp"])
+        self.assertEqual(c_analytics["positions"][0]["sec_nlp"]["dilution_risk"], "LOW")
+        self.assertIn("tickers", analytics["colab_sec_nlp"])
+        self.assertIn("snippets", analytics["positions"][0]["sec_nlp"])
+
+        # Compacts long lessons while retaining rule_code
+        self.assertEqual(c_lessons[0]["rule_code"], "L-250")
+        self.assertLessEqual(len(c_lessons[0]["directive_text"]), 181)
+
 
 if __name__ == "__main__":
     unittest.main()

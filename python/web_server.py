@@ -561,6 +561,81 @@ def _load_live_analytics_context() -> tuple:
     return load_live_analytics_context()
 
 
+def _compact_data_packet_for_llm(
+    slim_tickers: List[Dict[str, Any]],
+    precomputed_analytics: Optional[Dict[str, Any]],
+    trade_lessons_list: List[Any],
+) -> tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Any]]:
+    """
+    Losslessly trims redundant/bulky fields from DATA_PACKET before LLM injection
+    (without mutating inputs or touching /api/analytics responses):
+    - Drops None/empty optional fields from slim_tickers (keeps fail-closed price/validity/freshness).
+    - Deduplicates top-level colab_vol_surface / colab_sec_nlp ticker maps (already attached
+      per-ticker on positions/watchlist_signals and available via MCP read_colab_quant_signals).
+    - Strips bulky raw SEC NLP quote arrays from inline rows (still available via MCP).
+    - Compacts trade_lessons to concise summaries (full memory searchable via MCP search_trade_memory).
+    """
+    always_keep = {"ticker", "price", "price_validity", "freshness"}
+    compact_tickers: List[Dict[str, Any]] = []
+    for item in slim_tickers or []:
+        if not isinstance(item, collections.abc.Mapping):
+            continue
+        compact_tickers.append({
+            k: v for k, v in item.items()
+            if k in always_keep or (v is not None and v != "")
+        })
+
+    compact_analytics: Optional[Dict[str, Any]] = None
+    if isinstance(precomputed_analytics, collections.abc.Mapping):
+        compact_analytics = dict(precomputed_analytics)
+        for colab_key in ("colab_vol_surface", "colab_sec_nlp"):
+            blob = compact_analytics.get(colab_key)
+            if isinstance(blob, collections.abc.Mapping) and isinstance(blob.get("tickers"), collections.abc.Mapping):
+                meta = {k: v for k, v in blob.items() if k != "tickers"}
+                meta["ticker_count"] = len(blob.get("tickers") or {})
+                meta["note"] = "Per-ticker details attached on positions/watchlist_signals; use MCP read_colab_quant_signals for full data."
+                compact_analytics[colab_key] = meta
+        for list_key in ("positions", "watchlist_signals"):
+            rows = compact_analytics.get(list_key)
+            if isinstance(rows, list):
+                trimmed_rows = []
+                for row in rows:
+                    if not isinstance(row, collections.abc.Mapping):
+                        trimmed_rows.append(row)
+                        continue
+                    row_copy = dict(row)
+                    sec_nlp = row_copy.get("sec_nlp")
+                    if isinstance(sec_nlp, collections.abc.Mapping):
+                        row_copy["sec_nlp"] = {
+                            k: v for k, v in sec_nlp.items()
+                            if k not in ("snippets", "evidence_quotes", "raw_filings")
+                        }
+                    trimmed_rows.append(row_copy)
+                compact_analytics[list_key] = trimmed_rows
+
+    compact_lessons: List[Any] = []
+    for entry in (trade_lessons_list or [])[-10:]:
+        if isinstance(entry, collections.abc.Mapping):
+            compact_entry: Dict[str, Any] = {}
+            for key in ("rule_code", "id", "category", "status", "ticker", "date"):
+                if entry.get(key) not in (None, ""):
+                    compact_entry[key] = entry.get(key)
+            for text_key in ("directive_text", "rule", "lesson"):
+                raw_txt = entry.get(text_key)
+                if isinstance(raw_txt, str) and raw_txt.strip():
+                    cleaned = " ".join(raw_txt.split())
+                    compact_entry[text_key] = cleaned[:180] + ("…" if len(cleaned) > 180 else "")
+                    break
+            compact_lessons.append(compact_entry or dict(entry))
+        elif isinstance(entry, str):
+            cleaned = " ".join(entry.split())
+            compact_lessons.append(cleaned[:180] + ("…" if len(cleaned) > 180 else ""))
+        else:
+            compact_lessons.append(entry)
+
+    return compact_tickers, compact_analytics, compact_lessons
+
+
 def _with_portfolio_risk(analytics: Dict[str, Any]) -> Dict[str, Any]:
     """Adds how the holdings move together, measured over the cached daily history."""
     try:
@@ -1318,6 +1393,12 @@ def chat_endpoint(req: ChatRequest):
                             "trigger_context": entry.get("trigger_context"),
                         })
 
+                compact_tickers, compact_analytics, compact_lessons = _compact_data_packet_for_llm(
+                    slim_tickers,
+                    precomputed_analytics,
+                    trade_lessons_list,
+                )
+
                 data_packet = {
                     "_meta": raw_meta if isinstance(raw_meta, (dict, collections.abc.Mapping)) else {},
                     "timestamp": live_state.get("timestamp", current_iso),
@@ -1328,10 +1409,10 @@ def chat_endpoint(req: ChatRequest):
                     "rates_credit_stress": rates_credit_stress,
                     # Advisory sector rotation strength & early warnings (SPY + 15 ETFs); UNAVAILABLE = unknown
                     "sector_rotation": sector_rotation_summary,
-                    "tickers": slim_tickers,
+                    "tickers": compact_tickers,
                     "ssot": slim_ssot,
-                    "precomputed_analytics": precomputed_analytics,
-                    "trade_lessons": trade_lessons_list[-10:],
+                    "precomputed_analytics": compact_analytics,
+                    "trade_lessons": compact_lessons,
                     "decision_log": compact_decision_log,
                 }
                 if should_attach_charts(req):

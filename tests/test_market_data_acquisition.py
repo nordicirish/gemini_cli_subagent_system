@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "python")))
@@ -2279,6 +2279,79 @@ class TestStage222ProvenanceAwareContracts(_MarketDataTestBase):
             self.assertEqual(obs_t_ok, obs_iso)
             self.assertEqual(fs.cache.prices["AAPL"], 180.0)
             self.assertEqual(fs.cache.metric_provenance["AAPL"]["QUOTE"]["source"], "INTRADAY_CHART")
+
+    def test_malformed_yahoo_unclosed_today_bar_is_dropped_while_older_corrupt_bar_fails_closed(self):
+        import pandas as pd
+
+        dates = pd.date_range("2026-12-10", periods=10, freq="B", tz="America/New_York")
+        today_str = str(dates[-1])[:10]
+        base_df = pd.DataFrame(
+            {
+                "Open": [10.0] * 10,
+                "High": [11.0] * 10,
+                "Low": [9.0] * 10,
+                "Close": [10.5] * 10,
+                "Volume": [100_000] * 10,
+            },
+            index=dates,
+        )
+
+        # Case 1: Only today's unclosed final bar has High < Close -> drop final bar and succeed
+        bad_today = base_df.copy()
+        bad_today.iloc[-1, bad_today.columns.get_loc("High")] = 10.0  # < Close (10.5)
+        fake_ticker = MagicMock()
+        fake_ticker.history.return_value = bad_today
+        with patch.object(fs, "get_polygon_history_df", return_value=None):
+            res = fs._acquire_historical_and_technicals_raw(
+                "UMAC",
+                today_str=today_str,
+                t_obj=fake_ticker,
+            )
+        self.assertEqual(len(res.data["history"]), 9)
+        self.assertEqual(res.data["source"], "YAHOO_HISTORY")
+
+        # Case 2: Older completed session bar is corrupt and Polygon unavailable -> still fails closed
+        bad_older = base_df.copy()
+        bad_older.iloc[2, bad_older.columns.get_loc("High")] = 8.0
+        fake_ticker.history.return_value = bad_older
+        with patch.object(fs, "get_polygon_history_df", return_value=None):
+            with self.assertRaises(ValueError) as ctx:
+                fs._acquire_historical_and_technicals_raw(
+                    "UMAC",
+                    today_str=today_str,
+                    t_obj=fake_ticker,
+                )
+        self.assertIn("Invalid OHLC relationship", str(ctx.exception))
+
+        # Case 3: Older completed session bar is corrupt on Yahoo -> recovers via Polygon fallback
+        with patch.object(fs, "get_polygon_history_df", return_value=base_df.copy()):
+            poly_res = fs._acquire_historical_and_technicals_raw(
+                "UMAC",
+                today_str=today_str,
+                t_obj=fake_ticker,
+            )
+        self.assertEqual(len(poly_res.data["history"]), 10)
+        self.assertEqual(poly_res.data["source"], "POLYGON_HISTORY")
+
+    def test_coordinate_market_data_cycle_excludes_fallback_symbols_from_simultaneous_batch(self):
+        batch_calls = []
+        fallback_calls = []
+        fb_store = {"UMAC": {"need_price": True}}
+        with (
+            patch.object(fs, "apply_background_market_data_results", return_value=[]),
+            patch.object(fs, "enqueue_market_batch_quotes", side_effect=lambda syms, **kw: batch_calls.append(list(syms)) or (True, None)),
+            patch.object(fs, "enqueue_market_symbol_fallback", side_effect=lambda sym, **kw: fallback_calls.append(sym) or (True, None)),
+            patch.object(fs, "refresh_cached_symbol_state"),
+        ):
+            stats = fs.coordinate_market_data_cycle(
+                symbols=["UMAC", "NVDA"],
+                status="OPEN",
+                fallback_requests=fb_store,
+            )
+        self.assertEqual(batch_calls, [["NVDA"]])
+        self.assertEqual(fallback_calls, ["UMAC"])
+        self.assertTrue(stats["batch_enqueued"])
+        self.assertEqual(stats["fallback_enqueued"], 1)
 
 
 if __name__ == "__main__":
