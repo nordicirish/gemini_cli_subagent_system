@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.32">
+    <link rel="stylesheet" href="styles.css?v=19.33">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -962,11 +962,37 @@
                                         title="Run Multi-Expiry Options Vol Surface &amp; 2nd-Order Greeks on Colab MCP">⚡ Options Flow</button>
                                     <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
                                         title="Run Zero-Token GPU SEC/Earnings NLP Risk Scan on Colab MCP">📑 Filing Risk</button>
+                                    <button id="colab-run-tail-risk-btn" type="button" class="glow-btn outline mini"
+                                        title="Run GPU Fat-Tail Student-t + Merton Jump-Diffusion Monte Carlo CVaR &amp; Stop-Slippage Simulator on Colab T4 (~20s; zero-secret weights only)">📉 Tail Risk &amp; CVaR (T4)</button>
+                                    <button id="colab-run-gpu-walk-forward-btn" type="button" class="glow-btn outline mini"
+                                        title="Run GPU-Vectorized 180-Combo Walk-Forward Strategy Backtest with Deflated Sharpe &amp; Block Bootstrap on Colab T4 (read-only)">🧪 Strategy Backtest (T4)</button>
                                     <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
                                         title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">📰 Run News &amp; Earnings Digest (L4)</button>
                                 </div>
                                 <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
+                                <div id="colab-walk-forward-meta" class="colab-digest-meta">Strategy backtest (T4): not run yet</div>
                                 <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
+                                <div id="colab-tail-risk-card" class="colab-tail-risk-card" hidden>
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">📉 Fat-Tail Portfolio Stress &amp; CVaR</span>
+                                        <span id="colab-tail-risk-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-tail-risk-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div class="colab-tail-risk-table-wrap">
+                                        <table class="colab-tail-risk-table" aria-label="Per-holding tail risk and stop-slippage metrics">
+                                            <thead>
+                                                <tr>
+                                                    <th>Ticker</th>
+                                                    <th>Weight</th>
+                                                    <th>Marg CVaR (5d)</th>
+                                                    <th>15% Trim Saves</th>
+                                                    <th>Gap &gt;2% / &gt;5%</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="colab-tail-risk-tbody"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
                                 <label class="colab-llm-opt" title="Adds an advisory plain-English read of each stock's filings from an open-weight model (Qwen2.5-7B) on a cloud L4 GPU. It never changes the filing risk score; big disagreements are flagged.">
                                     <input type="checkbox" id="colab-sec-use-llm-toggle"> Deeper AI review of filings (slower; needs a cloud GPU)
                                 </label>
@@ -1211,7 +1237,7 @@
     </div>
 
     <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.64"></script>
+    <script src="app.js?v=19.65"></script>
     <script src="modern_ui.js?v=18.93"></script>
 </body>
 

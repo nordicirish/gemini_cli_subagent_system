@@ -64,6 +64,7 @@ ARTIFACT_REGISTRY: Dict[str, Tuple[str, float]] = {
     "sec_nlp": ("colab_sec_nlp.json", 72.0),
     "backtest_evidence": ("colab_backtest_evidence.json", 168.0),
     "news_digest": ("colab_news_digest.json", 24.0),
+    "tail_risk": ("colab_tail_risk.json", 24.0),
 }
 
 _VALID_DEALER_FLOW_REGIMES = frozenset({
@@ -775,6 +776,7 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
         "candidate_metrics",
         "stability_score",
         "proposed_rule_deltas",
+        "statistical_validation",
     })
     out = _validate_v2_envelope(payload, extra)
     if payload.get("protocol_06_read_only") is not True:
@@ -834,6 +836,52 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
         if rule_deltas_improve_baseline(out["baseline_metrics"], out["candidate_metrics"], out["stability_score"])
         else []
     )
+    if "statistical_validation" in payload and payload["statistical_validation"] is not None:
+        sv = payload["statistical_validation"]
+        if not isinstance(sv, dict):
+            raise ValueError("backtest_evidence.statistical_validation must be a dictionary.")
+        allowed_sv = {
+            "device_used",
+            "grid_size",
+            "bootstrap_trials",
+            "deflated_sharpe_prob",
+            "bootstrap_p_value",
+            "bootstrap_sharpe_ci95",
+        }
+        unknown_sv = set(sv.keys()) - allowed_sv
+        if unknown_sv:
+            raise ValueError(f"Unknown key(s) in backtest_evidence.statistical_validation: {sorted(unknown_sv)}")
+        missing_sv = allowed_sv - set(sv.keys())
+        if missing_sv:
+            raise ValueError(f"Missing required key(s) in backtest_evidence.statistical_validation: {sorted(missing_sv)}")
+        dev_str = str(sv.get("device_used") or "").strip()[:64]
+        if not dev_str:
+            raise ValueError("backtest_evidence.statistical_validation.device_used must be non-empty.")
+        if not _is_valid_int(sv.get("grid_size"), 1, 100_000):
+            raise ValueError("backtest_evidence.statistical_validation.grid_size must be an integer in [1, 100000].")
+        if not _is_valid_int(sv.get("bootstrap_trials"), 100, 100_000):
+            raise ValueError("backtest_evidence.statistical_validation.bootstrap_trials must be in [100, 100000].")
+        if not _is_valid_number(sv.get("deflated_sharpe_prob"), 0.0, 1.0):
+            raise ValueError("backtest_evidence.statistical_validation.deflated_sharpe_prob must be in [0.0, 1.0].")
+        if not _is_valid_number(sv.get("bootstrap_p_value"), 0.0, 1.0):
+            raise ValueError("backtest_evidence.statistical_validation.bootstrap_p_value must be in [0.0, 1.0].")
+        ci = sv.get("bootstrap_sharpe_ci95")
+        if (
+            not isinstance(ci, list)
+            or len(ci) != 2
+            or not _is_valid_number(ci[0], -10.0, 20.0)
+            or not _is_valid_number(ci[1], -10.0, 20.0)
+            or float(ci[0]) > float(ci[1])
+        ):
+            raise ValueError("backtest_evidence.statistical_validation.bootstrap_sharpe_ci95 must be [lo, hi] with lo <= hi.")
+        out["statistical_validation"] = {
+            "device_used": dev_str,
+            "grid_size": int(sv["grid_size"]),
+            "bootstrap_trials": int(sv["bootstrap_trials"]),
+            "deflated_sharpe_prob": round(float(sv["deflated_sharpe_prob"]), 4),
+            "bootstrap_p_value": round(float(sv["bootstrap_p_value"]), 4),
+            "bootstrap_sharpe_ci95": [round(float(ci[0]), 4), round(float(ci[1]), 4)],
+        }
     return out
 
 
@@ -922,12 +970,99 @@ def _validate_news_digest_artifact(payload: Any) -> Dict[str, Any]:
 validate_news_digest_artifact = _validate_news_digest_artifact
 
 
+def validate_tail_risk_artifact(payload: Any) -> Dict[str, Any]:
+    """Fail-closed validation for Schema v2.0 Fat-Tail Monte Carlo / CVaR & Stop-Slippage artifact."""
+    out = _validate_v2_envelope(
+        payload,
+        frozenset({"device_used", "n_paths", "sessions_used", "portfolio", "tickers"}),
+    )
+    dev_str = str(payload.get("device_used") or "").strip()[:64]
+    if not dev_str:
+        raise ValueError("tail_risk.device_used must be a non-empty string.")
+    out["device_used"] = dev_str
+
+    if not _is_valid_int(payload.get("n_paths"), 1_000, 1_000_000):
+        raise ValueError("tail_risk.n_paths must be an integer in [1000, 1000000].")
+    out["n_paths"] = int(payload["n_paths"])
+
+    if not _is_valid_int(payload.get("sessions_used"), 0, 5000):
+        raise ValueError("tail_risk.sessions_used must be an integer in [0, 5000].")
+    out["sessions_used"] = int(payload["sessions_used"])
+
+    raw_port = payload.get("portfolio")
+    if not isinstance(raw_port, dict):
+        raise ValueError("tail_risk.portfolio must be a dictionary.")
+    port_bounds: Dict[str, Tuple[float, float]] = {
+        "ann_vol_pct": (0.0, 500.0),
+        "effective_df": (2.1, 100.0),
+        "var_95_1d_pct": (-100.0, 0.0),
+        "cvar_95_1d_pct": (-100.0, 0.0),
+        "cvar_99_1d_pct": (-100.0, 0.0),
+        "var_95_5d_pct": (-100.0, 0.0),
+        "cvar_95_5d_pct": (-100.0, 0.0),
+        "cvar_99_5d_pct": (-100.0, 0.0),
+        "var_95_20d_pct": (-100.0, 0.0),
+        "cvar_95_20d_pct": (-100.0, 0.0),
+        "cvar_99_20d_pct": (-100.0, 0.0),
+        "stress_vix30_cvar_95_5d_pct": (-100.0, 0.0),
+        "stress_vix30_cvar_99_5d_pct": (-100.0, 0.0),
+    }
+    unknown_p = set(raw_port.keys()) - set(port_bounds.keys())
+    if unknown_p:
+        raise ValueError(f"Unknown key(s) in tail_risk.portfolio: {sorted(unknown_p)}")
+    missing_p = set(port_bounds.keys()) - set(raw_port.keys())
+    if missing_p:
+        raise ValueError(f"Missing required key(s) in tail_risk.portfolio: {sorted(missing_p)}")
+    clean_port: Dict[str, float] = {}
+    for k, (lo, hi) in port_bounds.items():
+        if not _is_valid_number(raw_port[k], lo, hi):
+            raise ValueError(f"tail_risk.portfolio.{k} must be finite in [{lo}, {hi}].")
+        clean_port[k] = round(float(raw_port[k]), 4)
+    out["portfolio"] = clean_port
+
+    raw_tickers = payload.get("tickers")
+    if not isinstance(raw_tickers, dict) or len(raw_tickers) > 100:
+        raise ValueError("tail_risk.tickers must be a dictionary of at most 100 entries.")
+    ticker_bounds: Dict[str, Tuple[float, float]] = {
+        "weight_pct": (0.0, 100.0),
+        "ann_vol_pct": (0.0, 500.0),
+        "jump_prob_daily_pct": (0.0, 100.0),
+        "avg_jump_down_pct": (-100.0, 0.0),
+        "marginal_cvar_95_5d_pct": (-100.0, 100.0),
+        "trim_15_cvar99_reduction_pct": (-50.0, 100.0),
+        "gap_through_2pct_stop_prob_pct": (0.0, 100.0),
+        "gap_through_5pct_stop_prob_pct": (0.0, 100.0),
+    }
+    cleaned_tickers: Dict[str, Dict[str, float]] = {}
+    for raw_sym, entry in raw_tickers.items():
+        sym = str(raw_sym or "").strip().upper()
+        if not _TICKER_RE.match(sym) or sym.startswith("^"):
+            raise ValueError(f"Invalid ticker symbol in tail_risk: {raw_sym!r}")
+        if not isinstance(entry, dict):
+            raise ValueError(f"tail_risk.tickers[{sym}] must be a dictionary.")
+        unknown_t = set(entry.keys()) - set(ticker_bounds.keys())
+        if unknown_t:
+            raise ValueError(f"Unknown field(s) in tail_risk.tickers[{sym}]: {sorted(unknown_t)}")
+        missing_t = set(ticker_bounds.keys()) - set(entry.keys())
+        if missing_t:
+            raise ValueError(f"Missing required field(s) in tail_risk.tickers[{sym}]: {sorted(missing_t)}")
+        clean_t: Dict[str, float] = {}
+        for k, (lo, hi) in ticker_bounds.items():
+            if not _is_valid_number(entry[k], lo, hi):
+                raise ValueError(f"tail_risk.tickers[{sym}].{k} must be finite in [{lo}, {hi}].")
+            clean_t[k] = round(float(entry[k]), 4)
+        cleaned_tickers[sym] = clean_t
+    out["tickers"] = cleaned_tickers
+    return out
+
+
 _ARTIFACT_VALIDATORS = {
     "vol_surface": validate_vol_surface_artifact,
     "quant_scout": validate_quant_scout_artifact,
     "sec_nlp": validate_sec_nlp_artifact,
     "backtest_evidence": validate_backtest_evidence_artifact,
     "news_digest": validate_news_digest_artifact,
+    "tail_risk": validate_tail_risk_artifact,
 }
 
 

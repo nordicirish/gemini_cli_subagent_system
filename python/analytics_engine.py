@@ -1130,14 +1130,54 @@ class AnalyticsEngine:
         except Exception:
             pass
 
+        colab_tail_risk = {
+            "loaded": False,
+            "fresh": False,
+            "stale": True,
+            "age_hours": None,
+            "generated_at_utc": None,
+            "device_used": None,
+            "n_paths": None,
+            "portfolio": {},
+            "tickers": {},
+        }
+        try:
+            tr_data = load_colab_artifact("tail_risk")
+            tr_status = get_artifact_status("tail_risk")
+            tr_tickers = (tr_data or {}).get("tickers", {}) if isinstance(tr_data, dict) else {}
+            if isinstance(tr_data, dict) and tr_tickers:
+                freshness = (tr_status or {}).get("freshness", {}) if isinstance(tr_status, dict) else {}
+                gen_at = tr_data.get("generated_at_utc")
+                is_stale = bool(freshness.get("stale", True))
+                colab_tail_risk = {
+                    "loaded": True,
+                    "fresh": bool(freshness.get("fresh", False)),
+                    "stale": is_stale,
+                    "age_hours": freshness.get("age_hours"),
+                    "generated_at_utc": gen_at,
+                    "device_used": tr_data.get("device_used"),
+                    "n_paths": tr_data.get("n_paths"),
+                    "portfolio": dict(tr_data.get("portfolio") or {}),
+                    "tickers": {
+                        sym: {**entry, "stale": is_stale, "as_of_utc": gen_at}
+                        for sym, entry in tr_tickers.items()
+                        if isinstance(entry, dict)
+                    },
+                }
+        except Exception:
+            pass
+
         vs_lookup = colab_vol_surface["tickers"]
         nlp_lookup = colab_sec_nlp["tickers"]
+        tr_lookup = colab_tail_risk["tickers"]
         for pos_item in positions_out:
             sym = pos_item.get("ticker")
             if sym and sym in vs_lookup:
                 pos_item["vol_surface"] = dict(vs_lookup[sym])
             if sym and sym in nlp_lookup:
                 pos_item["sec_nlp"] = dict(nlp_lookup[sym])
+            if sym and sym in tr_lookup:
+                pos_item["tail_risk"] = dict(tr_lookup[sym])
         for wl_item in watchlist_out:
             sym = wl_item.get("ticker")
             if sym and sym in vs_lookup:
@@ -1159,6 +1199,7 @@ class AnalyticsEngine:
             "watchlist_signals": watchlist_out,
             "colab_vol_surface": colab_vol_surface,
             "colab_sec_nlp": colab_sec_nlp,
+            "colab_tail_risk": colab_tail_risk,
         }
 
     def format_regime_engine_response(

@@ -590,7 +590,7 @@ def _compact_data_packet_for_llm(
     compact_analytics: Optional[Dict[str, Any]] = None
     if isinstance(precomputed_analytics, collections.abc.Mapping):
         compact_analytics = dict(precomputed_analytics)
-        for colab_key in ("colab_vol_surface", "colab_sec_nlp"):
+        for colab_key in ("colab_vol_surface", "colab_sec_nlp", "colab_tail_risk"):
             blob = compact_analytics.get(colab_key)
             if isinstance(blob, collections.abc.Mapping) and isinstance(blob.get("tickers"), collections.abc.Mapping):
                 meta = {k: v for k, v in blob.items() if k != "tickers"}

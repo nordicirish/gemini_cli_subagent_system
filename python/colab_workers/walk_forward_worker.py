@@ -37,7 +37,7 @@ BASELINE_RULE_PARAMS: Dict[str, float] = {
     "rvol_breakout_min": 1.5,
 }
 
-# Compact parameter grid centered on canonical rules.md thresholds
+# Compact parameter grid centered on canonical rules.md thresholds (fast CPU default)
 DEFAULT_PARAM_GRID: Tuple[Dict[str, float], ...] = tuple(
     {
         "trailing_stop_vwap_ext_pct": stop_pct,
@@ -48,6 +48,269 @@ DEFAULT_PARAM_GRID: Tuple[Dict[str, float], ...] = tuple(
     for rsi_gate in (70.0, 75.0, 80.0)
     for rvol_min in (1.25, 1.5)
 )
+
+# Expanded 180-combo grid used automatically on Colab CUDA GPUs (or when options.gpu_grid=True)
+GPU_EXPANDED_PARAM_GRID: Tuple[Dict[str, float], ...] = tuple(
+    {
+        "trailing_stop_vwap_ext_pct": stop_pct,
+        "rsi_overbought_gate": rsi_gate,
+        "rvol_breakout_min": rvol_min,
+    }
+    for stop_pct in (1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
+    for rsi_gate in (65.0, 70.0, 75.0, 80.0, 85.0)
+    for rvol_min in (1.0, 1.25, 1.5, 1.75, 2.0, 2.5)
+)
+
+DEFAULT_GPU_BOOTSTRAP_TRIALS = 2000
+DEFAULT_CPU_BOOTSTRAP_TRIALS = 500
+
+
+def _detect_torch_device(prefer_gpu: bool = True) -> Tuple[Any, str]:
+    """Returns `(torch_module_or_None, device_label)` with transparent CPU fallback."""
+    if not prefer_gpu:
+        return None, "cpu_numpy"
+    try:
+        import torch  # type: ignore
+
+        if torch.cuda.is_available():
+            return torch, f"cuda:{torch.cuda.get_device_name(0)}"
+        return torch, "cpu_torch"
+    except Exception:
+        return None, "cpu_numpy"
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_ppf(p: float) -> float:
+    """Acklam rational approximation to standard normal inverse CDF (no scipy dependency)."""
+    p = max(1e-12, min(1.0 - 1e-12, float(p)))
+    a = (-3.969683028665376e01, 2.209460984245205e02, -2.759285104469687e02,
+         1.383577518672690e02, -3.066479806614716e01, 2.506628277459239e00)
+    b = (-5.447609879822406e01, 1.615858368580409e02, -1.556989798598866e02,
+         6.680131188771972e01, -1.328068155288572e01)
+    c = (-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e00,
+         -2.549732539343734e00, 4.374664141464968e00, 2.938163982698783e00)
+    d = (7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e00, 3.754408661907416e00)
+    plow, phigh = 0.02425, 1.0 - 0.02425
+    if p < plow:
+        q = math.sqrt(-2.0 * math.log(p))
+        return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
+    if p <= phigh:
+        q = p - 0.5
+        r = q * q
+        return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1.0)
+    q = math.sqrt(-2.0 * math.log(1.0 - p))
+    return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
+
+
+def compute_deflated_sharpe_and_bootstrap(
+    baseline_daily: Sequence[float],
+    candidate_daily: Sequence[float],
+    *,
+    n_trials_tested: int,
+    bootstrap_trials: Optional[int] = None,
+    block_size: int = 5,
+    prefer_gpu: bool = True,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """
+    Computes Bailey-Lopez de Prado Deflated Sharpe Ratio (DSR) probability and
+    moving-block bootstrap p-value / 95% Sharpe CI (GPU-accelerated via PyTorch when available).
+    """
+    torch_mod, device_used = _detect_torch_device(prefer_gpu=prefer_gpu)
+    is_cuda = device_used.startswith("cuda")
+    eff_boot = int(bootstrap_trials) if bootstrap_trials is not None else (
+        DEFAULT_GPU_BOOTSTRAP_TRIALS if is_cuda else DEFAULT_CPU_BOOTSTRAP_TRIALS
+    )
+    eff_boot = max(100, min(10_000, eff_boot))
+
+    b_arr = np.asarray(baseline_daily, dtype=np.float64)
+    c_arr = np.asarray(candidate_daily, dtype=np.float64)
+    n = min(len(b_arr), len(c_arr))
+    b_arr = b_arr[:n]
+    c_arr = c_arr[:n]
+    valid = np.isfinite(b_arr) & np.isfinite(c_arr)
+    b_arr = b_arr[valid]
+    c_arr = c_arr[valid]
+    n = len(c_arr)
+
+    if n < 15:
+        return {
+            "device_used": device_used,
+            "grid_size": max(1, int(n_trials_tested)),
+            "bootstrap_trials": eff_boot,
+            "deflated_sharpe_prob": 0.0,
+            "bootstrap_p_value": 1.0,
+            "bootstrap_sharpe_ci95": [0.0, 0.0],
+        }
+
+    # 1. Bailey-Lopez de Prado Deflated Sharpe Ratio (daily Sharpe scale)
+    c_mean = float(np.mean(c_arr))
+    c_std = float(np.std(c_arr, ddof=1))
+    if c_std <= 1e-10:
+        dsr_prob = 0.0
+    else:
+        sr_hat = c_mean / c_std
+        z = (c_arr - c_mean) / c_std
+        skew = float(np.mean(z ** 3))
+        kurt = float(np.mean(z ** 4))
+        m_trials = max(2, int(n_trials_tested))
+        euler_gamma = 0.5772156649
+        # Expected maximum daily Sharpe under null across m_trials independent strategies
+        sr_std_trials = 1.0 / math.sqrt(max(1.0, n - 1.0))
+        sr_zero = sr_std_trials * (
+            (1.0 - euler_gamma) * _norm_ppf(1.0 - 1.0 / m_trials)
+            + euler_gamma * _norm_ppf(1.0 - 1.0 / (m_trials * math.e))
+        )
+        denom_sq = max(1e-6, 1.0 - skew * sr_hat + ((kurt - 1.0) / 4.0) * (sr_hat ** 2))
+        z_dsr = ((sr_hat - sr_zero) * math.sqrt(max(1.0, n - 1.0))) / math.sqrt(denom_sq)
+        dsr_prob = _norm_cdf(z_dsr)
+
+    # 2. Moving-block bootstrap (block_size=5 trading days) for paired candidate vs. baseline OOS Sharpe
+    blk = max(1, min(block_size, n // 3))
+    n_blocks = int(math.ceil(n / blk))
+    max_start = max(1, n - blk + 1)
+
+    if torch_mod is not None and is_cuda:
+        dev = torch_mod.device("cuda")
+        gen = torch_mod.Generator(device=dev)
+        gen.manual_seed(int(seed))
+        starts = torch_mod.randint(0, max_start, (eff_boot, n_blocks), generator=gen, device=dev)
+        offsets = torch_mod.arange(blk, device=dev).view(1, 1, blk)
+        idx = (starts.unsqueeze(-1) + offsets).reshape(eff_boot, -1)[:, :n]
+        c_t = torch_mod.tensor(c_arr, dtype=torch_mod.float32, device=dev)
+        b_t = torch_mod.tensor(b_arr, dtype=torch_mod.float32, device=dev)
+        c_samp = c_t[idx]
+        b_samp = b_t[idx]
+        c_sr = (c_samp.mean(dim=1) / c_samp.std(dim=1).clamp(min=1e-8)) * math.sqrt(252.0)
+        b_sr = (b_samp.mean(dim=1) / b_samp.std(dim=1).clamp(min=1e-8)) * math.sqrt(252.0)
+        c_sr_np = c_sr.cpu().numpy()
+        diff_np = (c_sr - b_sr).cpu().numpy()
+    else:
+        rng = np.random.default_rng(int(seed))
+        starts = rng.integers(0, max_start, size=(eff_boot, n_blocks))
+        offsets = np.arange(blk)[None, None, :]
+        idx = (starts[:, :, None] + offsets).reshape(eff_boot, -1)[:, :n]
+        c_samp = c_arr[idx]
+        b_samp = b_arr[idx]
+        c_std_b = np.maximum(np.std(c_samp, axis=1), 1e-8)
+        b_std_b = np.maximum(np.std(b_samp, axis=1), 1e-8)
+        c_sr_np = (np.mean(c_samp, axis=1) / c_std_b) * math.sqrt(252.0)
+        b_sr_np = (np.mean(b_samp, axis=1) / b_std_b) * math.sqrt(252.0)
+        diff_np = c_sr_np - b_sr_np
+
+    boot_p = float(np.mean(diff_np <= 0.0))
+    ci_lo = float(np.quantile(c_sr_np, 0.025))
+    ci_hi = float(np.quantile(c_sr_np, 0.975))
+    return {
+        "device_used": device_used,
+        "grid_size": max(1, int(n_trials_tested)),
+        "bootstrap_trials": eff_boot,
+        "deflated_sharpe_prob": round(max(0.0, min(1.0, dsr_prob)), 4),
+        "bootstrap_p_value": round(max(0.0, min(1.0, boot_p)), 4),
+        "bootstrap_sharpe_ci95": [
+            round(max(-10.0, min(20.0, ci_lo)), 4),
+            round(max(-10.0, min(20.0, ci_hi)), 4),
+        ],
+    }
+
+
+def _select_best_params_batched_torch(
+    torch_mod: Any,
+    device_str: str,
+    histories: Dict[str, pd.DataFrame],
+    end_idx: int,
+    grid: Sequence[Dict[str, float]],
+    default_friction_pct: float,
+) -> Dict[str, float]:
+    """
+    GPU-vectorized in-sample parameter grid selection across `[G_combos, N_symbols]` tensors.
+    Evaluates causal signal[t-1] * ret[t] with exact per-market friction strictly on `[25:end_idx]`.
+    """
+    dev = torch_mod.device("cuda" if device_str.startswith("cuda") else "cpu")
+    syms = [s for s, df in histories.items() if len(df) >= end_idx]
+    if not syms or not grid:
+        return dict(BASELINE_RULE_PARAMS)
+
+    n_sym = len(syms)
+    n_grid = len(grid)
+    close_mat = np.zeros((n_sym, end_idx), dtype=np.float32)
+    ema_mat = np.zeros((n_sym, end_idx), dtype=np.float32)
+    rvol_mat = np.zeros((n_sym, end_idx), dtype=np.float32)
+    rsi_mat = np.zeros((n_sym, end_idx), dtype=np.float32)
+    raw_rets_mat = np.zeros((n_sym, end_idx), dtype=np.float32)
+    half_cost_vec = np.zeros(n_sym, dtype=np.float32)
+
+    for i, sym in enumerate(syms):
+        sub = histories[sym].iloc[:end_idx]
+        c = pd.to_numeric(sub["Close"], errors="coerce").ffill().fillna(0.0).astype(float)
+        v = pd.to_numeric(sub["Volume"], errors="coerce").reindex(c.index).fillna(0.0).astype(float)
+        ema20 = c.ewm(span=20, adjust=False).mean()
+        avg_v = v.rolling(20, min_periods=10).mean().replace(0.0, np.nan)
+        rvol = (v / avg_v).fillna(1.0)
+        rsi = _compute_rsi(c, window=14)
+        c_arr = c.values
+        rets = np.zeros(end_idx, dtype=np.float64)
+        rets[1:] = (c_arr[1:] / np.where(c_arr[:-1] > 0.0, c_arr[:-1], 1.0)) - 1.0
+        close_mat[i] = c_arr
+        ema_mat[i] = ema20.values
+        rvol_mat[i] = rvol.values
+        rsi_mat[i] = rsi.values
+        raw_rets_mat[i] = rets
+        fric = EUR_OMXH_ROUND_TRIP_PCT if sym.endswith(".HE") else default_friction_pct
+        half_cost_vec[i] = max(0.0, float(fric)) / 200.0
+
+    c_t = torch_mod.tensor(close_mat, dtype=torch_mod.float32, device=dev)          # [N, T]
+    e_t = torch_mod.tensor(ema_mat, dtype=torch_mod.float32, device=dev)            # [N, T]
+    rv_t = torch_mod.tensor(rvol_mat, dtype=torch_mod.float32, device=dev)          # [N, T]
+    rsi_t = torch_mod.tensor(rsi_mat, dtype=torch_mod.float32, device=dev)          # [N, T]
+    ret_t = torch_mod.tensor(raw_rets_mat, dtype=torch_mod.float32, device=dev)     # [N, T]
+    hc_t = torch_mod.tensor(half_cost_vec, dtype=torch_mod.float32, device=dev).view(1, n_sym)
+
+    stop_t = torch_mod.tensor([float(p["trailing_stop_vwap_ext_pct"]) for p in grid], dtype=torch_mod.float32, device=dev).view(n_grid, 1)
+    rsi_gate_t = torch_mod.tensor([float(p["rsi_overbought_gate"]) for p in grid], dtype=torch_mod.float32, device=dev).view(n_grid, 1)
+    rvol_min_t = torch_mod.tensor([float(p["rvol_breakout_min"]) for p in grid], dtype=torch_mod.float32, device=dev).view(n_grid, 1)
+
+    in_pos = torch_mod.zeros((n_grid, n_sym), dtype=torch_mod.bool, device=dev)
+    peak_px = torch_mod.zeros((n_grid, n_sym), dtype=torch_mod.float32, device=dev)
+    prev_pos = torch_mod.zeros((n_grid, n_sym), dtype=torch_mod.float32, device=dev)
+    cur_sig = torch_mod.zeros((n_grid, n_sym), dtype=torch_mod.float32, device=dev)
+
+    slice_len = max(1, end_idx - 25)
+    port_daily = torch_mod.zeros((n_grid, slice_len), dtype=torch_mod.float32, device=dev)
+
+    for t in range(20, end_idx):
+        # Active position on bar t is causal signal from t-1
+        pos_t = cur_sig
+        if t >= 25:
+            turnover = torch_mod.abs(pos_t - prev_pos)
+            net_r = pos_t * ret_t[:, t].view(1, n_sym) - turnover * hc_t
+            port_daily[:, t - 25] = net_r.mean(dim=1)
+        prev_pos = pos_t
+
+        px = c_t[:, t].view(1, n_sym)
+        em = e_t[:, t].view(1, n_sym)
+        rv = rv_t[:, t].view(1, n_sym)
+        rs = rsi_t[:, t].view(1, n_sym)
+        valid_px = torch_mod.isfinite(px) & (px > 0.0)
+
+        enter = (~in_pos) & valid_px & (px > em) & (rv >= rvol_min_t) & (rs < rsi_gate_t)
+        new_peak = torch_mod.where(in_pos, torch_mod.maximum(peak_px, px), torch_mod.where(enter, px, torch_mod.zeros_like(px)))
+        dd_pct = torch_mod.where(new_peak > 0.0, ((new_peak - px) / new_peak) * 100.0, torch_mod.zeros_like(px))
+        vwap_breach = (px < em) & (em > 0.0) & ((((em - px) / em.clamp(min=1e-6)) * 100.0) >= stop_t)
+        exit_cond = in_pos & ((~valid_px) | (rs >= rsi_gate_t) | (dd_pct >= (stop_t * 1.5)) | vwap_breach)
+
+        in_pos = torch_mod.where(exit_cond, torch_mod.zeros_like(in_pos), in_pos | enter)
+        peak_px = torch_mod.where(in_pos, new_peak, torch_mod.zeros_like(new_peak))
+        cur_sig = in_pos.to(torch_mod.float32)
+
+    means = port_daily.mean(dim=1)
+    stds = port_daily.std(dim=1, unbiased=False)
+    sharpes = torch_mod.where(stds > 1e-8, (means / stds.clamp(min=1e-8)) * math.sqrt(252.0), torch_mod.zeros_like(means))
+    best_idx = int(torch_mod.argmax(sharpes).item())
+    return dict(grid[best_idx])
 
 _PARAM_RULE_MAP: Dict[str, str] = {
     "trailing_stop_vwap_ext_pct": "ENH_104",
@@ -280,8 +543,15 @@ def run_walk_forward_sweep(
     folds: int = 6,
     friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
     param_grid: Optional[Sequence[Dict[str, float]]] = None,
+    prefer_gpu: bool = True,
+    gpu_grid: Optional[bool] = None,
+    bootstrap_trials: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute rolling chronological walk-forward sweep returning Schema v2.0 `backtest_evidence`."""
+    torch_mod, device_used = _detect_torch_device(prefer_gpu=prefer_gpu)
+    is_cuda = device_used.startswith("cuda")
+    use_expanded_grid = bool(gpu_grid) if gpu_grid is not None else is_cuda
+
     valid_hist: Dict[str, pd.DataFrame] = {}
     for raw_sym, df in (price_histories or {}).items():
         sym = str(raw_sym or "").strip().upper()
@@ -303,6 +573,14 @@ def run_walk_forward_sweep(
             "candidate_metrics": empty_metrics,
             "stability_score": 0.0,
             "proposed_rule_deltas": [],
+            "statistical_validation": {
+                "device_used": device_used,
+                "grid_size": len(param_grid or (GPU_EXPANDED_PARAM_GRID if use_expanded_grid else DEFAULT_PARAM_GRID)),
+                "bootstrap_trials": int(bootstrap_trials or (DEFAULT_GPU_BOOTSTRAP_TRIALS if is_cuda else DEFAULT_CPU_BOOTSTRAP_TRIALS)),
+                "deflated_sharpe_prob": 0.0,
+                "bootstrap_p_value": 1.0,
+                "bootstrap_sharpe_ci95": [0.0, 0.0],
+            },
         }
 
     min_bars = min(len(df) for df in valid_hist.values())
@@ -310,7 +588,8 @@ def run_walk_forward_sweep(
     train_init = max(60, min_bars // 2)
     fold_len = max(20, (min_bars - train_init) // eff_folds)
 
-    grid = list(param_grid or DEFAULT_PARAM_GRID)
+    default_grid = GPU_EXPANDED_PARAM_GRID if use_expanded_grid else DEFAULT_PARAM_GRID
+    grid = list(param_grid or default_grid)
     if BASELINE_RULE_PARAMS not in grid:
         grid.insert(0, dict(BASELINE_RULE_PARAMS))
 
@@ -332,13 +611,18 @@ def run_walk_forward_sweep(
         baseline_trades.extend(b_tr)
 
         # In-sample parameter selection strictly up to `train_end` (never touches test fold)
-        best_params = dict(BASELINE_RULE_PARAMS)
-        best_sharpe = -999.0
-        for cand in grid:
-            _, _, tr_metrics = _evaluate_params_across_slice(valid_hist, 25, train_end, cand, friction_hurdle_pct)
-            if tr_metrics["sharpe_ratio"] > best_sharpe:
-                best_sharpe = tr_metrics["sharpe_ratio"]
-                best_params = dict(cand)
+        if torch_mod is not None and (is_cuda or len(grid) > 36):
+            best_params = _select_best_params_batched_torch(
+                torch_mod, device_used, valid_hist, train_end, grid, friction_hurdle_pct
+            )
+        else:
+            best_params = dict(BASELINE_RULE_PARAMS)
+            best_sharpe = -999.0
+            for cand in grid:
+                _, _, tr_metrics = _evaluate_params_across_slice(valid_hist, 25, train_end, cand, friction_hurdle_pct)
+                if tr_metrics["sharpe_ratio"] > best_sharpe:
+                    best_sharpe = tr_metrics["sharpe_ratio"]
+                    best_params = dict(cand)
 
         c_daily, c_tr, _ = _evaluate_params_across_slice(valid_hist, train_end, test_end, best_params, friction_hurdle_pct)
         candidate_oos_daily.extend(c_daily)
@@ -351,6 +635,13 @@ def run_walk_forward_sweep(
 
     baseline_metrics = compute_performance_metrics(baseline_oos_daily, baseline_trades)
     candidate_metrics = compute_performance_metrics(candidate_oos_daily, candidate_trades)
+    stat_val = compute_deflated_sharpe_and_bootstrap(
+        baseline_oos_daily,
+        candidate_oos_daily,
+        n_trials_tested=len(grid),
+        bootstrap_trials=bootstrap_trials,
+        prefer_gpu=prefer_gpu,
+    )
 
     if chosen_keys:
         modal_key, modal_count = Counter(chosen_keys).most_common(1)[0]
@@ -376,9 +667,9 @@ def run_walk_forward_sweep(
                     "current_value": cur_v,
                     "proposed_value": prop_v,
                     "rationale": (
-                        f"Selected across {eff_folds} OOS folds (stability {stability_score:.2f}; "
-                        f"Sharpe {baseline_metrics['sharpe_ratio']:.2f} -> {candidate_metrics['sharpe_ratio']:.2f} "
-                        f"after {friction_hurdle_pct:.2f}% hurdle)."
+                        f"Selected across {eff_folds} OOS folds (grid={len(grid)}, stability {stability_score:.2f}, "
+                        f"DSR {stat_val['deflated_sharpe_prob']:.2f}, boot p={stat_val['bootstrap_p_value']:.2f}; "
+                        f"Sharpe {baseline_metrics['sharpe_ratio']:.2f} -> {candidate_metrics['sharpe_ratio']:.2f})."
                     )[:300],
                 })
 
@@ -387,8 +678,8 @@ def run_walk_forward_sweep(
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": "google_colab_mcp",
         "notes": (
-            f"Read-only Protocol 06 walk-forward evidence across {len(valid_hist)} ticker(s) "
-            f"and {max(1, len(chosen_keys))} chronological OOS fold(s)."
+            f"Read-only Protocol 06 walk-forward evidence across {len(valid_hist)} ticker(s), "
+            f"{max(1, len(chosen_keys))} chronological OOS fold(s), {len(grid)} grid combos ({device_used})."
         ),
         "protocol_06_read_only": True,
         "folds": max(1, min(100, len(chosen_keys) or 1)),
@@ -398,6 +689,7 @@ def run_walk_forward_sweep(
         "candidate_metrics": candidate_metrics,
         "stability_score": stability_score,
         "proposed_rule_deltas": proposed_deltas[:25],
+        "statistical_validation": stat_val,
     }
 
 
@@ -457,7 +749,15 @@ def run_walk_forward_job(
 
     fetcher = history_fetcher or _yfinance_walk_forward_fetcher
     histories = fetcher(symbols[:50], lookback_years)
-    return run_walk_forward_sweep(histories, folds=6, friction_hurdle_pct=DEFAULT_US_FRICTION_HURDLE_PCT)
+    gpu_grid_opt = options.get("gpu_grid")
+    boot_opt = options.get("bootstrap_trials")
+    return run_walk_forward_sweep(
+        histories,
+        folds=6,
+        friction_hurdle_pct=DEFAULT_US_FRICTION_HURDLE_PCT,
+        gpu_grid=bool(gpu_grid_opt) if gpu_grid_opt is not None else None,
+        bootstrap_trials=int(boot_opt) if boot_opt is not None else None,
+    )
 
 
 if __name__ == "__main__":

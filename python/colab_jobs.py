@@ -98,12 +98,19 @@ JOB_SPEC: Dict[str, Dict[str, Any]] = {
     },
     "walk_forward": {
         "artifact_type": "backtest_evidence",
-        "default_accelerator": "CPU",
+        "default_accelerator": "T4",
         "worker_filename": "walk_forward_worker.py",
-        "label": "Strategy Check (Backtest)",
-        "description": "Multi-year walk-forward rule parameter sweep producing read-only Protocol 06 Evidence Pack",
+        "label": "Strategy Check (GPU Walk-Forward)",
+        "description": "GPU-vectorized walk-forward rule parameter sweep with Deflated Sharpe & block bootstrap (Protocol 06 read-only)",
     },
-    # Manual / scheduled only: deliberately NOT in STARTUP_PIPELINE_ORDER so routine scans never burn L4 CUs.
+    # Manual / scheduled only: deliberately NOT in STARTUP_PIPELINE_ORDER so routine scans never burn GPU CUs.
+    "tail_risk": {
+        "artifact_type": "tail_risk",
+        "default_accelerator": "T4",
+        "worker_filename": "tail_risk_worker.py",
+        "label": "Fat-Tail Monte Carlo & CVaR Stress",
+        "description": "GPU Student-t + Merton jump-diffusion portfolio CVaR, VIX>30 stress, 15%-trim reduction & gap-stop risk",
+    },
     "news_digest": {
         "artifact_type": "news_digest",
         "default_accelerator": "L4",
@@ -147,6 +154,7 @@ def _sanitize_options(raw_options: Any) -> Dict[str, Any]:
     allowed = {
         "use_llm", "top_n", "lookback_years", "tickers", "sectors", "max_rsi",
         "max_llm_tickers", "llm_model_id", "lookback_hours", "universe_size",
+        "n_paths", "gpu_grid", "bootstrap_trials",
     }
     unknown = set(raw_options.keys()) - allowed
     if unknown:
@@ -182,12 +190,22 @@ def _sanitize_options(raw_options: Any) -> Dict[str, Any]:
         if isinstance(mr, bool) or not isinstance(mr, (int, float)) or mr < 20 or mr > 100:
             raise ValueError("options.max_rsi must be a number in [20, 100].")
         clean["max_rsi"] = float(mr)
-    for key, lo, hi in (("max_llm_tickers", 1, 80), ("lookback_hours", 6, 168), ("universe_size", 10, 800)):
+    for key, lo, hi in (
+        ("max_llm_tickers", 1, 80),
+        ("lookback_hours", 6, 168),
+        ("universe_size", 10, 800),
+        ("n_paths", 1_000, 1_000_000),
+        ("bootstrap_trials", 100, 10_000),
+    ):
         if key in raw_options and raw_options[key] is not None:
             iv = raw_options[key]
             if isinstance(iv, bool) or not isinstance(iv, int) or iv < lo or iv > hi:
                 raise ValueError(f"options.{key} must be an integer in [{lo}, {hi}].")
             clean[key] = int(iv)
+    if "gpu_grid" in raw_options and raw_options["gpu_grid"] is not None:
+        if not isinstance(raw_options["gpu_grid"], bool):
+            raise ValueError("options.gpu_grid must be a boolean.")
+        clean["gpu_grid"] = bool(raw_options["gpu_grid"])
     if "llm_model_id" in raw_options and raw_options["llm_model_id"] is not None:
         mid = str(raw_options["llm_model_id"]).strip()
         if mid not in NEWS_DIGEST_LLM_MODELS:

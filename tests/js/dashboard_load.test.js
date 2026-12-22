@@ -335,6 +335,7 @@ const API = {
             sec_nlp: { loaded: false },
             backtest_evidence: { loaded: true, freshness: { fresh: true, stale: false } },
             news_digest: { loaded: true, item_count: 3, freshness: { fresh: true, stale: false, age_hours: 2.5, ttl_hours: 24 } },
+            tail_risk: { loaded: true, item_count: 2, freshness: { fresh: true, stale: false, age_hours: 0.4, ttl_hours: 24 } },
         },
         pipeline: {
             state: 'setup_required',
@@ -342,6 +343,55 @@ const API = {
             percent: 0,
             step_label: 'Install uv',
             jobs: {},
+        },
+    },
+    '/api/colab/artifacts/tail_risk': {
+        artifact_type: 'tail_risk',
+        loaded: true,
+        freshness: { fresh: true, stale: false, age_hours: 0.4, ttl_hours: 24.0 },
+        data: {
+            schema_version: '2.0',
+            generated_at_utc: '2026-12-22T22:00:00Z',
+            device_used: 'cuda:Tesla T4',
+            n_paths: 100000,
+            sessions_used: 500,
+            portfolio: {
+                ann_vol_pct: 72.5,
+                effective_df: 4.8,
+                var_95_1d_pct: -8.1,
+                cvar_95_1d_pct: -11.4,
+                cvar_99_1d_pct: -18.2,
+                var_95_5d_pct: -18.0,
+                cvar_95_5d_pct: -24.6,
+                cvar_99_5d_pct: -33.4,
+                var_95_20d_pct: -32.0,
+                cvar_95_20d_pct: -40.2,
+                cvar_99_20d_pct: -51.0,
+                stress_vix30_cvar_95_5d_pct: -36.5,
+                stress_vix30_cvar_99_5d_pct: -49.8,
+            },
+            tickers: {
+                UMAC: {
+                    weight_pct: 60.0,
+                    ann_vol_pct: 120.0,
+                    jump_prob_daily_pct: 1.1,
+                    avg_jump_down_pct: -28.0,
+                    marginal_cvar_95_5d_pct: -19.2,
+                    trim_15_cvar99_reduction_pct: 10.4,
+                    gap_through_2pct_stop_prob_pct: 29.5,
+                    gap_through_5pct_stop_prob_pct: 14.8,
+                },
+                AKAM: {
+                    weight_pct: 40.0,
+                    ann_vol_pct: 28.0,
+                    jump_prob_daily_pct: 0.4,
+                    avg_jump_down_pct: -9.5,
+                    marginal_cvar_95_5d_pct: -5.4,
+                    trim_15_cvar99_reduction_pct: 1.8,
+                    gap_through_2pct_stop_prob_pct: 8.2,
+                    gap_through_5pct_stop_prob_pct: 1.9,
+                },
+            },
         },
     },
     '/api/colab/artifacts/backtest_evidence': {
@@ -3541,6 +3591,34 @@ async function main() {
             assert.strictEqual(digestRendered, true, 'Daily review digest should render inside AI Council chat');
             assert.strictEqual(dismissedHidden, true, 'Clicking dismiss should hide #daily-review-banner');
             assert(calls.includes('POST /api/review/daily/dismiss'), 'Expected POST /api/review/daily/dismiss on dismiss click');
+        });
+    })();
+
+    await (async () => {
+        const tailBtn = window.document.getElementById('colab-run-tail-risk-btn');
+        const wfBtn = window.document.getElementById('colab-run-gpu-walk-forward-btn');
+        const tailCard = window.document.getElementById('colab-tail-risk-card');
+        const tailKpis = window.document.getElementById('colab-tail-risk-kpis');
+        const tailTbody = window.document.getElementById('colab-tail-risk-tbody');
+        const wfMeta = window.document.getElementById('colab-walk-forward-meta');
+        window.renderWalkForwardMeta(null, {
+            baseline_metrics: { sharpe_ratio: 0.86 },
+            candidate_metrics: { sharpe_ratio: 1.11 },
+            statistical_validation: { grid_size: 180, deflated_sharpe_prob: 0.74, bootstrap_p_value: 0.04 },
+        });
+        if (tailBtn) tailBtn.click();
+        if (wfBtn) wfBtn.click();
+        await new Promise((r) => setTimeout(r, 30));
+        check('GPU Colab prototypes: Tail Risk card, DSR backtest meta, and T4 job triggers wire cleanly', () => {
+            assert(tailBtn && wfBtn, 'GPU Colab trigger buttons missing');
+            assert(tailCard && !tailCard.hidden, '#colab-tail-risk-card should be visible when tail_risk artifact is loaded');
+            assert(tailKpis && tailKpis.textContent.includes('-33.4%') && tailKpis.textContent.includes('-49.8%'), `Missing CVaR KPIs: ${tailKpis && tailKpis.textContent}`);
+            assert(tailTbody && tailTbody.textContent.includes('UMAC') && tailTbody.textContent.includes('10.4%'), `Missing UMAC trim-15 reduction: ${tailTbody && tailTbody.textContent}`);
+            assert(wfMeta && wfMeta.textContent.includes('180 combos') && wfMeta.textContent.includes('DSR 74%') && wfMeta.textContent.includes('p=0.04'), `Unexpected WF meta: ${wfMeta && wfMeta.textContent}`);
+            const trPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/tail_risk');
+            const wfPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/walk_forward');
+            assert(trPost && trPost.body && trPost.body.options && trPost.body.options.n_paths === 100000, 'Expected POST /api/colab/jobs/tail_risk with n_paths=100000');
+            assert(wfPost && wfPost.body && wfPost.body.options && wfPost.body.options.gpu_grid === true, 'Expected POST /api/colab/jobs/walk_forward with gpu_grid=true');
         });
     })();
 
