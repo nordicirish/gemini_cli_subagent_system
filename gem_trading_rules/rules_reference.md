@@ -1531,6 +1531,15 @@
 - **Justification:** Lets the short-side setup classification reduce long exposure in a falling stock without placing trades the account cannot hold.
 - **Cross-Reference:** ENH_42 (Trade State Emission), ENH_41 (MTFA direction), `strategy_engine.md`, `regime_engine.md`, `rule_enforcer_engine.md`.
 
+<a name="enh_264"></a>
+## [ENH_264] FIVE_DAY_EVENT_RISK_VETO
+- **Status:** ACTIVE
+- **Rule ID:** ENH_264_FIVE_DAY_EVENT_RISK_VETO
+- **Classification:** RISK_VETO
+- **Content:** [ENH_264] FIVE_DAY_EVENT_RISK_VETO — Before any Pullback Continuation (long or short) or Mean-Reversion setup is approved, search corporate schedules, SEC filings and the macroeconomic calendar for a scheduled binary catalyst within the next 5 trading days: an earnings release, an FDA decision (advisory committee meeting or approval deadline), a clinical announcement, or a macroeconomic data print (e.g., CPI, FOMC). If one is found, the RED_TEAM_PESSIMIST assigns a Fatal Flaw Score of at least 8.0 (`FATAL_FLAW_VETO_STANDARD`) and the RULE_ENFORCER_ENGINE vetoes the setup. The veto blocks new entries and add-ons only; trims and exits, including ENH_263 trims, stay allowed.
+- **Justification:** Pullback and mean-reversion entries rely on orderly price behaviour, which a scheduled binary event can gap through overnight.
+- **Cross-Reference:** ENH_256 (pipeline stage "Adversarial Red Team (5-Day Event Risk / Flaw Score)"), ENH_263, `red_team_gem.md`, `rule_enforcer_engine.md`, `terminal.md`.
+
 <a name="enh_fin_02"></a>
 ## [ENH_FIN_02] Alpha-Friction / Nordea ESA Protocol (friction gate of MANDATE_18; ENH_FIN_01 Fin Account Gate is in rules.md)
 - **Status:** ACTIVE

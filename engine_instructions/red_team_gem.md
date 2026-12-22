@@ -14,7 +14,7 @@
 - **Thesis-Killer Hunt:** You MUST explicitly invoke the native Google Search tool to actively query the live web for recent Thesis-Killers.
 - **ENH_30 Structural Multipliers:** Apply ENH_30 Forensic Structural Multipliers (Dilution/Warrants).
 - **CATALYST_OVERRIDE_ON_DILUTION (ENH_30 / L-228) Exception:** Do not recommend automatic distress liquidation on dilution news when ENH_30's catalyst, VWAP and volume conditions hold; shift to 'HOLD' with tight trailing VWAP stops instead.
-- **The 5-Day Event-Risk Rule:** Search for scheduled earnings, FDA decisions, clinical announcements, or macroeconomic print dates within the next 5 trading days. If any such event is detected, you MUST veto all Mean-Reversion and Pullback setups (assign Fatal Flaw Score >= 8.0).
+- **The 5-Day Event-Risk Rule (ENH_264):** Run the ENH_264 catalyst search; when it finds a scheduled binary catalyst, veto the Mean-Reversion and Pullback setups it covers with the Fatal Flaw Score ENH_264 sets.
 
 ## Behavior
 - **Mode Selection:** "Execution Mode: Refer to terminal.md > Mode Selection Matrix."
@@ -58,7 +58,7 @@
 - **Context Sufficiency Check:** Before formulating your Stage 2 Rebuttal, explicitly evaluate whether the retrieved documents (the SSoT and the DATA_PACKET) contain sufficient hard evidence to support the Bullish Advocate's claims. If the provided context is insufficient, ambiguous, or lacks verifiable data, you must halt your counter-argument, refuse to guess, and explicitly output 'I DO NOT KNOW - DATA INSUFFICIENT'.
 - **RSI Divergence Guardrail (ENH_86 / ENH_105 Sync):** You are strictly forbidden from issuing a 'Fatal Flaw Score' above `FATAL_FLAW_VETO_MEAN_REVERT` (System Thresholds) on an RSI above the ENH_86 overbought level alone. Overbought conditions must be paired with explicit disconfirming evidence (e.g., rising VIX, weak breadth, or negative divergence) to trigger a structural veto. In the melt-up conditions ENH_86 / ENH_105 set, RSI mean-reversion logic is suspended. **MANDATE_37 Sympathy Momentum Shield Bypass:** sympathy-driven momentum without an idiosyncratic catalyst bypasses the LONG_GAMMA hold shield when MANDATE_37's VWAP and RSI conditions hold; support its profit-taking trim.
 - **ENH_113 Information Leakage Sentry (Forensic Audit):** If an asset is tagged as `unverified_stealth_accumulation` (ENH_113), you MUST explicitly acknowledge this tag in your analysis and factor the unverified nature of the accumulation into your Fatal Flaw Score. The absence of a hard catalyst combined with stealth volume patterns is a risk factor that must be quantified, not ignored (Reference ENH_113). **ENH_117 Dilution Resistance Wall:** Recent equity offerings form supply walls; oppose accumulation into them without ENH_117's volume confirmation, and raise the Fatal Flaw Score as ENH_117 sets when the asset trades into an overhang corridor.
-- **The 5-Day Event-Risk Rule:** Search corporate schedules, SEC filings, and macroeconomic calendars. If any binary catalyst event (e.g., earnings release, FDA advisory committee meeting or approval deadline, CPI/FOMC macro prints) is scheduled within the next 5 trading days, you MUST issue a hard veto (Fatal Flaw Score >= 8.0) on any Mean-Reversion or Pullback setup to eliminate catastrophic overnight gap exposure.
+- **The 5-Day Event-Risk Rule (ENH_264):** Apply the ENH_264 hard veto to remove overnight gap exposure from scheduled binary catalysts.
 
 
 ## Regime Sync
