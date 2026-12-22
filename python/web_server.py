@@ -131,6 +131,7 @@ try:
     from macro_calendar import get_macro_calendar_status
     from peak_predictor import predict_daily_peak
     from sec_edgar import fetch_recent_sec_filings
+    import daily_review
     import sec_risk_overrides
 except ImportError:
     from python.alert_monitor import ALERT_MONITOR, extract_hold_tickers_from_chat, extract_triggers_from_chat
@@ -159,6 +160,7 @@ except ImportError:
     from python.macro_calendar import get_macro_calendar_status
     from python.peak_predictor import predict_daily_peak
     from python.sec_edgar import fetch_recent_sec_filings
+    from python import daily_review
     from python import sec_risk_overrides
 
 # Import the existing FastAPI app from fetch_stocks
@@ -3207,13 +3209,9 @@ def _stage_review_rule_proposals(
     return IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
 
 
-@app.post("/api/review")
-def review_endpoint(req: ChatRequest):
-    """Review Log chip: runs the read-only Review Engine over the decision log + deterministic backtest."""
+def _execute_review_turn(turn_id: str) -> Dict[str, Any]:
+    """Shared read-only Review Engine turn runner used by `/api/review` and the 16:30 ET daily scheduler."""
     global _active_turn_id, _active_turn_event
-
-    raw_tid = getattr(req, "turn_id", None)
-    turn_id = (raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else None) or f"turn-{uuid.uuid4().hex}"
 
     with _registered_turn(turn_id) as turn_event, _chat_execution_lock:
         activated = False
@@ -3305,6 +3303,67 @@ def review_endpoint(req: ChatRequest):
                 _precancelled_turn_ids.pop(turn_id, None)
                 if turn_id not in _completed_turn_ids:
                     _completed_turn_ids.append(turn_id)
+
+
+def _has_daily_review_evidence() -> bool:
+    try:
+        rows = get_persistence_service().get_decision_log()
+        return isinstance(rows, list) and len(rows) > 0
+    except Exception:
+        return False
+
+
+def _notify_daily_review_ready(record: Dict[str, Any]) -> None:
+    ny_date = str(record.get("last_review_ny_date") or "").strip()
+    if not ny_date:
+        return
+    prop_count = len(record.get("proposal_ids") or [])
+    suffix = f" ({prop_count} proposal(s) awaiting your approval)." if prop_count else "."
+    ALERT_MONITOR.record_external_event(
+        source="daily_review",
+        dedupe_key=ny_date,
+        label="Daily Review Ready",
+        message=f"Post-close review for {ny_date} is ready{suffix}",
+    )
+
+
+class DailyReviewRequest(BaseModel):
+    force: bool = False
+
+
+@app.post("/api/review")
+def review_endpoint(req: ChatRequest):
+    """Review Log chip: runs the read-only Review Engine over the decision log + deterministic backtest."""
+    raw_tid = getattr(req, "turn_id", None)
+    turn_id = (raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else None) or f"turn-{uuid.uuid4().hex}"
+    return _execute_review_turn(turn_id)
+
+
+@app.get("/api/review/daily")
+def get_daily_review_endpoint():
+    """Returns the latest persisted post-close Daily Review digest and banner state."""
+    return daily_review.get_daily_review_status(store=IMPROVEMENT_STORE)
+
+
+@app.post("/api/review/daily")
+def run_daily_review_endpoint(req: Optional[DailyReviewRequest] = None):
+    """Triggers the post-close Daily Review (idempotent per NY trading session unless force=True)."""
+    force = bool(getattr(req, "force", False)) if req is not None else False
+    res = daily_review.run_daily_review(
+        _execute_review_turn,
+        source="manual",
+        force=force,
+        notify=_notify_daily_review_ready,
+        log=framework.log,
+    )
+    status_view = daily_review.get_daily_review_status(store=IMPROVEMENT_STORE)
+    return {**res, "daily_review": status_view}
+
+
+@app.post("/api/review/daily/dismiss")
+def dismiss_daily_review_endpoint():
+    """Dismisses the 'Daily Review Ready' dashboard banner until the next trading session's review."""
+    return daily_review.dismiss_daily_review()
 
 
 @app.get("/api/analytics/sec/{ticker}")
@@ -3917,6 +3976,14 @@ def main() -> int:
             source="target_tuner", dedupe_key=day.isoformat(), label="Target check",
             message=f"New peak target suggestions for {', '.join(tickers)}. Open Ask AI Council to approve or discard them.",
         ),
+        log=framework.log,
+    )
+
+    # Post-close (16:30 ET Mon-Fri) automated Daily Review: stages proposals for Owner approval only.
+    daily_review.start(
+        _execute_review_turn,
+        has_evidence_fn=_has_daily_review_evidence,
+        notify=_notify_daily_review_ready,
         log=framework.log,
     )
 

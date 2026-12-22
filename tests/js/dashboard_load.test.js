@@ -469,6 +469,8 @@ const API = {
     '/api/list_models': { status: 'success', models: [], current_model: 'test-model' },
     '/api/chat': { status: 'success', response: 'Boot complete.', proposals: [], turn_id: 't1' },
     '/api/review': { status: 'success', response: '### 🎯 Actionable Recommendations\n- [LESSON] PORTFOLIO — Log per-ticker decisions.', turn_id: 't-review', improvement_proposals: [{ id: 'imp-1', kind: 'rule', rule_id: 'ENH_1', action: 'ADD', text: 'Halve size before PCE.', justification: 'row 3', source: 'Review Engine', status: 'pending' }] },
+    '/api/review/daily': { status: 'ready', banner_visible: true, last_review_ny_date: '2026-12-22', digest: '### Post-Close Daily Review\n- Tighten UMAC trailing stop.', evidence: { scored_against_price_history: 3 }, pending_proposal_count: 1, pending_proposals: [{ id: 'imp-daily-9', kind: 'lesson', text: 'Avoid chasing extended RSI > 75.', source: 'Review Engine', status: 'pending' }] },
+    '/api/review/daily/dismiss': { status: 'success', dismissed_ny_date: '2026-12-22' },
     '/api/improvements/imp-1/apply': { status: 'success', proposal: { id: 'imp-1', kind: 'rule', status: 'applied', amendment_id: 'A-1' } },
 };
 
@@ -3513,6 +3515,34 @@ async function main() {
         hdrBtn.click(); // reset to own order
         window.eval("localStorage.removeItem('gem_positions_sort'); _posSort = null;");
     });
+
+    await (async () => {
+        const banner = window.document.getElementById('daily-review-banner');
+        const summary = window.document.getElementById('daily-review-banner-summary');
+        const openBtn = window.document.getElementById('daily-review-open-btn');
+        const dismissBtn = window.document.getElementById('daily-review-dismiss-btn');
+        const initiallyVisible = Boolean(banner && !banner.classList.contains('hidden'));
+        const summaryText = summary ? summary.textContent : '';
+        if (openBtn) {
+            openBtn.click();
+            await new Promise((r) => setTimeout(r, 30));
+        }
+        const chatOpened = Boolean(window.document.getElementById('chat-window')?.classList.contains('active'));
+        const digestRendered = Boolean(window.document.getElementById('chat-messages')?.textContent.includes('Tighten UMAC trailing stop.'));
+        if (dismissBtn) {
+            dismissBtn.click();
+            await new Promise((r) => setTimeout(r, 30));
+        }
+        const dismissedHidden = Boolean(banner && banner.classList.contains('hidden'));
+        check('Daily Review Ready banner renders summary, opens digest in AI Council, and dismisses via POST', () => {
+            assert.strictEqual(initiallyVisible, true, '#daily-review-banner should be visible when banner_visible=true');
+            assert(summaryText.includes('2026-12-22') && summaryText.includes('1 pending proposal'), `Unexpected banner summary: ${summaryText}`);
+            assert.strictEqual(chatOpened, true, 'Clicking View Review & Proposals should open docked AI Council');
+            assert.strictEqual(digestRendered, true, 'Daily review digest should render inside AI Council chat');
+            assert.strictEqual(dismissedHidden, true, 'Clicking dismiss should hide #daily-review-banner');
+            assert(calls.includes('POST /api/review/daily/dismiss'), 'Expected POST /api/review/daily/dismiss on dismiss click');
+        });
+    })();
 
     window.close();
     console.log(results.join('\n'));

@@ -1062,6 +1062,7 @@ const ModernChat = {
         // Pending proposals live server-side and survive a page reload.
         this.loadPendingProposals();
         this.loadPendingImprovements();
+        this.loadDailyReviewBanner();
         this.loadRuleChanges();
     },
 
@@ -2146,6 +2147,71 @@ const ModernChat = {
             this.renderImprovementProposals(data.proposals);
         } catch (e) {
             console.warn('[Improvements] Failed to load pending proposals:', e);
+        }
+    },
+
+    async loadDailyReviewBanner() {
+        const banner = document.getElementById('daily-review-banner');
+        const summaryEl = document.getElementById('daily-review-banner-summary');
+        const openBtn = document.getElementById('daily-review-open-btn');
+        const dismissBtn = document.getElementById('daily-review-dismiss-btn');
+        if (!banner) return;
+
+        if (!this._dailyReviewBannerBound) {
+            this._dailyReviewBannerBound = true;
+            if (openBtn) openBtn.addEventListener('click', () => this.openDailyReviewInChat());
+            if (dismissBtn) dismissBtn.addEventListener('click', () => this.dismissDailyReviewBanner());
+        }
+
+        try {
+            const res = await fetch('/api/review/daily');
+            if (!res.ok) return;
+            const data = await res.json();
+            this._latestDailyReview = data;
+            if (!data || !data.banner_visible) {
+                banner.classList.add('hidden');
+                return;
+            }
+            const day = data.last_review_ny_date || '';
+            const count = Number(data.pending_proposal_count || 0);
+            const scored = Number((data.evidence && data.evidence.scored_against_price_history) || 0);
+            const parts = [];
+            if (day) parts.push(`Session ${day}`);
+            if (scored > 0) parts.push(`${scored} scored decision${scored === 1 ? '' : 's'}`);
+            parts.push(count > 0
+                ? `${count} pending proposal${count === 1 ? '' : 's'} awaiting approval`
+                : 'No new proposals staged');
+            if (summaryEl) summaryEl.textContent = parts.join(' · ');
+            banner.classList.remove('hidden');
+        } catch (e) {
+            console.warn('[DailyReview] Failed to check daily review status:', e);
+        }
+    },
+
+    async openDailyReviewInChat() {
+        const data = this._latestDailyReview;
+        if (typeof this.show === 'function') this.show();
+        if (data && data.digest) {
+            const dayKey = data.last_review_ny_date || data.turn_id || 'latest';
+            if (!this._shownDailyReviewKeys) this._shownDailyReviewKeys = new Set();
+            if (!this._shownDailyReviewKeys.has(dayKey)) {
+                this._shownDailyReviewKeys.add(dayKey);
+                this.appendMessage('ai', data.digest, false, 0.0, null, 'Review Engine (Daily)');
+            }
+            if (Array.isArray(data.pending_proposals) && data.pending_proposals.length > 0) {
+                this.renderImprovementProposals(data.pending_proposals);
+            }
+        }
+        await this.loadPendingImprovements();
+    },
+
+    async dismissDailyReviewBanner() {
+        const banner = document.getElementById('daily-review-banner');
+        if (banner) banner.classList.add('hidden');
+        try {
+            await fetch('/api/review/daily/dismiss', { method: 'POST' });
+        } catch (e) {
+            console.warn('[DailyReview] Failed to persist banner dismissal:', e);
         }
     },
 

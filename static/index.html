@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.31">
+    <link rel="stylesheet" href="styles.css?v=19.32">
     <link rel="stylesheet" href="modern_ui.css?v=18.72">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -159,6 +159,22 @@
             </div>
             <div id="colab-pipeline-chips" class="colab-pipeline-chips"></div>
             <div id="colab-pipeline-error-detail" class="colab-pipeline-error-detail" style="display: none;"></div>
+        </section>
+
+        <!-- ─── Post-Close Daily Review Ready Banner (Auto-Shown When New Review Awaits Approval) ─── -->
+        <section id="daily-review-banner" class="daily-review-banner glass-panel hidden" aria-live="polite">
+            <div class="colab-progress-top">
+                <div class="colab-progress-title-row">
+                    <span class="daily-review-badge">📋 Daily Review Ready</span>
+                    <span id="daily-review-banner-summary" class="colab-pipeline-step-label">Post-close review ready for approval.</span>
+                </div>
+                <div class="colab-banner-actions">
+                    <button type="button" id="daily-review-open-btn" class="colab-banner-btn"
+                        title="Open the latest post-close review digest and pending proposals in AI Council">View Review &amp; Proposals</button>
+                    <button type="button" id="daily-review-dismiss-btn" class="colab-banner-btn subtle"
+                        title="Dismiss until next trading day" aria-label="Dismiss daily review banner">&times;</button>
+                </div>
+            </div>
         </section>
 
         <div id="view-today" class="workspace-view" data-view="today" role="tabpanel"
@@ -1196,7 +1212,7 @@
 
     <script src="portfolio.js?v=18.83"></script>
     <script src="app.js?v=19.64"></script>
-    <script src="modern_ui.js?v=18.92"></script>
+    <script src="modern_ui.js?v=18.93"></script>
 </body>
 
 </html>
