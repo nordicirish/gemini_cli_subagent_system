@@ -1274,6 +1274,7 @@
   - `current_price`: The live evaluated price at the time of payload emission.
   - `pct_distance_from_anchor`: Calculated as `(current_price - anchor_price) / anchor_price * 100`. Must include the math proof string per MANDATE_06.
   - `trigger_condition`: The condition that activated this block (`RSI > 70` or `VWAP_DIST > 2%` or `BOTH` or `ACTIVE_HOLDING`).
+- **Parameter Promotion Gate:** Do not widen `trailing_stop_vwap_ext_pct` above 2.0% or lower ENH_18 `rvol_breakout_min` below 1.5x from GPU walk-forward sweeps until `deflated_sharpe_prob >= 0.50` and `alert_backtest_summary.evaluated_count >= 5`.
 - **Enforcement:** If a qualifying holding is present in `portfolio_snapshot` and the `trailing_stop_audit` block is absent from the `EXECUTION_PAYLOAD`, this constitutes a CRITICAL_SCHEMA_VIOLATION and must be flagged by the Rule Enforcer Engine.
 - **Justification:** Eliminates Council hold paralysis when intraday momentum spikes in short-gamma regimes rapidly mean-revert below the trailing VWAP anchor, while enforcing rigorous mechanical risk management on overextended holdings.
 
