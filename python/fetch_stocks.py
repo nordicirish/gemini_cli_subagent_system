@@ -2785,11 +2785,96 @@ def _acquire_polygon_previous_agg_raw(symbol: str) -> Optional[SessionReferenceV
         return None
 
 
+def _previous_trading_day(ref_date):
+    """Returns the most recent US equity trading day strictly before ref_date."""
+    day = ref_date - timedelta(days=1)
+    while day.weekday() >= 5 or is_market_holiday(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def _first_positive_float(*values: Any) -> Optional[float]:
+    """Returns the first finite positive float among values, ignoring None and NaN."""
+    for val in values:
+        parsed = to_float(val)
+        if parsed is not None and math.isfinite(parsed) and parsed > 0:
+            return float(parsed)
+    return None
+
+
+def _is_open_outside_day_range(
+    day_open: Any,
+    day_low: Any,
+    day_high: Any,
+) -> bool:
+    """Returns True when day_open is mathematically outside a valid [day_low, day_high] session range."""
+    o_val = _first_positive_float(day_open)
+    l_val = _first_positive_float(day_low)
+    h_val = _first_positive_float(day_high)
+    if o_val is None or l_val is None or h_val is None or h_val < l_val:
+        return False
+    tol = max(1e-4, h_val * 1e-4)
+    return o_val < (l_val - tol) or o_val > (h_val + tol)
+
+
+def _acquire_previous_close_from_intraday_raw(
+    symbol: str,
+    now_ny: Optional[datetime] = None,
+) -> Optional[SessionReferenceValue]:
+    """
+    Fallback when Yahoo's 1d chart omits or nulls a prior trading day's bar:
+    extracts the final completed regular-session 5m bar close strictly before today_ny,
+    paired with that bar's own NY session date (never untimestamped metadata).
+    """
+    try:
+        ny_tz = ZoneInfo("America/New_York")
+        cur_ny = now_ny if now_ny is not None else datetime.now(ny_tz)
+        today_ny = cur_ny.date()
+
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=5m&includePrePost=false"
+        r = safe_yf_get(url, timeout=3)
+        data = r.json()
+        result = data["chart"]["result"][0]
+        timestamps = result.get("timestamp", [])
+        q = result.get("indicators", {}).get("quote", [{}])[0]
+        closes = q.get("close", [])
+        if not timestamps or not closes:
+            return None
+
+        best_bar: Optional[Tuple[str, float, float]] = None
+        for ts, c in zip(timestamps, closes):
+            if _epoch_to_utc_iso8601(ts) is None:
+                continue
+            c_val = to_float(c)
+            if c_val is None or not math.isfinite(c_val) or c_val <= 0:
+                continue
+            ts_f = float(ts)
+            bar_date = datetime.fromtimestamp(ts_f, tz=timezone.utc).astimezone(ny_tz).date()
+            if bar_date >= today_ny:
+                continue
+            bar_date_str = bar_date.isoformat()
+            if best_bar is None or (bar_date_str, ts_f) > (best_bar[0], best_bar[1]):
+                best_bar = (bar_date_str, ts_f, float(c_val))
+
+        if best_bar is None:
+            return None
+        valid_date = validate_session_date(best_bar[0], reference_date=today_ny)
+        return SessionReferenceValue(
+            value=float(best_bar[2]),
+            effective_session_date=valid_date,
+            source="YAHOO_INTRADAY_PREV_CLOSE",
+        )
+    except Exception:
+        return None
+
+
 def _acquire_previous_close_raw(symbol: str, now_ny: Optional[datetime] = None) -> Optional[SessionReferenceValue]:
     """
     Fetches completed previous daily close paired with its own provider daily-bar timestamp
     from Yahoo 5d/1d chart, deriving and validating the NY effective session date.
-    Never falls back to untimestamped metadata and never borrows regularMarketTime.
+    When Yahoo's 1d chart nulls or drops the most recent prior trading day's bar, falls back
+    to timestamped 5m regular-session bars. Never falls back to untimestamped metadata and
+    never borrows regularMarketTime.
     """
     try:
         ny_tz = ZoneInfo("America/New_York")
@@ -2807,17 +2892,32 @@ def _acquire_previous_close_raw(symbol: str, now_ny: Optional[datetime] = None) 
             return None
 
         prior_bars: List[Tuple[str, float]] = []
+        latest_prior_ts_date: Optional[str] = None
         for ts, c in zip(timestamps, closes):
             if _epoch_to_utc_iso8601(ts) is None:
                 continue
+            bar_date = datetime.fromtimestamp(float(ts), tz=timezone.utc).astimezone(ny_tz).date()
+            if bar_date >= today_ny:
+                continue
+            bar_date_str = bar_date.isoformat()
+            if latest_prior_ts_date is None or bar_date_str > latest_prior_ts_date:
+                latest_prior_ts_date = bar_date_str
             c_val = to_float(c)
             if c_val is None or not math.isfinite(c_val) or c_val <= 0:
                 continue
-            bar_date = datetime.fromtimestamp(float(ts), tz=timezone.utc).astimezone(ny_tz).date()
-            if bar_date > today_ny:
-                continue
-            if bar_date < today_ny:
-                prior_bars.append((bar_date.isoformat(), float(c_val)))
+            prior_bars.append((bar_date_str, float(c_val)))
+
+        expected_prev_day_str = _previous_trading_day(today_ny).isoformat()
+        missing_recent_daily_bar = (
+            (latest_prior_ts_date is not None and (not prior_bars or prior_bars[-1][0] < latest_prior_ts_date))
+            or (bool(prior_bars) and prior_bars[-1][0] < expected_prev_day_str)
+        )
+        if missing_recent_daily_bar:
+            intraday_obs = _acquire_previous_close_from_intraday_raw(symbol, now_ny=cur_ny)
+            if intraday_obs is not None and (
+                not prior_bars or intraday_obs.effective_session_date > prior_bars[-1][0]
+            ):
+                return intraday_obs
 
         if not prior_bars:
             return None
@@ -2890,22 +2990,24 @@ def polygon_volume(symbol):
     return None
 
 def get_previous_close(symbol):
+    obs = _acquire_previous_close_raw(symbol)
+    if obs is not None and obs.value > 0:
+        return float(obs.value)
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d"
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=1d"
         # Use safe_yf_get to fallback if curl_cffi fails
         r = safe_yf_get(url, timeout=2)
         data = r.json()
         result = data['chart']['result'][0]
         meta = result.get('meta', {})
-        prev_c = meta.get('chartPreviousClose') or meta.get('previousClose') or meta.get('regularMarketPreviousClose')
-        if prev_c and float(prev_c) > 0:
-            return float(prev_c)
-        q = result.get('indicators', {}).get('quote', [{}])[0]
-        closes = q.get('close', [])
-        valid = [c for c in closes if c is not None and float(c) > 0]
-        if len(valid) >= 2:
-            return float(valid[-2])
-    except:
+        prev_c = _first_positive_float(
+            meta.get('regularMarketPreviousClose'),
+            meta.get('previousClose'),
+            meta.get('chartPreviousClose'),
+        )
+        if prev_c is not None:
+            return prev_c
+    except Exception:
         pass
     return None
 
@@ -3193,7 +3295,8 @@ def _extract_last_regular_close_for_history(
 ) -> Optional[float]:
     """
     Worker-safe helper resolving the previous regular close using detached historical
-    bars and provider access (fast_info / get_previous_close) off the coordinating thread.
+    bars and provider access (fast_info / intraday RTH fallback / get_previous_close)
+    off the coordinating thread.
     """
     last_reg_close = None
     ny_tz_local = ZoneInfo("America/New_York")
@@ -3201,36 +3304,67 @@ def _extract_last_regular_close_for_history(
     today_date = cur_ny.date()
     is_pre_market = (cur_ny.time() < time(9, 30))
 
+    hist_prev_date = None
+    hist_prev_close = None
+    if len(close) >= 1 and len(hist) == len(close):
+        for idx, c in zip(hist.index, close):
+            c_val = to_float(c)
+            if c_val is None or c_val <= 0:
+                continue
+            if hasattr(idx, "date"):
+                bar_date = idx.date()
+                if bar_date < today_date:
+                    hist_prev_date = bar_date
+                    hist_prev_close = float(c_val)
+
+    expected_prev_day = _previous_trading_day(today_date)
+    hist_missing_recent_session = (
+        hist_prev_date is not None and hist_prev_date < expected_prev_day
+    )
+
     if is_pre_market:
-        if len(close) >= 1:
+        if hist_missing_recent_session:
+            intraday_obs = _acquire_previous_close_from_intraday_raw(symbol, now_ny=cur_ny)
+            if intraday_obs is not None and intraday_obs.effective_session_date > hist_prev_date.isoformat():
+                last_reg_close = float(intraday_obs.value)
+        if last_reg_close is None and len(close) >= 1:
             valid_closes = [c_val for c in close if (c_val := to_float(c)) is not None and c_val > 0]
             if valid_closes:
                 last_reg_close = valid_closes[-1]
         if last_reg_close is None and t_obj is not None:
             try:
                 fi = getattr(t_obj, 'fast_info', None)
-                fi_last = to_float(getattr(fi, 'last_price', None)) if fi is not None else None
-                if fi_last is not None and fi_last > 0:
+                fi_last = _first_positive_float(getattr(fi, 'last_price', None)) if fi is not None else None
+                if fi_last is not None:
                     last_reg_close = fi_last
             except Exception:
                 pass
     else:
+        fi_ext_prev_close = None
         if t_obj is not None:
             try:
                 fi = getattr(t_obj, 'fast_info', None)
-                fi_close = (
-                    (getattr(fi, 'regular_market_previous_close', None) or getattr(fi, 'previous_close', None))
-                    if fi is not None
-                    else None
-                )
-                last_reg_close = to_float(fi_close)
+                if fi is not None:
+                    last_reg_close = _first_positive_float(getattr(fi, 'regular_market_previous_close', None))
+                    fi_ext_prev_close = _first_positive_float(getattr(fi, 'previous_close', None))
             except Exception:
                 pass
+
+        if last_reg_close is None and hist_missing_recent_session:
+            intraday_obs = _acquire_previous_close_from_intraday_raw(symbol, now_ny=cur_ny)
+            if intraday_obs is not None and intraday_obs.effective_session_date > hist_prev_date.isoformat():
+                last_reg_close = float(intraday_obs.value)
+
+        if last_reg_close is None and fi_ext_prev_close is not None:
+            last_reg_close = fi_ext_prev_close
+
+        if last_reg_close is None and hist_prev_close is not None:
+            last_reg_close = hist_prev_close
 
         if last_reg_close is None and len(close) >= 1:
             valid_closes = [c_val for c in close if (c_val := to_float(c)) is not None and c_val > 0]
             if valid_closes:
-                last_bar_date = hist.index[-1].date()
+                last_bar_date = hist.index[-1].date() if hasattr(hist.index[-1], "date") else None
                 if last_bar_date == today_date and len(valid_closes) >= 2:
                     last_reg_close = valid_closes[-2]
                 else:
@@ -3838,6 +3972,8 @@ def _acquire_batch_quotes_raw(
                     )
                 )
 
+        q_low = to_float(q.get("regularMarketDayLow"))
+        q_high = to_float(q.get("regularMarketDayHigh"))
         for metric_name, field_name in (
             (MARKET_METRIC_DAY_OPEN, "regularMarketOpen"),
             (MARKET_METRIC_DAY_HIGH, "regularMarketDayHigh"),
@@ -3847,7 +3983,21 @@ def _acquire_batch_quotes_raw(
                 continue
             m_key = _metric_work_key(metric_name, sym)
             val_num = to_float(q.get(field_name))
-            if val_num is not None and math.isfinite(val_num) and val_num > 0 and reg_obs_iso is not None:
+            if (
+                metric_name == MARKET_METRIC_DAY_OPEN
+                and val_num is not None
+                and _is_open_outside_day_range(val_num, q_low, q_high)
+            ):
+                child_items.append(
+                    ChildObservedResult(
+                        key=m_key,
+                        data=None,
+                        obs_time=None,
+                        error=f"Inconsistent {field_name} ({val_num}) outside [{q_low}, {q_high}] for {sym}",
+                        provenance=None,
+                    )
+                )
+            elif val_num is not None and math.isfinite(val_num) and val_num > 0 and reg_obs_iso is not None:
                 child_items.append(
                     ChildObservedResult(
                         key=m_key,
@@ -4393,8 +4543,11 @@ def _build_quote_cache_candidate(
                     except Exception:
                         pass
             if not _has_staged("regular_close"):
-                fi_rc = to_float(fast_info_data.get("regular_market_previous_close") or fast_info_data.get("previous_close"))
-                if fi_rc is not None and fi_rc > 0:
+                fi_rc = _first_positive_float(
+                    fast_info_data.get("regular_market_previous_close"),
+                    fast_info_data.get("previous_close"),
+                )
+                if fi_rc is not None:
                     updates["regular_close"] = fi_rc
 
         if polygon_vol_data and _staged("volumes", 0) == 0:
@@ -4468,8 +4621,10 @@ def _build_quote_cache_candidate(
                     except Exception:
                         obs_time = None
 
-        if reg_open and reg_open > 0:
+        if reg_open and reg_open > 0 and not _is_open_outside_day_range(reg_open, reg_low, reg_high):
             updates["day_open"] = reg_open
+        elif reg_open and _is_open_outside_day_range(reg_open, reg_low, reg_high):
+            reg_open = None
         if reg_high and reg_high > 0:
             updates["day_high"] = reg_high
         if reg_low and reg_low > 0:
@@ -4666,8 +4821,14 @@ def _build_quote_cache_candidate(
         else:
             if batch_prev_close and batch_prev_close > 0:
                 reg_close = batch_prev_close
-            elif fast_info_data and (fast_info_data.get('regular_market_previous_close') or fast_info_data.get('previous_close')):
-                reg_close = to_float(fast_info_data.get('regular_market_previous_close') or fast_info_data.get('previous_close'))
+            elif fast_info_data and _first_positive_float(
+                fast_info_data.get('regular_market_previous_close'),
+                fast_info_data.get('previous_close'),
+            ) is not None:
+                reg_close = _first_positive_float(
+                    fast_info_data.get('regular_market_previous_close'),
+                    fast_info_data.get('previous_close'),
+                )
             elif to_float(techs.get("Last_Reg_Close")) is not None and to_float(techs.get("Last_Reg_Close")) > 0:
                 reg_close = to_float(techs.get("Last_Reg_Close"))
             elif alt_prev_close and to_float(alt_prev_close) is not None and to_float(alt_prev_close) > 0:
@@ -4704,7 +4865,14 @@ def _build_quote_cache_candidate(
 
                 raw_gap = ((true_gap_price - reg_close) / reg_close) * 100
 
-                if status == "OPEN" and reg_open and abs(raw_gap) > 3.0:
+                if status == "OPEN" and (not reg_open or _is_open_outside_day_range(reg_open, reg_low, reg_high)):
+                    if alt_chart_open and alt_chart_open > 0:
+                        true_gap_price = alt_chart_open
+                        updates["day_open"] = float(alt_chart_open)
+                        raw_gap = ((true_gap_price - reg_close) / reg_close) * 100
+                    elif reg_low and reg_high:
+                        need_chart_open = True
+                elif status == "OPEN" and reg_open and abs(raw_gap) > 3.0:
                     if (raw_gap < -3.0 and session_chg > 0) or (raw_gap > 3.0 and session_chg < 0):
                         if alt_chart_open and alt_chart_open > 0:
                             true_gap_price = alt_chart_open
@@ -4991,7 +5159,10 @@ def update_price_tick(symbol, t_obj, status, quote_data=None):
     techs = cache.technicals.get(symbol, {})
     has_reg_close = bool(
         (batch_prev_close and batch_prev_close > 0)
-        or (fast_info_data.get('regular_market_previous_close') or fast_info_data.get('previous_close'))
+        or _first_positive_float(
+            fast_info_data.get('regular_market_previous_close'),
+            fast_info_data.get('previous_close'),
+        ) is not None
         or (to_float(techs.get("Last_Reg_Close")) is not None and to_float(techs.get("Last_Reg_Close")) > 0)
     )
     alt_prev_close = None
@@ -5001,7 +5172,11 @@ def update_price_tick(symbol, t_obj, status, quote_data=None):
     alt_chart_open = None
     eff_reg_close = batch_prev_close or to_float(techs.get("Last_Reg_Close")) or to_float(alt_prev_close)
     eff_price = prelim_price or api_price or (finnhub_data[0] if finnhub_data else None) or to_float(fast_info_data.get('last_price'))
-    if status == "OPEN" and reg_open and eff_price and eff_reg_close and eff_reg_close > 0:
+    q_low = to_float(quote_data.get('regularMarketDayLow')) if quote_data else None
+    q_high = to_float(quote_data.get('regularMarketDayHigh')) if quote_data else None
+    if status == "OPEN" and reg_open and _is_open_outside_day_range(reg_open, q_low, q_high):
+        alt_chart_open = _get_chart_open(symbol)
+    elif status == "OPEN" and reg_open and eff_price and eff_reg_close and eff_reg_close > 0:
         raw_gap = ((float(reg_open) - eff_reg_close) / eff_reg_close) * 100
         session_chg = ((eff_price - eff_reg_close) / eff_reg_close) * 100
         if abs(raw_gap) > 3.0 and ((raw_gap < -3.0 and session_chg > 0) or (raw_gap > 3.0 and session_chg < 0)):
@@ -5577,9 +5752,13 @@ def apply_background_market_data_results(
         need_chart_open = False
         if clean_status == "OPEN":
             reg_open = cache.day_open.get(sym)
+            day_low = cache.day_low.get(sym)
+            day_high = cache.day_high.get(sym)
             eff_reg_close = cache.regular_close.get(sym)
             eff_price = cache.prices.get(sym)
-            if reg_open and eff_price and eff_reg_close and eff_reg_close > 0:
+            if (reg_open is None and day_low and day_high) or _is_open_outside_day_range(reg_open, day_low, day_high):
+                need_chart_open = True
+            elif reg_open and eff_price and eff_reg_close and eff_reg_close > 0:
                 raw_gap = ((float(reg_open) - eff_reg_close) / eff_reg_close) * 100
                 session_chg = ((eff_price - eff_reg_close) / eff_reg_close) * 100
                 if abs(raw_gap) > 3.0 and ((raw_gap < -3.0 and session_chg > 0) or (raw_gap > 3.0 and session_chg < 0)):

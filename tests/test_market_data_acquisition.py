@@ -2353,6 +2353,112 @@ class TestStage222ProvenanceAwareContracts(_MarketDataTestBase):
         self.assertTrue(stats["batch_enqueued"])
         self.assertEqual(stats["fallback_enqueued"], 1)
 
+    def test_missing_prior_daily_bar_falls_back_to_timestamped_intraday_prev_close(self):
+        # Wed 2026-12-23: Yahoo 1d chart has null bar for Tue 2026-12-22 and only valid Mon 2026-12-21
+        now_ny = datetime(2026, 12, 23, 9, 40, tzinfo=NY_TZ)
+        mon_ts = int(datetime(2026, 12, 21, 9, 30, tzinfo=NY_TZ).timestamp())
+        tue_ts = int(datetime(2026, 12, 22, 9, 30, tzinfo=NY_TZ).timestamp())
+        wed_ts = int(datetime(2026, 12, 23, 9, 30, tzinfo=NY_TZ).timestamp())
+        tue_rth_last_ts = int(datetime(2026, 12, 22, 15, 55, tzinfo=NY_TZ).timestamp())
+
+        daily_payload = {
+            "chart": {
+                "result": [{
+                    "meta": {"chartPreviousClose": 32.52},
+                    "timestamp": [mon_ts, tue_ts, wed_ts],
+                    "indicators": {"quote": [{"close": [35.83, None, 43.10]}]},
+                }]
+            }
+        }
+        intraday_payload = {
+            "chart": {
+                "result": [{
+                    "meta": {"previousClose": 40.85},
+                    "timestamp": [mon_ts, tue_rth_last_ts, wed_ts],
+                    "indicators": {"quote": [{"close": [35.83, 40.84, 43.10]}]},
+                }]
+            }
+        }
+
+        def _fake_get(url, timeout=2):
+            if "interval=5m" in url:
+                return _FakeHttpResponse(intraday_payload)
+            return _FakeHttpResponse(daily_payload)
+
+        with patch.object(fs, "safe_yf_get", side_effect=_fake_get):
+            obs = fs._acquire_previous_close_raw("MP", now_ny=now_ny)
+
+        self.assertIsInstance(obs, bi.SessionReferenceValue)
+        self.assertAlmostEqual(obs.value, 40.84)
+        self.assertEqual(obs.effective_session_date, "2026-12-22")
+        self.assertEqual(obs.source, "YAHOO_INTRADAY_PREV_CLOSE")
+
+    def test_extract_last_regular_close_recovers_missing_yesterday_bar_and_nan_fast_info(self):
+        import pandas as pd
+
+        # History DataFrame dropped Tue 2026-12-22; fast_info.regular_market_previous_close is NaN
+        hist_idx = pd.DatetimeIndex([
+            datetime(2026, 12, 18, 0, 0, tzinfo=NY_TZ),
+            datetime(2026, 12, 21, 0, 0, tzinfo=NY_TZ),
+            datetime(2026, 12, 23, 0, 0, tzinfo=NY_TZ),
+        ])
+        hist = pd.DataFrame({"Close": [35.11, 35.83, 43.20]}, index=hist_idx)
+        intraday_obs = bi.SessionReferenceValue(40.84, "2026-12-22", "YAHOO_INTRADAY_PREV_CLOSE")
+
+        class _NanFastInfoTicker:
+            fast_info = type("FI", (), {
+                "regular_market_previous_close": float("nan"),
+                "previous_close": 40.35,
+            })()
+
+        # Both OPEN and PRE-MARKET should recover 2026-12-22 RTH close (40.84) instead of Mon 35.83 or NaN
+        for cur_ny in (
+            datetime(2026, 12, 23, 9, 40, tzinfo=NY_TZ),
+            datetime(2026, 12, 23, 9, 15, tzinfo=NY_TZ),
+        ):
+            with patch.object(fs, "_acquire_previous_close_from_intraday_raw", return_value=intraday_obs):
+                rc = fs._extract_last_regular_close_for_history(
+                    "MP", hist, hist["Close"], _NanFastInfoTicker(), now_ny=cur_ny
+                )
+            self.assertAlmostEqual(rc, 40.84)
+
+    def test_batch_quote_rejects_out_of_range_day_open_and_triggers_chart_open_fallback(self):
+        now_ny = datetime.now(NY_TZ).replace(microsecond=0)
+        ts_now = _epoch_after(now_ny, -10)
+        # Yahoo returns stale yesterday open 38.34 completely below today's [42.49, 44.37] range
+        stale_quote = {
+            "MP": {
+                "regularMarketPrice": 43.10,
+                "regularMarketTime": ts_now,
+                "regularMarketVolume": 6_000_000,
+                "regularMarketOpen": 38.34,
+                "regularMarketDayLow": 42.49,
+                "regularMarketDayHigh": 44.37,
+                "preMarketVolume": 100_000,
+            }
+        }
+        fs.cache.regular_close["MP"] = 40.85
+        fs.cache.pre_market_volume["MP"] = 100_000
+        fb_store = {}
+
+        with _isolated_market_coordinators() as (mkt_coord, mkt_app, _, _):
+            with patch.object(fs, "get_batch_quotes", return_value=stale_quote):
+                ok, _ = fs.enqueue_market_batch_quotes(["MP"], "OPEN", coordinator=mkt_coord)
+                self.assertTrue(ok)
+                self.assertTrue(_wait_workers_idle(mkt_coord))
+                fs.apply_background_market_data_results(
+                    coordinator=mkt_coord,
+                    applicator=mkt_app,
+                    fallback_requests=fb_store,
+                )
+
+        # Stale open must NOT be published into cache.day_open; chart_open fallback must be scheduled
+        self.assertNotIn("MP", fs.cache.day_open)
+        self.assertAlmostEqual(fs.cache.day_low["MP"], 42.49)
+        self.assertAlmostEqual(fs.cache.day_high["MP"], 44.37)
+        self.assertIn("MP", fb_store)
+        self.assertTrue(fb_store["MP"]["need_chart_open"])
+
 
 if __name__ == "__main__":
     unittest.main()
