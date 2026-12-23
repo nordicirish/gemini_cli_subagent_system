@@ -1297,7 +1297,9 @@ _AGY_AGENT_ALLOWED_TOOLS: Dict[str, frozenset] = {
     COUNCIL_AGENT_NAME: frozenset(),
     NEWS_AGENT_NAME: frozenset({"search_web"}),
     # list_resources only lists names from the configured servers (GEM's offers none); agy calls it unasked.
-    MCP_AGENT_NAME: frozenset({"list_resources"} | {f"mcp:{MCP_SERVER_NAME}/{t}" for t in MCP_TOOL_NAMES}),
+    # The model sometimes names a GEM tool as a flat mcp_<server>_<tool>; that names only GEM's own read-only tool.
+    MCP_AGENT_NAME: frozenset({"list_resources"} | {f"mcp:{MCP_SERVER_NAME}/{t}" for t in MCP_TOOL_NAMES}
+                              | {f"mcp_{MCP_SERVER_NAME}_{t}" for t in MCP_TOOL_NAMES}),
 }
 AGY_LOCKDOWN_SETTINGS: Dict[str, Any] = {
     "agentMode": "",
@@ -1379,10 +1381,7 @@ def _check_agy_lockdown(steps: List[Dict[str, Any]], agent: Optional[str], saw_s
     label = "Web search answer" if expected_agent == NEWS_AGENT_NAME else "Council answer"
     completed = sorted({str(s.get("tool_name") or "?") for s in steps if str(s.get("state") or "").upper() == "DONE"}
                        - allowed)
-    # The model sometimes guesses a flat name for one of GEM's own tools; agy rejects it and it retries properly.
-    # Not worth a warning, but a completed step under such a name is still a violation (above).
-    guesses = {f"mcp_{MCP_SERVER_NAME}_{t}" for t in MCP_TOOL_NAMES} if expected_agent == MCP_AGENT_NAME else set()
-    attempted = sorted({str(s.get("tool_name") or "?") for s in steps} - allowed - guesses)
+    attempted = sorted({str(s.get("tool_name") or "?") for s in steps} - allowed)
     if completed:
         llm_logger.error("[AgyLockdown] built-in tool(s) %s COMPLETED on %s (%s): answer discarded.",
                          ", ".join(completed), model, expected_agent)

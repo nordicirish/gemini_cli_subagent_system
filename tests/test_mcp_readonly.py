@@ -287,7 +287,7 @@ class TestRuns(unittest.TestCase):
         err, _ = self._run([], agent=af.COUNCIL_AGENT_NAME, mcp_tools={"lookup_rule"})
         self.assertIsInstance(err, af.AgyToolViolation)
 
-    def test_rejected_guess_of_a_gem_tool_name_is_silent_but_completing_it_is_not(self):
+    def test_flat_name_of_a_gem_tool_is_silent_even_when_completed_but_other_servers_are_not(self):
         self.addCleanup(af.READONLY_TOOL_BRIDGE.shutdown)
 
         def flat(state, name="mcp_gem_readonly_read_ssot"):
@@ -295,9 +295,11 @@ class TestRuns(unittest.TestCase):
 
         resp, _ = self._run([flat("ERROR")], mcp_tools={"read_ssot"})
         self.assertEqual((resp.text, af.drain_agy_tool_events()), ("answer", []))
+        resp, _ = self._run([flat("DONE")], mcp_tools={"read_ssot"})
+        self.assertEqual((resp.text, af.drain_agy_tool_events()), ("answer", []))
         self._run([flat("ERROR", "mcp_other_read_ssot")], mcp_tools={"read_ssot"})
         self.assertEqual(af.drain_agy_tool_events()[0]["completed"], False)
-        self.assertIsInstance(self._run([flat("DONE")], mcp_tools={"read_ssot"})[0], af.AgyToolViolation)
+        self.assertIsInstance(self._run([flat("DONE", "mcp_other_read_ssot")], mcp_tools={"read_ssot"})[0], af.AgyToolViolation)
 
     def test_other_runs_have_no_mcp_access(self):
         err, cap = self._run([_mcp_step("gem_readonly", "lookup_rule")], agent=af.COUNCIL_AGENT_NAME)
