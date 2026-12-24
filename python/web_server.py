@@ -113,6 +113,7 @@ try:
     from decision_backtester import (
         backtest_alert_log,
         backtest_decision_log,
+        build_market_evidence_snapshot,
         extract_agreement_basis,
         extract_agreement_score,
         extract_chat_recommendations,
@@ -142,6 +143,7 @@ except ImportError:
     from python.decision_backtester import (
         backtest_alert_log,
         backtest_decision_log,
+        build_market_evidence_snapshot,
         extract_agreement_basis,
         extract_agreement_score,
         extract_chat_recommendations,
@@ -797,7 +799,36 @@ def _canonical_aware_iso(raw: Any) -> Optional[str]:
     return parsed.astimezone(_tz.utc).isoformat()
 
 
-def _live_spot_observations() -> Dict[str, Dict[str, Any]]:
+def _market_only_snapshot_view(live_state: Optional[Any] = None) -> Dict[str, Any]:
+    """Extract a market-only copy (`status` and `tickers` only) from an existing snapshot.
+
+    Never reads protected financial state (`local_storage_state`, SSOT, balances) and never
+    initiates new external market-data requests.
+    """
+    source = live_state
+    if not isinstance(source, collections.abc.Mapping):
+        try:
+            import fetch_stocks
+            source = fetch_stocks.get_global_state_snapshot()
+        except Exception as e:
+            framework.log(f"[System Warning] Market snapshot lookup for decision logging failed: {redact_secrets(str(e))}")
+            return {"status": None, "tickers": []}
+    if not isinstance(source, collections.abc.Mapping):
+        return {"status": None, "tickers": []}
+
+    raw_tickers = source.get("tickers")
+    clean_tickers: List[Dict[str, Any]] = []
+    if isinstance(raw_tickers, collections.abc.Sequence) and not isinstance(raw_tickers, (str, bytes)):
+        for t in raw_tickers:
+            if isinstance(t, collections.abc.Mapping) and t.get("ticker"):
+                clean_tickers.append(dict(t))
+    return {
+        "status": source.get("status"),
+        "tickers": clean_tickers,
+    }
+
+
+def _live_spot_observations(live_state: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:
     """Latest actionable live spot observations with provenance from the market daemon snapshot.
 
     Enforces the existing market-data validity/freshness policy (`price > 0`,
@@ -806,8 +837,8 @@ def _live_spot_observations() -> Dict[str, Dict[str, Any]]:
     """
     observations: Dict[str, Dict[str, Any]] = {}
     try:
-        import fetch_stocks
-        for t in fetch_stocks.get_global_state_snapshot().get("tickers", []) or []:
+        snapshot = _market_only_snapshot_view(live_state)
+        for t in snapshot.get("tickers", []) or []:
             if not isinstance(t, dict) or not t.get("ticker"):
                 continue
             try:
@@ -832,9 +863,9 @@ def _live_spot_observations() -> Dict[str, Dict[str, Any]]:
     return observations
 
 
-def _live_spot_prices() -> Dict[str, float]:
+def _live_spot_prices(live_state: Optional[Any] = None) -> Dict[str, float]:
     """Latest actionable live price per ticker from the market daemon snapshot (empty when unavailable)."""
-    return {sym: obs["price"] for sym, obs in _live_spot_observations().items()}
+    return {sym: obs["price"] for sym, obs in _live_spot_observations(live_state=live_state).items()}
 
 
 _VALID_LOG_REGIME_STATES = frozenset({"BULL_QUIET", "BULL_VOLATILE", "BEAR_QUIET", "BEAR_VOLATILE", "NEUTRAL"})
@@ -881,12 +912,21 @@ def _log_chat_recommendations(
     known_tickers: Optional[set],
     raw_payload_json: Optional[str] = None,
     precomputed_analytics: Optional[Dict[str, Any]] = None,
+    *,
+    live_state: Optional[Any] = None,
+    snapshot_fingerprint: Optional[str] = None,
+    capture_stats: Optional[Dict[str, Any]] = None,
 ) -> int:
     """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply.
 
-    Amendment A-4: a reply without an agreement score (S_A) is not logged, and each ticker gets one
-    row per reply (its first action). Contemporaneous decision-time regime metadata is recorded only
-    when verifiable in `precomputed_analytics`; legacy rows without it remain explicitly UNKNOWN.
+    Persists every valid, parsed per-ticker recommendation regardless of whether an agreement score
+    (S_A) is present. `agreement_score_sa` is stored ONLY when valid (never coerced to 0 or a
+    default); missing/invalid S_A stays explicitly unavailable so recommendations remain scored in
+    overall backtests and are excluded only from S_A consensus-strength stratification.
+
+    Attaches a compact, validated, market-only contemporaneous evidence snapshot derived strictly
+    from the decision-time `live_state` and `precomputed_analytics` (never copying SSOT/balances
+    or initiating new market-data requests).
     """
     conflicts: List[Dict[str, Any]] = []
     try:
@@ -900,24 +940,40 @@ def _log_chat_recommendations(
             f"[System Warning] Not logging {c['ticker']}: the reply recommends conflicting actions "
             f"({' + '.join(c['actions'])}) in the same session (amendment A-1)."
         )
+    parsed_count = len(recos)
     if not recos:
+        if isinstance(capture_stats, dict):
+            capture_stats.update({
+                "parsed_count": 0,
+                "conflicting_tickers": [c["ticker"] for c in conflicts],
+                "deduped_count": 0,
+                "logged_count": 0,
+                "agreement_score_available": False,
+            })
         return 0
     try:
         agreement_sa = extract_agreement_score(raw_payload_json, response_text)
     except Exception:
         agreement_sa = None
+    agreement_basis = extract_agreement_basis(raw_payload_json) if agreement_sa is not None else None
     if agreement_sa is None:
         framework.log(
-            "[System Warning] Council reply states no agreement score (S_A); its "
-            f"{len(recos)} recommendation(s) are not logged (amendment A-4)."
+            "[System] Council reply states no valid agreement score (S_A); logging "
+            f"{len(recos)} recommendation(s) with S_A marked UNAVAILABLE."
         )
-        return 0
     recos = list({r["ticker"]: r for r in reversed(recos)}.values())[::-1]
     from datetime import datetime as _dt, timezone as _tz
     ts = _dt.now(_tz.utc).isoformat()
-    obs_by_ticker = _live_spot_observations()
+    snapshot_view = _market_only_snapshot_view(live_state)
+    obs_by_ticker = _live_spot_observations(live_state=snapshot_view)
     spy_obs = obs_by_ticker.get("SPY")
     regime_meta = _extract_contemporaneous_regime(precomputed_analytics, spy_obs=spy_obs)
+    plain_analytics = (
+        {"regime": dict(precomputed_analytics["regime"])}
+        if isinstance(precomputed_analytics, collections.abc.Mapping)
+        and isinstance(precomputed_analytics.get("regime"), collections.abc.Mapping)
+        else None
+    )
     logged = 0
     try:
         service = get_persistence_service()
@@ -928,9 +984,12 @@ def _log_chat_recommendations(
                 "source": "chat_recommendation",
                 "price": spot,
                 "level": reco["level"],
-                "agreement_score_sa": agreement_sa,
-                "agreement_score_basis": extract_agreement_basis(raw_payload_json),
+                "agreement_score_status": "AVAILABLE" if agreement_sa is not None else "UNAVAILABLE",
             }
+            if agreement_sa is not None:
+                votes["agreement_score_sa"] = agreement_sa
+                if agreement_basis is not None:
+                    votes["agreement_score_basis"] = agreement_basis
             if regime_meta:
                 votes.update(regime_meta)
             if stock_obs is not None:
@@ -944,6 +1003,21 @@ def _log_chat_recommendations(
                 votes["spy_freshness"] = spy_obs["freshness"]
                 if spy_obs["observation_time"] is not None:
                     votes["spy_observed_at_utc"] = spy_obs["observation_time"]
+            try:
+                votes["market_evidence"] = build_market_evidence_snapshot(
+                    decision_timestamp_utc=ts,
+                    session_id=turn_id,
+                    ticker=reco["ticker"],
+                    action=reco["action"],
+                    live_state=snapshot_view,
+                    precomputed_analytics=plain_analytics,
+                    snapshot_fingerprint=snapshot_fingerprint,
+                )
+            except Exception as ev_err:
+                framework.log(
+                    f"[System Warning] Market evidence snapshot skipped for {reco['ticker']}: "
+                    f"{redact_secrets(str(ev_err))}"
+                )
             service.append_decision_log({
                 "session_id": turn_id,
                 "ticker": reco["ticker"],
@@ -960,6 +1034,14 @@ def _log_chat_recommendations(
         raise
     except Exception as e:
         framework.log(f"[System Warning] Recommendation logging stopped after {logged} row(s): {redact_secrets(str(e))}")
+    if isinstance(capture_stats, dict):
+        capture_stats.update({
+            "parsed_count": parsed_count,
+            "conflicting_tickers": [c["ticker"] for c in conflicts],
+            "deduped_count": len(recos),
+            "logged_count": logged,
+            "agreement_score_available": agreement_sa is not None,
+        })
     if logged:
         framework.log(f"[System] Logged {logged} per-ticker recommendation(s) to decision_log for backtesting.")
     return logged
@@ -968,8 +1050,8 @@ def _log_chat_recommendations(
 def _log_alert_event(event: Dict[str, Any]) -> bool:
     """Persists a fired AlertMonitor event into decision_log for false-alarm backtesting.
 
-    Omits `agreement_score_sa` so Council `backtest_decision_log()` metrics stay isolated
-    (Amendment A-4), while `backtest_alert_log()` scores alerts per rule.
+    Explicitly isolated from Council `backtest_decision_log()` via `source="alert_sentinel"`
+    and `decision_outcome="ALERT_FIRED"`, while `backtest_alert_log()` scores alerts per rule.
     """
     if not isinstance(event, dict):
         return False
@@ -1850,6 +1932,8 @@ def chat_endpoint(req: ChatRequest):
                 known_tickers,
                 raw_payload_json=raw_payload_json,
                 precomputed_analytics=precomputed_analytics,
+                live_state=live_state,
+                snapshot_fingerprint=snapshot_fp,
             )
 
             # Reconcile active mandate alerts & auto-arm key-level triggers (never from halted/vetoed turns)
@@ -3303,6 +3387,12 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
         pass
     bt_recon = bt.get("reconciliation") if isinstance(bt.get("reconciliation"), dict) else {}
     bt_stats = bt.get("statistical_summary") if isinstance(bt.get("statistical_summary"), dict) else {}
+    bt_cov = bt.get("evidence_coverage") if isinstance(bt.get("evidence_coverage"), dict) else {}
+    bt_sa_strat = (
+        bt.get("agreement_score_outcome_stratification")
+        if isinstance(bt.get("agreement_score_outcome_stratification"), dict)
+        else {}
+    )
     return {
         "data_quality": {
             "decision_log_rows": len(raw_log),
@@ -3312,11 +3402,24 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
             "pending_decisions": bt.get("pending_count", 0),
             "excluded_decisions": bt_recon.get("excluded_total", bt.get("excluded_count", 0)),
             "unexamined_due_to_limit": bt_recon.get("unexamined_due_to_limit", bt.get("unexamined_due_to_limit", 0)),
+            "logged_missing_sa": bt_cov.get("logged_missing_sa", bt_recon.get("logged_missing_sa", 0)),
+            "logged_invalid_sa": bt_cov.get("logged_invalid_sa", bt_recon.get("logged_invalid_sa", 0)),
+            "evaluated_without_valid_sa": bt_cov.get("evaluated_without_valid_sa", bt_recon.get("evaluated_without_valid_sa", 0)),
+            "agreement_stratification_sample_size": bt_cov.get(
+                "agreement_stratification_sample_size",
+                bt_sa_strat.get("stratified_count", 0),
+            ),
+            "agreement_score_interpretation": bt_sa_strat.get(
+                "metric_meaning", "consensus_strength_not_probability_of_success"
+            ),
+            "market_context_snapshots": bt_cov.get("market_context_snapshots"),
+            "alert_rows_isolated": bt_recon.get("alert_rows_isolated", 0),
             "eval_date_start": bt.get("eval_date_start"),
             "eval_date_end": bt.get("eval_date_end"),
             "effective_independent_count": bt_stats.get("effective_independent_count", 0),
             "hit_rate_ci95_pct": bt_stats.get("hit_rate_ci95_pct"),
             "hit_rate_ci95_spans_50": bt_stats.get("hit_rate_ci95_spans_50"),
+            "evidence_coverage": bt_cov,
             "reconciliation": bt_recon,
             "logged_alert_events": alert_bt.get("total_logged", 0),
             "scored_alert_events": alert_bt.get("evaluated_count", 0),
@@ -3506,6 +3609,17 @@ def _execute_review_turn(turn_id: str) -> Dict[str, Any]:
                 extra_parts.append(f"{dq['excluded_decisions']} excluded")
             if dq.get("unexamined_due_to_limit"):
                 extra_parts.append(f"{dq['unexamined_due_to_limit']} unexamined (limit)")
+            missing_sa_total = int(dq.get("logged_missing_sa") or 0) + int(dq.get("logged_invalid_sa") or 0)
+            if missing_sa_total:
+                extra_parts.append(f"{missing_sa_total} without valid S_A")
+            strat_n = dq.get("agreement_stratification_sample_size")
+            if strat_n is not None and dq.get("scored_against_price_history"):
+                extra_parts.append(f"S_A consensus-strength stratification n={strat_n}")
+            snaps = (dq.get("market_context_snapshots") or {}).get("evaluated")
+            if isinstance(snaps, dict) and dq.get("scored_against_price_history"):
+                extra_parts.append(
+                    f"snapshots complete={snaps.get('complete', 0)}/partial={snaps.get('partial', 0)}/unavail={snaps.get('unavailable', 0)}"
+                )
             if dq.get("eval_date_start") and dq.get("eval_date_end"):
                 extra_parts.append(f"window {dq['eval_date_start']}..{dq['eval_date_end']}")
             ci95 = dq.get("hit_rate_ci95_pct")
@@ -3513,8 +3627,14 @@ def _execute_review_turn(turn_id: str) -> Dict[str, Any]:
                 qual = " (spans 50%, inconclusive)" if dq.get("hit_rate_ci95_spans_50") else ""
                 extra_parts.append(f"95% CI [{ci95[0]}%, {ci95[1]}%]{qual}")
             extra_suffix = f" · {'; '.join(extra_parts)}" if extra_parts else ""
+            subset_note = (
+                "subset of logged recommendations"
+                if int(dq.get("scored_against_price_history") or 0) < int(dq.get("per_ticker_decisions") or 0)
+                else "full logged set"
+            )
             evidence_line = (
-                f"> 🧾 **Evidence base:** {dq['scored_against_price_history']} decision(s) scored against price history, "
+                f"> 🧾 **Evidence base:** {dq['scored_against_price_history']} decision(s) scored against price history "
+                f"({subset_note}; hypothetical 5D forward returns, not realized portfolio P&L), "
                 f"from {dq['per_ticker_decisions']} per-ticker decision(s) in {dq['decision_log_rows']} log rows "
                 f"({dq['session_level_rows_not_scorable']} session-level transcripts cannot be scored){extra_suffix}."
             )

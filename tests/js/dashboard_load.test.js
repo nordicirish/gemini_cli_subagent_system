@@ -253,6 +253,34 @@ const API = {
         reconciliation: {
             excluded_total: 1,
             unexamined_due_to_limit: 0,
+            logged_without_valid_sa: 2,
+        },
+        evidence_coverage: {
+            logged_recommendations: 8,
+            evaluated_recommendations: 5,
+            pending_recommendations: 2,
+            excluded_recommendations: 1,
+            unexamined_due_to_limit: 0,
+            is_subset_of_logged: true,
+            logged_missing_sa: 2,
+            logged_invalid_sa: 0,
+            logged_without_valid_sa: 2,
+            agreement_stratification_sample_size: 3,
+            market_context_snapshots: {
+                logged: { complete: 3, partial: 2, unavailable: 3 },
+                evaluated: { complete: 2, partial: 1, unavailable: 2 },
+            },
+        },
+        agreement_score_outcome_stratification: {
+            metric_meaning: 'consensus_strength_not_probability_of_success',
+            stratified_count: 3,
+            excluded_missing_sa_count: 2,
+            excluded_invalid_sa_count: 0,
+            buckets: {
+                '<0.60': { count: 0, hit_rate_pct: null },
+                '0.60-0.79': { count: 1, hit_rate_pct: 100.0 },
+                '>=0.80': { count: 2, hit_rate_pct: 50.0 },
+            },
         },
         friction_model: {
             us_round_trip_pct: 1.13,
@@ -1035,7 +1063,12 @@ async function main() {
         assert(quantPanel.textContent.includes('Dir 5D vs SPY') && quantPanel.textContent.includes('+1.85%'), 'directional vs SPY return missing from quant panel');
         assert(quantPanel.textContent.includes('Net Dir 5D') && quantPanel.textContent.includes('+2.15%'), 'net directional return missing from quant panel');
         assert(quantPanel.textContent.includes('Raw 5D asset +2.45%'), 'raw vs directional distinction missing from quant panel');
+        assert(quantPanel.textContent.includes('Hypothetical 5D forward returns (not realized portfolio P&L)'), 'hypothetical forward-return disclaimer missing from quant panel');
+        assert(quantPanel.textContent.includes('Subset (5/8 logged)'), 'subset vs full logged population distinction missing from quant panel');
         assert(quantPanel.textContent.includes('Pending 2') && quantPanel.textContent.includes('Excl 1'), 'pending/excluded counts missing from quant panel');
+        assert(quantPanel.textContent.includes('Missing/invalid S_A: 2'), 'missing S_A count missing from quant panel');
+        assert(quantPanel.textContent.includes('S_A consensus stratification n=3 (consensus strength, not win probability)'), 'S_A consensus strength clarification missing from quant panel');
+        assert(quantPanel.textContent.includes('Context snapshots: 2 complete · 1 partial · 2 unavailable'), 'market context snapshot coverage missing from quant panel');
         assert(quantPanel.textContent.includes('95% CI 23.1%') && quantPanel.textContent.includes('Neff=3'), 'statistical uncertainty missing from quant panel');
         assert(quantPanel.textContent.includes('excl. min-fee floor'), 'friction min-fee-floor note missing from quant panel');
         assert(quantPanel.textContent.includes('BUY (n=3)') && quantPanel.textContent.includes('TRIM (n=2)'), 'action-level breakdown missing from quant panel');

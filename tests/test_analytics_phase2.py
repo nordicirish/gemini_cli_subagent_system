@@ -715,27 +715,117 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
             with self.subTest(payload=bad_payload, text=text):
                 self.assertIsNone(extract_agreement_score(bad_payload, text))
 
-    def test_amendment_a4_backtest_skips_rows_without_an_agreement_score(self):
-        hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0], end="2026-11-09")
+    def test_amendment_a4_backtest_scores_recommendations_independently_of_sa(self):
+        """Missing or invalid S_A must NOT drop valid recommendations from scoring; S_A only stratifies."""
+        hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0, 12.2], end="2026-11-10")
+        spy = _bars([100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0], end="2026-11-10")
         log = [
-            {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 9.0, "votes": {}},
-            {"date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0, "votes": {"agreement_score_sa": 0.8}},
+            # Valid recommendation with NO S_A -> still scored!
+            {"session_id": "s-missing", "date": "2026-11-02", "ticker": "UMAC", "action": "BUY", "price": 10.0, "votes": {}},
+            # Valid recommendation with INVALID out-of-range S_A -> still scored, S_A stays None (never 0.0)!
+            {"session_id": "s-invalid", "date": "2026-11-03", "ticker": "UMAC", "action": "BUY", "price": 10.5, "votes": {"agreement_score_sa": 1.75}},
+            # Valid recommendation with valid S_A -> scored AND included in S_A stratification!
+            {"session_id": "s-valid", "date": "2026-11-02", "ticker": "AKAM", "action": "TRIM", "price": 10.0, "votes": {"agreement_score_sa": 0.84}},
+            # Alert Sentinel row -> strictly isolated from Council backtest even without S_A!
+            {
+                "session_id": "alert-1",
+                "date": "2026-11-02",
+                "ticker": "UMAC",
+                "action_proposed": "TRIM",
+                "decision_outcome": "ALERT_FIRED",
+                "price": 10.0,
+                "votes": {"source": "alert_sentinel", "rule_id": "mandate:test", "alert_source": "analytics"},
+            },
         ]
-        res = backtest_decision_log(log, history_provider=lambda s: hist)
-        self.assertEqual([e["entry_price"] for e in res["entries"]], [10.0])
+        res = backtest_decision_log(log, history_provider={"UMAC": hist, "AKAM": hist, "SPY": spy}.get)
+        self.assertEqual(res["total_logged"], 3)
+        self.assertEqual(res["evaluated_count"], 3)
+        by_key = {(e["date"], e["ticker"]): e for e in res["entries"]}
+        self.assertIsNone(by_key[("2026-11-02", "UMAC")]["agreement_score_sa"])
+        self.assertEqual(by_key[("2026-11-02", "UMAC")]["agreement_score_status"], "MISSING")
+        self.assertIsNone(by_key[("2026-11-03", "UMAC")]["agreement_score_sa"])
+        self.assertEqual(by_key[("2026-11-03", "UMAC")]["agreement_score_status"], "INVALID")
+        self.assertAlmostEqual(by_key[("2026-11-02", "AKAM")]["agreement_score_sa"], 0.84, places=4)
+        self.assertEqual(by_key[("2026-11-02", "AKAM")]["agreement_score_status"], "VALID")
 
-    def test_amendment_a4_logs_one_scored_row_per_ticker(self):
+        # Renamed consensus-strength stratification excludes missing/invalid S_A without framing S_A as probability.
+        self.assertNotIn("agreement_score_calibration", res)
+        strat = res["agreement_score_outcome_stratification"]
+        self.assertEqual(strat["metric_meaning"], "consensus_strength_not_probability_of_success")
+        self.assertIn("consensus strength", strat["interpretation_note"].lower())
+        self.assertIn("not a calibrated probability", strat["interpretation_note"].lower())
+        self.assertEqual(strat["stratified_count"], 1)
+        self.assertEqual(strat["excluded_missing_sa_count"], 1)
+        self.assertEqual(strat["excluded_invalid_sa_count"], 1)
+        self.assertEqual(strat["buckets"][">=0.80"]["count"], 1)
+        self.assertEqual(strat["buckets"]["<0.60"]["count"], 0)
+        self.assertEqual(strat["buckets"]["0.60-0.79"]["count"], 0)
+
+        # Full population reconciliation includes scoreless rows and isolates alerts.
+        rec = res["reconciliation"]
+        self.assertTrue(rec["reconciled"])
+        self.assertEqual(rec["alert_rows_isolated"], 1)
+        self.assertEqual(rec["total_parsed_recommendations"], 3)
+        self.assertEqual(rec["logged_with_valid_sa"], 1)
+        self.assertEqual(rec["logged_missing_sa"], 1)
+        self.assertEqual(rec["logged_invalid_sa"], 1)
+        self.assertEqual(rec["evaluated_with_valid_sa"], 1)
+        self.assertEqual(rec["evaluated_without_valid_sa"], 2)
+
+        # Alert path continues to score the isolated alert row independently.
+        from decision_backtester import backtest_alert_log
+        alert_res = backtest_alert_log(log, history_provider={"UMAC": hist, "AKAM": hist, "SPY": spy}.get)
+        self.assertEqual(alert_res["total_logged"], 1)
+        self.assertEqual(alert_res["evaluated_count"], 1)
+
+    def test_amendment_a4_logs_one_row_per_ticker_with_or_without_sa(self):
         reply = "### 🎯 Actionable Recommendations\n- [TRIM] UMAC — sell 25% at $9.90\n- [SELL] UMAC — exit\n- [HOLD] AKAM — hold"
         logged = []
         fake_service = type("S", (), {"append_decision_log": lambda self, row: logged.append(row)})()
+        snap = {
+            "status": "OPEN",
+            "tickers": [{
+                "ticker": "UMAC",
+                "price": 9.6,
+                "price_validity": "VALID",
+                "freshness": "CURRENT",
+                "observation_time": "2026-11-03T15:30:00+00:00",
+            }],
+        }
         with patch.object(web_server, "get_persistence_service", return_value=fake_service), \
-                patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 9.6}):
-            web_server._log_chat_recommendations(
-                reply, "turn-x", None, raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71, "agreement_score_basis": "estimate"}}))
-            self.assertEqual(web_server._log_chat_recommendations(reply, "turn-y", None), 0)
-        self.assertEqual([(r["session_id"], r["ticker"], r["action_proposed"]) for r in logged], [("turn-x", "UMAC", "TRIM"), ("turn-x", "AKAM", "HOLD")])
-        self.assertEqual([r["votes"]["agreement_score_sa"] for r in logged], [0.71, 0.71])
-        self.assertEqual([r["votes"]["agreement_score_basis"] for r in logged], ["estimate", "estimate"])
+                patch("fetch_stocks.get_global_state_snapshot", return_value=snap):
+            n_scored = web_server._log_chat_recommendations(
+                reply,
+                "turn-x",
+                None,
+                raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 0.71, "agreement_score_basis": "estimate"}}),
+            )
+            # Missing S_A must still persist both valid per-ticker recommendations with S_A explicitly absent.
+            n_scoreless = web_server._log_chat_recommendations(reply, "turn-y", None)
+            # Invalid out-of-range S_A must also persist recommendations with S_A absent (never coerced to 0.0).
+            n_invalid_sa = web_server._log_chat_recommendations(
+                reply,
+                "turn-z",
+                None,
+                raw_payload_json=json.dumps({"risk_metrics": {"agreement_score_sa": 1.9}}),
+            )
+        self.assertEqual((n_scored, n_scoreless, n_invalid_sa), (2, 2, 2))
+        self.assertEqual(
+            [(r["session_id"], r["ticker"], r["action_proposed"]) for r in logged],
+            [
+                ("turn-x", "UMAC", "TRIM"), ("turn-x", "AKAM", "HOLD"),
+                ("turn-y", "UMAC", "TRIM"), ("turn-y", "AKAM", "HOLD"),
+                ("turn-z", "UMAC", "TRIM"), ("turn-z", "AKAM", "HOLD"),
+            ],
+        )
+        # Turn-x has valid S_A + basis
+        self.assertEqual([r["votes"]["agreement_score_sa"] for r in logged[:2]], [0.71, 0.71])
+        self.assertEqual([r["votes"]["agreement_score_basis"] for r in logged[:2]], ["estimate", "estimate"])
+        self.assertEqual([r["votes"]["agreement_score_status"] for r in logged[:2]], ["AVAILABLE", "AVAILABLE"])
+        # Turn-y (missing S_A) and Turn-z (invalid S_A) omit agreement_score_sa (never 0.0) and mark UNAVAILABLE
+        for row in logged[2:]:
+            self.assertNotIn("agreement_score_sa", row["votes"])
+            self.assertEqual(row["votes"]["agreement_score_status"], "UNAVAILABLE")
 
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
         hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0, 12.1], end="2026-11-10")
@@ -1141,6 +1231,226 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(logged[0]["votes"]["regime"], "BEAR_VOLATILE")
         self.assertEqual(logged[0]["votes"]["vix_at_eval"], 24.8)
         self.assertNotIn("regime", logged[1]["votes"])
+
+    def test_contemporaneous_market_evidence_snapshot_validation_coverage_and_isolation(self):
+        from decision_backtester import (
+            MAX_MARKET_EVIDENCE_BYTES,
+            build_market_evidence_snapshot,
+            validate_market_evidence_snapshot,
+        )
+
+        decision_snapshot = {
+            "status": "OPEN",
+            # Protected financial state deliberately injected into live_state to verify it is NEVER copied!
+            "local_storage_state": {
+                "mutable_state": {
+                    "unallocated_cash_eur": 12345.67,
+                    "portfolio_snapshot": [{"ticker": "UMAC", "shares": 999, "wac": 4.21}],
+                }
+            },
+            "tickers": [
+                {
+                    "ticker": "UMAC",
+                    "price": 10.25,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "price_source": "ALPACA",
+                    "observation_time": "2026-11-02T15:30:00Z",
+                    "rvol": 2.4,
+                    "vwap": 10.10,
+                    "distance_from_vwap": 1.48,
+                    "net_gex_total": -12.5,
+                    "dealer_posture": "SHORT_GAMMA",
+                    "gamma_flip_price": 9.80,
+                    "rsi": 64.2,
+                    "atr_percent": 5.1,
+                    "session_change_pct": 3.2,
+                    "gap_percent": 0.9,
+                    "trend": "UPTREND",
+                    "signal": "BREAKOUT",
+                    "score": 82,
+                },
+                {
+                    "ticker": "SPY",
+                    "price": 580.50,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:10Z",
+                },
+                {
+                    "ticker": "^VIX",
+                    "price": 19.4,
+                    "price_validity": "VALID",
+                    "freshness": "DELAYED",
+                    "observation_time": "2026-11-02T15:25:00Z",
+                },
+                {
+                    "ticker": "^VVIX",
+                    "price": 96.2,
+                    "price_validity": "VALID",
+                    "freshness": "DELAYED",
+                    "observation_time": "2026-11-02T15:25:00Z",
+                },
+            ],
+        }
+        analytics_ctx = {
+            "regime": {
+                "volatility_state": "BULL_VOLATILE",
+                "volatility_regime": "ELEVATED",
+                "vix": 19.4,
+                "vvix": 96.2,
+            },
+            "positions": [{"ticker": "UMAC", "shares": 999, "wac": 4.21}],
+            "cash_reconciliation": {"unallocated_cash_eur": 12345.67},
+        }
+        # Mutated later snapshot must NOT contaminate evidence when decision_snapshot is supplied!
+        later_live_snapshot = {
+            "status": "CLOSED",
+            "tickers": [{
+                "ticker": "UMAC",
+                "price": 99.99,
+                "price_validity": "VALID",
+                "freshness": "CURRENT",
+                "observation_time": "2026-12-25T20:00:00Z",
+            }],
+        }
+
+        logged = []
+        fake_svc = type("S", (), {"append_decision_log": lambda self, row: logged.append(row)})()
+        reply = "### 🎯 Actionable Recommendations\n- [BUY] UMAC — Add on breakout above $10.20."
+        capture_stats = {}
+        with patch.object(web_server, "get_persistence_service", return_value=fake_svc), \
+                patch("fetch_stocks.get_global_state_snapshot", return_value=later_live_snapshot):
+            n = web_server._log_chat_recommendations(
+                reply,
+                "turn-ev-1",
+                {"UMAC"},
+                precomputed_analytics=analytics_ctx,
+                live_state=decision_snapshot,
+                snapshot_fingerprint="abcdef0123456789",
+                capture_stats=capture_stats,
+            )
+        self.assertEqual(n, 1)
+        self.assertEqual(capture_stats["parsed_count"], 1)
+        self.assertEqual(capture_stats["logged_count"], 1)
+        self.assertFalse(capture_stats["agreement_score_available"])
+
+        ev = logged[0]["votes"]["market_evidence"]
+        validated_ev = validate_market_evidence_snapshot(ev)
+        self.assertEqual(validated_ev["coverage_status"], "COMPLETE")
+        self.assertEqual(validated_ev["missing_components"], [])
+        self.assertEqual(validated_ev["session_id"], "turn-ev-1")
+        self.assertEqual(validated_ev["snapshot_fingerprint"], "abcdef0123456789")
+        self.assertIn("bucketed", validated_ev["snapshot_fingerprint_scope"])
+        self.assertEqual(validated_ev["market_status"], "OPEN")
+        # Contemporaneous price ($10.25) recorded, NOT mutated later price ($99.99).
+        self.assertAlmostEqual(validated_ev["ticker_observation"]["spot"], 10.25, places=2)
+        self.assertEqual(validated_ev["ticker_observation"]["observation_time_utc"], "2026-11-02T15:30:00+00:00")
+        self.assertAlmostEqual(validated_ev["ticker_observation"]["telemetry"]["rvol"], 2.4, places=2)
+        self.assertAlmostEqual(validated_ev["ticker_observation"]["telemetry"]["vwap"], 10.10, places=2)
+        self.assertAlmostEqual(validated_ev["ticker_observation"]["telemetry"]["net_gex_total"], -12.5, places=2)
+        self.assertEqual(validated_ev["ticker_observation"]["telemetry"]["dealer_posture"], "SHORT_GAMMA")
+        self.assertAlmostEqual(validated_ev["spy_benchmark"]["spot"], 580.50, places=2)
+        self.assertEqual(validated_ev["spy_benchmark"]["observation_time_utc"], "2026-11-02T15:30:10+00:00")
+        self.assertEqual(validated_ev["macro_context"]["regime"], "BULL_VOLATILE")
+        self.assertAlmostEqual(validated_ev["macro_context"]["vix"]["spot"], 19.4, places=2)
+        self.assertEqual(validated_ev["macro_context"]["vix"]["freshness"], "DELAYED")
+        self.assertEqual(validated_ev["macro_context"]["vix"]["observation_time_utc"], "2026-11-02T15:25:00+00:00")
+        self.assertAlmostEqual(validated_ev["macro_context"]["vvix"]["spot"], 96.2, places=2)
+
+        # Protected financial state must NEVER appear in the evidence blob, and size must stay bounded.
+        serialized = json.dumps(validated_ev, separators=(",", ":"))
+        self.assertLessEqual(len(serialized.encode("utf-8")), MAX_MARKET_EVIDENCE_BYTES)
+        for forbidden in ("12345.67", "999", "4.21", "unallocated_cash_eur", "portfolio_snapshot", "shares", "wac"):
+            self.assertNotIn(forbidden, serialized)
+
+        # Validator explicitly rejects forbidden protected financial keys and naive/missing UTC timestamps.
+        with self.assertRaises(ValueError):
+            validate_market_evidence_snapshot({**validated_ev, "unallocated_cash_eur": 500.0})
+        with self.assertRaises(ValueError):
+            validate_market_evidence_snapshot({**validated_ev, "decision_timestamp_utc": "2026-11-02T15:30:00"})
+
+        # Missing timestamps / unavailable telemetry remain explicitly unavailable (PARTIAL, never invented).
+        partial_ev = build_market_evidence_snapshot(
+            decision_timestamp_utc="2026-11-02T15:31:00Z",
+            session_id="turn-ev-2",
+            ticker="UMAC",
+            action="HOLD",
+            live_state={
+                "status": "OPEN",
+                "tickers": [{"ticker": "UMAC", "price": 10.25}],  # missing validity, freshness, obs_time, telemetry
+            },
+            precomputed_analytics={"regime": {"volatility_state": "BEAR_VOLATILE", "vix": 26.0}},
+        )
+        self.assertEqual(partial_ev["coverage_status"], "PARTIAL")
+        self.assertEqual(partial_ev["ticker_observation"]["price_validity"], "UNAVAILABLE")
+        self.assertEqual(partial_ev["ticker_observation"]["freshness"], "UNAVAILABLE")
+        self.assertIsNone(partial_ev["ticker_observation"]["observation_time_utc"])
+        self.assertIn("observation_time_utc", partial_ev["ticker_observation"]["missing_fields"])
+        self.assertIn("telemetry.vwap", partial_ev["ticker_observation"]["missing_fields"])
+        self.assertEqual(partial_ev["spy_benchmark"]["status"], "UNAVAILABLE")
+        # VIX came only from precomputed_analytics without a ^VIX snapshot row -> provenance stays UNAVAILABLE!
+        self.assertAlmostEqual(partial_ev["macro_context"]["vix"]["spot"], 26.0, places=2)
+        self.assertEqual(partial_ev["macro_context"]["vix"]["freshness"], "UNAVAILABLE")
+        self.assertIsNone(partial_ev["macro_context"]["vix"]["observation_time_utc"])
+
+        # Backtester reports COMPLETE / PARTIAL / UNAVAILABLE (legacy) market evidence coverage cleanly.
+        idx = pd.bdate_range("2026-11-02", periods=8, tz="America/New_York")
+        umac_df = pd.DataFrame({"Close": [10.0, 10.2, 10.4, 10.5, 10.7, 11.0, 11.1, 11.2]}, index=idx)
+        spy_df = pd.DataFrame({"Close": [580.0] * 8}, index=idx)
+        mixed_log = [
+            {
+                "session_id": "t-complete",
+                "ticker": "UMAC",
+                "action_proposed": "BUY",
+                "timestamp": "2026-11-02T15:31:00Z",
+                "price": 10.25,
+                "votes": {"agreement_score_sa": 0.85, "market_evidence": validated_ev},
+            },
+            {
+                "session_id": "t-partial",
+                "ticker": "UMAC",
+                "action_proposed": "HOLD",
+                "timestamp": "2026-11-03T15:31:00Z",
+                "price": 10.20,
+                "votes": {"market_evidence": partial_ev},  # scoreless + partial evidence
+            },
+            {
+                "session_id": "t-legacy",
+                "ticker": "UMAC",
+                "action_proposed": "TRIM",
+                "date": "2026-11-04",
+                "price": 10.40,  # legacy row: no market_evidence, no S_A, no regime
+            },
+        ]
+        bt = backtest_decision_log(mixed_log, history_provider={"UMAC": umac_df, "SPY": spy_df}.get)
+        self.assertEqual(bt["evaluated_count"], 3)
+        cov = bt["evidence_coverage"]
+        self.assertFalse(cov["is_subset_of_logged"])
+        self.assertEqual(cov["logged_missing_sa"], 2)
+        self.assertEqual(cov["agreement_stratification_sample_size"], 1)
+        self.assertEqual(cov["market_context_snapshots"]["evaluated"], {"complete": 1, "partial": 1, "unavailable": 1})
+        by_act = {e["action"]: e for e in bt["entries"]}
+        self.assertEqual(by_act["BUY"]["market_evidence_status"], "COMPLETE")
+        self.assertEqual(by_act["HOLD"]["market_evidence_status"], "PARTIAL")
+        self.assertEqual(by_act["TRIM"]["market_evidence_status"], "UNAVAILABLE")
+        self.assertEqual(by_act["TRIM"]["regime"], "UNKNOWN")
+
+        # Review evidence exposes coverage, consensus-strength semantics, and alert isolation cleanly.
+        fake_rev_svc = type("RevSvc", (), {
+            "get_decision_log": lambda self: mixed_log,
+            "get_trade_lessons": lambda self: [],
+        })()
+        with patch.object(web_server, "get_persistence_service", return_value=fake_rev_svc), \
+                patch.object(web_server, "backtest_decision_log", return_value=bt), \
+                patch.object(web_server, "backtest_alert_log", return_value={"total_logged": 0, "evaluated_count": 0, "entries": []}):
+            rev_ev = web_server._build_review_evidence(limit=25)
+        self.assertEqual(rev_ev["data_quality"]["agreement_score_interpretation"], "consensus_strength_not_probability_of_success")
+        self.assertEqual(rev_ev["data_quality"]["agreement_stratification_sample_size"], 1)
+        self.assertEqual(rev_ev["data_quality"]["logged_missing_sa"], 2)
+        self.assertEqual(rev_ev["data_quality"]["market_context_snapshots"]["evaluated"], {"complete": 1, "partial": 1, "unavailable": 1})
+        self.assertNotIn("agreement_score_calibration", rev_ev["backtest_summary"])
+        self.assertIn("agreement_score_outcome_stratification", rev_ev["backtest_summary"])
 
 
 if __name__ == "__main__":

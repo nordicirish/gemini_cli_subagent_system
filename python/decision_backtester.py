@@ -50,10 +50,42 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "benchmark_alignment": "logged_spot_pair_when_provenance_verified_else_close_to_close_exact_dates",
     "spot_pair_provenance_policy": "both_valid_and_current_or_delayed_with_aware_observation_times",
     "max_spot_pair_skew_seconds": MAX_SPOT_PAIR_SKEW_SECONDS,
-    "realized_return_basis": "entry_price_to_5d_close_gross_with_nordea_pct_friction_net_estimate",
+    "realized_return_basis": "hypothetical_entry_to_5d_close_gross_with_nordea_pct_friction_net_estimate",
+    "return_basis_disclaimer": "hypothetical_5d_forward_returns_not_realized_portfolio_pnl_or_broker_execution",
     "price_adjustment_policy": "adjusted_total_return_with_logged_spot_normalization_and_mismatch_guard",
     "directional_excursion_policy": "defensive_actions_invert_mfe_mae_so_upside_is_adverse",
+    "recommendation_scoring_scope": "all_valid_non_alert_council_recommendations_regardless_of_sa",
+    "agreement_score_interpretation": "consensus_strength_not_probability_of_success",
 }
+MARKET_EVIDENCE_SCHEMA_VERSION = "1.0"
+MAX_MARKET_EVIDENCE_BYTES = 4096
+SNAPSHOT_FINGERPRINT_SCOPE = "market_status_plus_0.5pct_bucketed_ticker_prices_and_ssot_digest"
+_FORBIDDEN_EVIDENCE_KEYS = frozenset({
+    "portfolio",
+    "portfolio_snapshot",
+    "ssot",
+    "unallocated_cash_eur",
+    "cash",
+    "cash_balance",
+    "shares",
+    "wac",
+    "avg_cost",
+    "holdings",
+    "positions",
+    "equity_eur",
+    "net_worth",
+    "buying_power",
+    "account",
+    "orders",
+    "execution_payload",
+    "data_packet",
+    "trade_lessons",
+    "exchange_rate",
+    "api_key",
+    "token",
+    "secret",
+    "password",
+})
 _PRICE_BASIS_MISMATCH_UPPER_RATIO = 1.45
 _PRICE_BASIS_MISMATCH_LOWER_RATIO = 0.68
 _WILSON_Z_95 = 1.959963984540054
@@ -481,12 +513,366 @@ def _entry_timestamp(entry: Dict[str, Any]) -> Any:
     return entry.get("date") or entry.get("timestamp") or entry.get("timestamp_utc")
 
 
-def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
+def _entry_agreement_score_with_status(entry: Dict[str, Any]) -> Tuple[Optional[float], str]:
+    """Return `(valid_sa_or_None, status)` where status is `VALID`, `INVALID`, or `MISSING`.
+
+    Rejects out-of-range, non-finite, boolean, and malformed values as `INVALID` with `None`
+    so missing or invalid S_A never coerces to 0.0 or a default.
+    """
+    saw_invalid = False
     for source in (entry.get("scrutiny_audit"), entry, entry.get("votes")):
-        score = _safe_float(source.get("agreement_score_sa")) if isinstance(source, dict) else None
-        if score is not None:
-            return score
+        if not isinstance(source, dict) or "agreement_score_sa" not in source:
+            continue
+        raw = source.get("agreement_score_sa")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            continue
+        valid = _valid_sa(raw)
+        if valid is not None:
+            return valid, "VALID"
+        saw_invalid = True
+    return None, ("INVALID" if saw_invalid else "MISSING")
+
+
+def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
+    score, _ = _entry_agreement_score_with_status(entry)
+    return score
+
+
+def _canonical_utc_iso(raw: Any) -> Optional[str]:
+    dt = _parse_strict_aware_utc(raw)
+    return dt.isoformat() if dt is not None else None
+
+
+def _contains_forbidden_evidence_key(node: Any, depth: int = 0) -> Optional[str]:
+    if depth > 8:
+        return "max_depth_exceeded"
+    if isinstance(node, dict):
+        for k, v in node.items():
+            kl = str(k or "").strip().lower()
+            if kl in _FORBIDDEN_EVIDENCE_KEYS:
+                return kl
+            nested = _contains_forbidden_evidence_key(v, depth + 1)
+            if nested is not None:
+                return nested
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            nested = _contains_forbidden_evidence_key(item, depth + 1)
+            if nested is not None:
+                return nested
     return None
+
+
+def _extract_market_obs_block(row: Optional[Dict[str, Any]], *, include_source: bool = False) -> Dict[str, Any]:
+    """Extract spot and exact provenance from a contemporaneous snapshot row without inventing fields."""
+    if not isinstance(row, dict):
+        out: Dict[str, Any] = {
+            "status": "UNAVAILABLE",
+            "spot": None,
+            "price_validity": "UNAVAILABLE",
+            "freshness": "UNAVAILABLE",
+            "observation_time_utc": None,
+        }
+        if include_source:
+            out["price_source"] = None
+        return out
+
+    raw_spot = _safe_float(row.get("price"))
+    spot = round(raw_spot, 6) if (raw_spot is not None and raw_spot > 0.0) else None
+    validity = str(row.get("price_validity") or "").strip().upper() or "UNAVAILABLE"
+    freshness = str(row.get("freshness") or "").strip().upper() or "UNAVAILABLE"
+    obs_utc = _canonical_utc_iso(row.get("observation_time"))
+
+    if spot is not None and validity == _VALID_PRICE_VALIDITY and freshness in _ACTIONABLE_FRESHNESS and obs_utc is not None:
+        status = "AVAILABLE"
+    elif spot is not None or validity != "UNAVAILABLE" or freshness != "UNAVAILABLE" or obs_utc is not None:
+        status = "PARTIAL"
+    else:
+        status = "UNAVAILABLE"
+
+    out = {
+        "status": status,
+        "spot": spot,
+        "price_validity": validity,
+        "freshness": freshness,
+        "observation_time_utc": obs_utc,
+    }
+    if include_source:
+        src = str(row.get("price_source") or "").strip()[:48]
+        out["price_source"] = src or None
+    return out
+
+
+def validate_market_evidence_snapshot(evidence: Any) -> Dict[str, Any]:
+    """Validate a bounded, market-only contemporaneous evidence snapshot; raises ValueError on violation."""
+    if not isinstance(evidence, dict):
+        raise ValueError("market_evidence must be a dictionary.")
+    if evidence.get("schema_version") != MARKET_EVIDENCE_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported market_evidence schema_version: {evidence.get('schema_version')!r}")
+    if _canonical_utc_iso(evidence.get("decision_timestamp_utc")) is None:
+        raise ValueError("market_evidence.decision_timestamp_utc must be a strict aware UTC ISO-8601 string.")
+    if not str(evidence.get("ticker") or "").strip():
+        raise ValueError("market_evidence.ticker must be non-empty.")
+    if not str(evidence.get("action") or "").strip():
+        raise ValueError("market_evidence.action must be non-empty.")
+    cov = evidence.get("coverage_status")
+    if cov not in {"COMPLETE", "PARTIAL", "UNAVAILABLE"}:
+        raise ValueError(f"Invalid market_evidence.coverage_status: {cov!r}")
+    for req_section in ("ticker_observation", "spy_benchmark", "macro_context"):
+        if not isinstance(evidence.get(req_section), dict):
+            raise ValueError(f"market_evidence.{req_section} must be a dictionary.")
+    bad_key = _contains_forbidden_evidence_key(evidence)
+    if bad_key is not None:
+        raise ValueError(f"Forbidden protected financial key in market_evidence: {bad_key!r}")
+    encoded = json.dumps(evidence, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if len(encoded) > MAX_MARKET_EVIDENCE_BYTES:
+        raise ValueError(
+            f"market_evidence serialized size {len(encoded)} exceeds bound {MAX_MARKET_EVIDENCE_BYTES} bytes."
+        )
+    return evidence
+
+
+def build_market_evidence_snapshot(
+    *,
+    decision_timestamp_utc: str,
+    session_id: str,
+    ticker: str,
+    action: str,
+    live_state: Optional[Dict[str, Any]] = None,
+    precomputed_analytics: Optional[Dict[str, Any]] = None,
+    snapshot_fingerprint: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build a bounded, validated, market-only contemporaneous evidence snapshot for a logged recommendation.
+
+    Records ONLY values present in the supplied decision-time `live_state` / `precomputed_analytics`:
+    - Never fetches external market data or substitutes wall-clock timestamps for observation times.
+    - Never copies portfolio balances, holdings, shares, cash, WAC, SSOT, or complete DATA_PACKET.
+    - Explicitly marks absent provenance, telemetry, or macro items as unavailable.
+    """
+    ts_utc = _canonical_utc_iso(decision_timestamp_utc)
+    if ts_utc is None:
+        raise ValueError("decision_timestamp_utc must be a strict aware UTC ISO-8601 timestamp.")
+
+    sym = str(ticker or "").strip().upper()[:16]
+    act = str(action or "").strip().upper()[:24]
+    sid = str(session_id or "").strip()[:128] or "UNAVAILABLE"
+    fp_clean = str(snapshot_fingerprint or "").strip()[:64] or None
+    fp_scope = SNAPSHOT_FINGERPRINT_SCOPE if fp_clean else "UNAVAILABLE"
+
+    state_dict = dict(live_state) if isinstance(live_state, dict) else {}
+    raw_status = str(state_dict.get("status") or "").strip().upper()
+    if not raw_status and isinstance(precomputed_analytics, dict):
+        reg_m = precomputed_analytics.get("regime")
+        if isinstance(reg_m, dict):
+            raw_status = str(reg_m.get("market_status") or "").strip().upper()
+    market_status = raw_status if (raw_status and raw_status != "UNKNOWN") else "UNAVAILABLE"
+
+    by_sym: Dict[str, Dict[str, Any]] = {}
+    raw_tickers = state_dict.get("tickers")
+    if isinstance(raw_tickers, list):
+        for t in raw_tickers:
+            if isinstance(t, dict) and t.get("ticker"):
+                t_sym = str(t["ticker"]).strip().upper()
+                if t_sym:
+                    by_sym[t_sym] = t
+
+    ticker_row = by_sym.get(sym)
+    spy_row = by_sym.get(BENCHMARK_TICKER)
+    vix_row = by_sym.get("^VIX")
+    vvix_row = by_sym.get("^VVIX")
+
+    # 1. Recommendation ticker spot + market-only telemetry (existing table fields only)
+    ticker_obs = _extract_market_obs_block(ticker_row, include_source=True)
+    telemetry: Dict[str, Any] = {}
+    ticker_missing: List[str] = []
+
+    if ticker_obs["spot"] is None:
+        ticker_missing.append("spot")
+    if ticker_obs["price_validity"] == "UNAVAILABLE":
+        ticker_missing.append("price_validity")
+    if ticker_obs["freshness"] == "UNAVAILABLE":
+        ticker_missing.append("freshness")
+    if ticker_obs["observation_time_utc"] is None:
+        ticker_missing.append("observation_time_utc")
+
+    t_dict = ticker_row if isinstance(ticker_row, dict) else {}
+    t_actionable = (
+        ticker_obs["spot"] is not None
+        and ticker_obs["price_validity"] == _VALID_PRICE_VALIDITY
+        and ticker_obs["freshness"] in _ACTIONABLE_FRESHNESS
+    )
+
+    def _pos_float(key: str, digits: int = 4) -> Optional[float]:
+        v = _safe_float(t_dict.get(key))
+        return round(v, digits) if (v is not None and v > 0.0) else None
+
+    def _any_float(key: str, digits: int = 4) -> Optional[float]:
+        if key not in t_dict or t_dict.get(key) is None:
+            return None
+        v = _safe_float(t_dict.get(key))
+        return round(v, digits) if v is not None else None
+
+    rvol_val = _pos_float("rvol", 3)
+    vwap_val = _pos_float("vwap", 4)
+    dist_vwap = _any_float("distance_from_vwap", 3) if vwap_val is not None else None
+    gex_val = _any_float("net_gex_total", 4) if (t_actionable or ("net_gex_total" in t_dict and _any_float("net_gex_total", 4) not in (None, 0.0))) else None
+    posture_raw = str(t_dict.get("dealer_posture") or "").strip().upper()[:32]
+    dealer_posture = posture_raw if (posture_raw and (t_actionable or posture_raw != "NEUTRAL")) else None
+    gamma_flip = _pos_float("gamma_flip_price", 4)
+    rsi_raw = _safe_float(t_dict.get("rsi"))
+    rsi_val = round(rsi_raw, 2) if (rsi_raw is not None and 0.0 < rsi_raw <= 100.0) else None
+    atr_pct = _pos_float("atr_percent", 3)
+    sess_chg = _any_float("session_change_pct", 3) if t_actionable or ("session_change_pct" in t_dict and t_dict.get("session_change_pct") is not None) else None
+    gap_pct = _any_float("gap_percent", 3) if "gap_percent" in t_dict and t_dict.get("gap_percent") is not None else None
+    trend_val = str(t_dict.get("trend") or "").strip()[:32] or None
+    signal_val = str(t_dict.get("signal") or "").strip()[:48] or None
+    raw_score = t_dict.get("score")
+    score_val = int(raw_score) if (isinstance(raw_score, int) and not isinstance(raw_score, bool) and t_actionable) else None
+
+    telemetry = {
+        "rvol": rvol_val,
+        "vwap": vwap_val,
+        "distance_from_vwap": dist_vwap,
+        "net_gex_total": gex_val,
+        "dealer_posture": dealer_posture,
+        "gamma_flip_price": gamma_flip,
+        "rsi": rsi_val,
+        "atr_percent": atr_pct,
+        "session_change_pct": sess_chg,
+        "gap_percent": gap_pct,
+        "trend": trend_val,
+        "signal": signal_val,
+        "score": score_val,
+    }
+    for key in ("rvol", "vwap", "net_gex_total", "dealer_posture", "rsi", "atr_percent"):
+        if telemetry.get(key) is None:
+            ticker_missing.append(f"telemetry.{key}")
+
+    ticker_obs["telemetry"] = telemetry
+    ticker_obs["missing_fields"] = ticker_missing
+
+    # 2. SPY benchmark spot & provenance
+    spy_obs = _extract_market_obs_block(spy_row, include_source=False)
+
+    # 3. Contemporaneous macro context (regime + VIX/VVIX with actual freshness & observation times)
+    reg_block = precomputed_analytics.get("regime") if isinstance(precomputed_analytics, dict) else None
+    reg_dict = reg_block if isinstance(reg_block, dict) else {}
+
+    vix_obs = _extract_market_obs_block(vix_row, include_source=False)
+    vvix_obs = _extract_market_obs_block(vvix_row, include_source=False)
+
+    # If ^VIX/^VVIX row was not in live_state.tickers, allow precomputed value ONLY with explicit UNAVAILABLE provenance.
+    if vix_obs["spot"] is None:
+        reg_vix = _safe_float(reg_dict.get("vix"))
+        if reg_vix is not None and reg_vix > 0.0:
+            vix_obs["spot"] = round(reg_vix, 2)
+            vix_obs["status"] = "PARTIAL"
+    if vvix_obs["spot"] is None:
+        reg_vvix = _safe_float(reg_dict.get("vvix"))
+        if reg_vvix is not None and reg_vvix > 0.0:
+            vvix_obs["spot"] = round(reg_vvix, 2)
+            vvix_obs["status"] = "PARTIAL"
+
+    valid_regimes = {"BULL_QUIET", "BULL_VOLATILE", "BEAR_QUIET", "BEAR_VOLATILE", "NEUTRAL"}
+    raw_vol_state = str(reg_dict.get("volatility_state") or "").strip().upper()
+    if raw_vol_state not in valid_regimes:
+        regime_val = "UNAVAILABLE"
+    elif raw_vol_state == "NEUTRAL" and vix_obs["spot"] is None and spy_obs["status"] != "AVAILABLE":
+        regime_val = "UNAVAILABLE"
+    else:
+        regime_val = raw_vol_state
+
+    raw_vol_reg = str(reg_dict.get("volatility_regime") or "").strip().upper()[:32]
+    vol_regime_val = raw_vol_reg if (raw_vol_reg and regime_val != "UNAVAILABLE") else "UNAVAILABLE"
+
+    macro_missing: List[str] = []
+    if regime_val == "UNAVAILABLE":
+        macro_missing.append("regime")
+    if vix_obs["spot"] is None:
+        macro_missing.append("vix")
+    elif vix_obs["observation_time_utc"] is None or vix_obs["freshness"] == "UNAVAILABLE":
+        macro_missing.append("vix_provenance")
+    if vvix_obs["spot"] is None:
+        macro_missing.append("vvix")
+    elif vvix_obs["observation_time_utc"] is None or vvix_obs["freshness"] == "UNAVAILABLE":
+        macro_missing.append("vvix_provenance")
+
+    if regime_val != "UNAVAILABLE" and vix_obs["status"] == "AVAILABLE":
+        macro_status = "AVAILABLE" if vvix_obs["status"] == "AVAILABLE" else "PARTIAL"
+    elif regime_val != "UNAVAILABLE" or vix_obs["spot"] is not None or vvix_obs["spot"] is not None:
+        macro_status = "PARTIAL"
+    else:
+        macro_status = "UNAVAILABLE"
+
+    macro_context = {
+        "status": macro_status,
+        "regime": regime_val,
+        "volatility_regime": vol_regime_val,
+        "vix": vix_obs,
+        "vvix": vvix_obs,
+        "missing_fields": macro_missing,
+    }
+
+    # 4. Overall coverage classification (COMPLETE / PARTIAL / UNAVAILABLE)
+    missing_components: List[str] = []
+    core_telemetry_present = all(telemetry.get(k) is not None for k in ("rvol", "vwap", "net_gex_total"))
+    if ticker_obs["status"] != "AVAILABLE":
+        missing_components.append("ticker_observation")
+    if not core_telemetry_present:
+        for k in ("rvol", "vwap", "net_gex_total"):
+            if telemetry.get(k) is None:
+                missing_components.append(f"ticker_telemetry:{k}")
+    if spy_obs["status"] != "AVAILABLE":
+        missing_components.append("spy_benchmark")
+    if regime_val == "UNAVAILABLE":
+        missing_components.append("regime")
+    if vix_obs["status"] != "AVAILABLE":
+        missing_components.append("vix")
+
+    has_any_evidence = (
+        ticker_obs["status"] != "UNAVAILABLE"
+        or any(v is not None for v in telemetry.values())
+        or spy_obs["status"] != "UNAVAILABLE"
+        or macro_status != "UNAVAILABLE"
+    )
+    if not has_any_evidence:
+        coverage_status = "UNAVAILABLE"
+    elif not missing_components:
+        coverage_status = "COMPLETE"
+    else:
+        coverage_status = "PARTIAL"
+
+    evidence = {
+        "schema_version": MARKET_EVIDENCE_SCHEMA_VERSION,
+        "decision_timestamp_utc": ts_utc,
+        "session_id": sid,
+        "snapshot_fingerprint": fp_clean,
+        "snapshot_fingerprint_scope": fp_scope,
+        "ticker": sym,
+        "action": act,
+        "market_status": market_status,
+        "ticker_observation": ticker_obs,
+        "spy_benchmark": spy_obs,
+        "macro_context": macro_context,
+        "coverage_status": coverage_status,
+        "missing_components": missing_components,
+    }
+    return validate_market_evidence_snapshot(evidence)
+
+
+def classify_market_evidence_coverage(entry: Dict[str, Any], votes: Optional[Dict[str, Any]] = None) -> str:
+    """Return `COMPLETE`, `PARTIAL`, or `UNAVAILABLE` for a decision_log row (legacy-safe)."""
+    raw = None
+    if isinstance(votes, dict) and "market_evidence" in votes:
+        raw = votes.get("market_evidence")
+    elif isinstance(entry, dict) and "market_evidence" in entry:
+        raw = entry.get("market_evidence")
+    if not isinstance(raw, dict):
+        return "UNAVAILABLE"
+    try:
+        validated = validate_market_evidence_snapshot(raw)
+        return str(validated.get("coverage_status") or "UNAVAILABLE")
+    except ValueError:
+        return "UNAVAILABLE"
 
 
 def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
@@ -800,10 +1186,16 @@ def _return_distribution_summary(evaluated: List[Dict[str, Any]]) -> Dict[str, O
 def _extract_entry_regime(item: Dict[str, Any], votes: Dict[str, Any]) -> str:
     """Return contemporaneous decision-time regime if logged, otherwise explicit UNKNOWN."""
     raw = votes.get("regime") if isinstance(votes, dict) and votes.get("regime") else item.get("regime")
+    if not raw and isinstance(votes, dict):
+        ev = votes.get("market_evidence")
+        if isinstance(ev, dict) and isinstance(ev.get("macro_context"), dict):
+            ev_reg = ev["macro_context"].get("regime")
+            if isinstance(ev_reg, str) and ev_reg.strip().upper() not in ("", "UNAVAILABLE", "UNKNOWN"):
+                raw = ev_reg
     if not isinstance(raw, str):
         return "UNKNOWN"
     cleaned = raw.strip().upper()
-    return cleaned if cleaned else "UNKNOWN"
+    return cleaned if (cleaned and cleaned != "UNAVAILABLE") else "UNKNOWN"
 
 
 def _agreement_score_bucket(sa: Optional[float]) -> Optional[str]:
@@ -846,34 +1238,43 @@ def _parse_strict_aware_utc(raw: Any) -> Optional[datetime]:
 
 def _extract_spot_provenance(item: Dict[str, Any], votes: Dict[str, Any]) -> Dict[str, Any]:
     """Extract stock and SPY observation provenance fields without substituting wall-clock timestamps."""
+    ev = votes.get("market_evidence") if isinstance(votes, dict) and isinstance(votes.get("market_evidence"), dict) else {}
+    ev_tk = ev.get("ticker_observation") if isinstance(ev.get("ticker_observation"), dict) else {}
+    ev_spy = ev.get("spy_benchmark") if isinstance(ev.get("spy_benchmark"), dict) else {}
     return {
-        "price_validity": votes.get("price_validity") if "price_validity" in votes else item.get("price_validity"),
+        "price_validity": (
+            votes.get("price_validity")
+            if "price_validity" in votes
+            else (item.get("price_validity") or ev_tk.get("price_validity"))
+        ),
         "price_freshness": (
             votes.get("price_freshness")
             if "price_freshness" in votes
-            else (item.get("price_freshness") or votes.get("freshness") or item.get("freshness"))
+            else (item.get("price_freshness") or votes.get("freshness") or item.get("freshness") or ev_tk.get("freshness"))
         ),
         "price_observed_at": (
             votes.get("price_observed_at_utc")
             or item.get("price_observed_at_utc")
             or votes.get("observation_time")
             or item.get("observation_time")
+            or ev_tk.get("observation_time_utc")
         ),
         "spy_price_validity": (
             votes.get("spy_price_validity")
             if "spy_price_validity" in votes
-            else item.get("spy_price_validity")
+            else (item.get("spy_price_validity") or ev_spy.get("price_validity"))
         ),
         "spy_freshness": (
             votes.get("spy_freshness")
             if "spy_freshness" in votes
-            else item.get("spy_freshness")
+            else (item.get("spy_freshness") or ev_spy.get("freshness"))
         ),
         "spy_observed_at": (
             votes.get("spy_observed_at_utc")
             or item.get("spy_observed_at_utc")
             or votes.get("benchmark_observed_at_utc")
             or item.get("benchmark_observed_at_utc")
+            or ev_spy.get("observation_time_utc")
         ),
     }
 
@@ -1120,11 +1521,14 @@ def _sort_key_utc(raw_date: Any) -> datetime:
 
 
 def scored_decisions(decision_log: Any) -> Tuple[List[Dict[str, Any]], int, int, List[Dict[str, Any]]]:
-    """Decisions that count for scoring, oldest first: (entries, total_logged, duplicates_removed, conflicts)."""
+    """Council recommendations eligible for scoring, oldest first: (entries, total_logged, duplicates_removed, conflicts).
+
+    Includes ALL valid non-alert per-ticker Council recommendations regardless of whether an
+    agreement score (S_A) is present. Alert Sentinel rows are explicitly excluded and remain
+    isolated in `backtest_alert_log()`.
+    """
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
-    # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
-    # deduping, so they cannot replace a scored row for the same ticker and day.
-    entries = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
+    entries = [e for e in _flatten_decision_entries(raw_list) if not _is_alert_decision_entry(e)]
     # Adapters differ in order (SQLite lists newest-first); sort oldest-first by UTC instant.
     entries.sort(key=lambda e: _sort_key_utc(_entry_timestamp(e)))
     # Amendment A-1: drop repeats and simultaneous HOLD/TRIM conflicts, so repeats do not inflate the sample.
@@ -1145,15 +1549,44 @@ def backtest_decision_log(
     friction_pct: Optional[float] = None,
     notional_eur: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Evaluates decision_log entries against forward historical OHLCV bars.
+    """Evaluates Council decision_log recommendations against forward historical OHLCV bars.
 
+    Scores all valid non-alert Council recommendations independently of `agreement_score_sa`
+    (S_A is optional metadata used solely for consensus-strength stratification).
     ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
     exact-date observations for those sessions, are not complete.
     """
     friction_model = _resolve_friction_model(friction_pct, notional_eur=notional_eur)
     default_notional_dec = _parse_positive_decimal(notional_eur) if notional_eur is not None else None
     rt_friction = float(friction_model["us_round_trip_pct"])
-    entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(decision_log)
+
+    raw_list = list(decision_log) if isinstance(decision_log, list) else []
+    session_level_rows_ignored = sum(
+        1 for item in raw_list
+        if isinstance(item, dict)
+        and not item.get("decisions")
+        and str(item.get("ticker") or "").strip().upper() in _NON_TICKER_LABELS
+    )
+    all_flattened = _flatten_decision_entries(raw_list)
+    alert_rows_isolated = sum(1 for e in all_flattened if _is_alert_decision_entry(e))
+    council_logged_entries = [e for e in all_flattened if not _is_alert_decision_entry(e)]
+
+    logged_with_valid_sa = 0
+    logged_missing_sa = 0
+    logged_invalid_sa = 0
+    logged_evidence_counts = {"complete": 0, "partial": 0, "unavailable": 0}
+    for e in council_logged_entries:
+        _, sa_st = _entry_agreement_score_with_status(e)
+        if sa_st == "VALID":
+            logged_with_valid_sa += 1
+        elif sa_st == "INVALID":
+            logged_invalid_sa += 1
+        else:
+            logged_missing_sa += 1
+        ev_st = classify_market_evidence_coverage(e, e.get("votes") if isinstance(e.get("votes"), dict) else None)
+        logged_evidence_counts[ev_st.lower()] += 1
+
+    entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(raw_list)
     provider = history_provider or _default_history_provider
 
     bars_by_symbol: Dict[str, Optional[Tuple[Any, List[date]]]] = {}
@@ -1170,6 +1603,10 @@ def backtest_decision_log(
         b: {"count": 0, "hits": 0, "sum_dir_vs_spy_pct": 0.0, "sum_net_dir_pct": 0.0}
         for b in ("<0.60", "0.60-0.79", ">=0.80")
     }
+    evaluated_with_valid_sa = 0
+    evaluated_missing_sa = 0
+    evaluated_invalid_sa = 0
+    evaluated_evidence_counts = {"complete": 0, "partial": 0, "unavailable": 0}
     pending = 0
     pending_incomplete_window = 0
     pending_missing_benchmark = 0
@@ -1255,13 +1692,26 @@ def backtest_decision_log(
             continue
 
         regime = _extract_entry_regime(item, votes)
-        sa_score = round(_entry_agreement_score(item), 4)
+        raw_sa, sa_status = _entry_agreement_score_with_status(item)
+        sa_score = round(raw_sa, 4) if raw_sa is not None else None
+        ev_status = classify_market_evidence_coverage(item, votes)
+        evaluated_evidence_counts[ev_status.lower()] += 1
+
+        if sa_status == "VALID":
+            evaluated_with_valid_sa += 1
+        elif sa_status == "INVALID":
+            evaluated_invalid_sa += 1
+        else:
+            evaluated_missing_sa += 1
+
         row_res = {
             "date": target_dt.date().isoformat() if target_dt is not None else str(item.get("date") or ""),
             "ticker": ticker,
             "action": action,
             "regime": regime,
             "agreement_score_sa": sa_score,
+            "agreement_score_status": sa_status,
+            "market_evidence_status": ev_status,
             **metrics,
         }
         evaluated.append(row_res)
@@ -1344,15 +1794,26 @@ def backtest_decision_log(
         }
         for reg, b in by_regime.items()
     }
-    agreement_calibration = {
-        bk: {
-            "count": b["count"],
-            "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1) if b["count"] else None,
-            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
-            "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2) if b["count"] else None,
-            "avg_net_directional_ret_5d_pct": round(b["sum_net_dir_pct"] / b["count"], 2) if b["count"] else None,
-        }
-        for bk, b in sa_buckets.items()
+    agreement_outcome_stratification = {
+        "metric_meaning": "consensus_strength_not_probability_of_success",
+        "interpretation_note": (
+            "S_A measures inter-agent Council consensus strength (0..1), NOT a calibrated probability "
+            "of success. Recommendations without a valid S_A remain scored in overall metrics and "
+            "are excluded only from this consensus-strength stratification."
+        ),
+        "stratified_count": evaluated_with_valid_sa,
+        "excluded_missing_sa_count": evaluated_missing_sa,
+        "excluded_invalid_sa_count": evaluated_invalid_sa,
+        "buckets": {
+            bk: {
+                "count": b["count"],
+                "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1) if b["count"] else None,
+                "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+                "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2) if b["count"] else None,
+                "avg_net_directional_ret_5d_pct": round(b["sum_net_dir_pct"] / b["count"], 2) if b["count"] else None,
+            }
+            for bk, b in sa_buckets.items()
+        },
     }
 
     conflicting_rows_excluded = sum(int(c.get("row_count") or 0) for c in conflicting_sessions)
@@ -1365,12 +1826,24 @@ def backtest_decision_log(
         + excluded_price_basis_mismatch
     )
     reconciliation = {
+        "total_raw_log_rows": len(raw_list),
+        "session_level_rows_ignored": session_level_rows_ignored,
+        "alert_rows_isolated": alert_rows_isolated,
+        "total_parsed_recommendations": total_logged,
         "total_logged": total_logged,
+        "logged_with_valid_sa": logged_with_valid_sa,
+        "logged_missing_sa": logged_missing_sa,
+        "logged_invalid_sa": logged_invalid_sa,
+        "logged_without_valid_sa": logged_missing_sa + logged_invalid_sa,
         "duplicates_removed": duplicates_removed,
         "conflicting_sessions_excluded": len(conflicting_sessions),
         "conflicting_rows_excluded": conflicting_rows_excluded,
         "eligible_after_dedupe": eligible_after_dedupe,
         "evaluated_count": n,
+        "evaluated_with_valid_sa": evaluated_with_valid_sa,
+        "evaluated_missing_sa": evaluated_missing_sa,
+        "evaluated_invalid_sa": evaluated_invalid_sa,
+        "evaluated_without_valid_sa": evaluated_missing_sa + evaluated_invalid_sa,
         "pending_count": pending,
         "pending_incomplete_window": pending_incomplete_window,
         "pending_missing_benchmark": pending_missing_benchmark,
@@ -1386,8 +1859,31 @@ def backtest_decision_log(
         "benchmark_history_available": (bars_by_symbol.get(BENCHMARK_TICKER) is not None) if spy_bars_checked else None,
         "reconciled": (
             total_logged == duplicates_removed + conflicting_rows_excluded + eligible_after_dedupe
+            and total_logged == logged_with_valid_sa + logged_missing_sa + logged_invalid_sa
             and eligible_after_dedupe == n + pending + excluded_total + unexamined_due_to_limit
+            and n == evaluated_with_valid_sa + evaluated_missing_sa + evaluated_invalid_sa
         ),
+    }
+
+    evidence_coverage = {
+        "logged_recommendations": total_logged,
+        "evaluated_recommendations": n,
+        "pending_recommendations": pending,
+        "excluded_recommendations": excluded_total,
+        "unexamined_due_to_limit": unexamined_due_to_limit,
+        "is_subset_of_logged": n < total_logged,
+        "logged_missing_sa": logged_missing_sa,
+        "logged_invalid_sa": logged_invalid_sa,
+        "logged_without_valid_sa": logged_missing_sa + logged_invalid_sa,
+        "evaluated_with_valid_sa": evaluated_with_valid_sa,
+        "evaluated_missing_sa": evaluated_missing_sa,
+        "evaluated_invalid_sa": evaluated_invalid_sa,
+        "evaluated_without_valid_sa": evaluated_missing_sa + evaluated_invalid_sa,
+        "agreement_stratification_sample_size": evaluated_with_valid_sa,
+        "market_context_snapshots": {
+            "logged": dict(logged_evidence_counts),
+            "evaluated": dict(evaluated_evidence_counts),
+        },
     }
 
     return {
@@ -1417,11 +1913,12 @@ def backtest_decision_log(
         "statistical_summary": _effective_independent_stats(evaluated),
         "return_distribution": _return_distribution_summary(evaluated),
         "reconciliation": reconciliation,
+        "evidence_coverage": evidence_coverage,
         "friction_model": friction_model,
         "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_action": by_action_summary,
         "by_regime": by_regime_summary,
-        "agreement_score_calibration": agreement_calibration,
+        "agreement_score_outcome_stratification": agreement_outcome_stratification,
         "entries": evaluated,
     }
 
@@ -1501,8 +1998,9 @@ def backtest_alert_log(
 ) -> Dict[str, Any]:
     """Evaluates logged Alert Sentinel events against forward OHLCV bars to measure false-alarm rates.
 
-    Isolated from Council `backtest_decision_log()` (alert rows omit `agreement_score_sa`).
-    Deduplicates by (date, ticker, rule_group) so repeated intraday firings do not inflate counts.
+    Explicitly isolated from Council `backtest_decision_log()` via `source="alert_sentinel"` /
+    `decision_outcome="ALERT_FIRED"`. Deduplicates by (date, ticker, rule_group) so repeated
+    intraday firings do not inflate counts.
     """
     friction_model = _resolve_friction_model(friction_pct, notional_eur=notional_eur)
     default_notional_dec = _parse_positive_decimal(notional_eur) if notional_eur is not None else None

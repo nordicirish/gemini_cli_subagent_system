@@ -82,8 +82,11 @@ class TestDecisionOutcomesInMemory(unittest.TestCase):
          "transcript_text": "[TRIM] UMAC — lock in gains near resistance", "timestamp": "2026-11-24T15:00:00+00:00"},
         {"session_id": "t1", "ticker": "UMAC", "action_proposed": "HOLD", "votes": {"agreement_score_sa": 0.9},
          "transcript_text": "[HOLD] UMAC — drone demand intact", "timestamp": "2026-11-02T15:00:00+00:00"},
-        {"session_id": "t0", "ticker": "UMAC", "action_proposed": "HOLD", "votes": {},
-         "transcript_text": "[HOLD] UMAC — unscored legacy row", "timestamp": "2026-11-01T15:00:00+00:00"},
+        {"session_id": "t0", "ticker": "UMAC", "action_proposed": "BUY", "votes": {},
+         "transcript_text": "[BUY] UMAC — valid recommendation without S_A", "timestamp": "2026-11-02T14:00:00+00:00"},
+        {"session_id": "a0", "ticker": "UMAC", "action_proposed": "TRIM", "decision_outcome": "ALERT_FIRED",
+         "votes": {"source": "alert_sentinel", "rule_id": "mandate:test"},
+         "transcript_text": "[ALERT] UMAC — alert sentinel noise", "timestamp": "2026-11-02T15:30:00+00:00"},
     ]
 
     def test_search_returns_logged_decisions_with_their_results(self):
@@ -98,8 +101,15 @@ class TestDecisionOutcomesInMemory(unittest.TestCase):
                 os.path.join(tmp, "index.json"), use_dense=False, outcome_loader=lesson_memory.decision_outcomes)
             res = memory.search("UMAC", ticker="UMAC")
         outcomes = {r["trade_state"]: r["outcome"] for r in res["results"]}
-        self.assertEqual(outcomes, {"HOLD": "RIGHT: +10.0% in 5 sessions, +8.0 pts vs SPY", "TRIM": "not known yet"})
-        self.assertNotIn("legacy", json.dumps(res))
+        self.assertEqual(
+            outcomes,
+            {
+                "BUY": "RIGHT: +10.0% in 5 sessions, +8.0 pts vs SPY",
+                "HOLD": "RIGHT: +10.0% in 5 sessions, +8.0 pts vs SPY",
+                "TRIM": "not known yet",
+            },
+        )
+        self.assertNotIn("alert sentinel noise", json.dumps(res))
 
     def test_search_still_works_when_outcomes_fail(self):
         def broken():

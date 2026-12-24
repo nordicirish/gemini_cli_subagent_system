@@ -4680,6 +4680,10 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         const loggedCnt = Number(bt.total_logged || 0);
         const pendCnt = Number(bt.pending_count || 0);
         const recon = bt.reconciliation && typeof bt.reconciliation === 'object' ? bt.reconciliation : {};
+        const cov = bt.evidence_coverage && typeof bt.evidence_coverage === 'object' ? bt.evidence_coverage : {};
+        const saStrat = bt.agreement_score_outcome_stratification && typeof bt.agreement_score_outcome_stratification === 'object'
+            ? bt.agreement_score_outcome_stratification
+            : {};
         const exclCnt = Number(recon.excluded_total ?? bt.excluded_count ?? 0);
         const unexamCnt = Number(recon.unexamined_due_to_limit ?? bt.unexamined_due_to_limit ?? 0);
         const stats = bt.statistical_summary && typeof bt.statistical_summary === 'object' ? bt.statistical_summary : {};
@@ -4689,6 +4693,10 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         if (bt.eval_date_start && bt.eval_date_end) {
             metaParts.push(`${_escAlertHtml(bt.eval_date_start)} → ${_escAlertHtml(bt.eval_date_end)}`);
         }
+        const scopeLabel = loggedCnt > 0
+            ? (evalCnt < loggedCnt ? `Subset (${evalCnt}/${loggedCnt} logged)` : `Full logged set (${evalCnt}/${loggedCnt})`)
+            : 'No logged recommendations';
+        metaParts.push(scopeLabel);
         metaParts.push(`Pending ${pendCnt} · Excl ${exclCnt}${unexamCnt ? ` · Unexam ${unexamCnt}` : ''}`);
         if (Array.isArray(stats.hit_rate_ci95_pct) && stats.hit_rate_ci95_pct.length === 2) {
             const ciTxt = `95% CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%`;
@@ -4697,7 +4705,26 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             metaParts.push(`${ciTxt}${qual}${neff}`);
         }
 
+        const coverageParts = [];
+        const missingSaLogged = Number(cov.logged_without_valid_sa ?? recon.logged_without_valid_sa ?? 0);
+        const stratN = cov.agreement_stratification_sample_size ?? saStrat.stratified_count;
+        if (stratN != null || missingSaLogged > 0 || cov.logged_missing_sa != null) {
+            coverageParts.push(`Missing/invalid S_A: ${missingSaLogged}`);
+            if (stratN != null) {
+                coverageParts.push(`S_A consensus stratification n=${Number(stratN)} (consensus strength, not win probability)`);
+            }
+        }
+        const snapEval = cov.market_context_snapshots && typeof cov.market_context_snapshots === 'object'
+            ? cov.market_context_snapshots.evaluated
+            : null;
+        if (snapEval && typeof snapEval === 'object') {
+            coverageParts.push(
+                `Context snapshots: ${Number(snapEval.complete || 0)} complete · ${Number(snapEval.partial || 0)} partial · ${Number(snapEval.unavailable || 0)} unavailable`
+            );
+        }
+
         const basisParts = [
+            'Hypothetical 5D forward returns (not realized portfolio P&L)',
             `Raw 5D asset ${_fmtSignedPct(bt.avg_ret_5d_pct)}`,
             `Gross Dir 5D ${_fmtSignedPct(bt.avg_gross_directional_ret_5d_pct)}`,
         ];
@@ -4715,6 +4742,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                 return `${_escAlertHtml(act)} (n=${cnt}): ${hr} hit, Net Dir ${nd}`;
             }).join(' · ')}</div>`
             : '';
+        const coverageHtml = coverageParts.length ? `<div class="empty-msg">${coverageParts.join(' · ')}</div>` : '';
 
         btHtml = `<div class="quant-backtest-grid">
                 <div><span>Eval / Logged</span><strong>${evalCnt} / ${loggedCnt}</strong></div>
@@ -4723,6 +4751,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                 <div><span>Net Dir 5D</span><strong>${_fmtSignedPct(bt.avg_net_directional_ret_5d_pct)}</strong></div>
            </div>
            <div class="empty-msg">${metaParts.join(' · ')}</div>
+           ${coverageHtml}
            <div class="empty-msg">${basisParts.join(' · ')}</div>
            ${byActHtml}`;
     }
