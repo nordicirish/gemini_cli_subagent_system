@@ -3246,9 +3246,18 @@ def _stage_review_rule_proposals(
             framework.log(f"[System Warning] Rules Steward audit failed: {redact_secrets(str(e))}")
             return ""
 
+    def on_held_back(rule_id: str, review: Optional[Dict[str, Any]]) -> None:
+        verdict = (review or {}).get("verdict") or "UNAVAILABLE"
+        summary = (review or {}).get("summary") or "did not clear Rules Steward review"
+        framework.log(f"[System] Review Log held back {rule_id} ({verdict}): {redact_secrets(str(summary))}")
+
     try:
-        IMPROVEMENT_STORE.stage_rule_changes(parsed, draft, turn_id=turn_id, steward_audit=steward_audit)
-        framework.log(f"[System] Review Log staged {len(parsed)} rule proposal(s) for owner approval.")
+        staged = IMPROVEMENT_STORE.stage_rule_changes(
+            parsed, draft, turn_id=turn_id, steward_audit=steward_audit, on_held_back=on_held_back
+        )
+        held = max(0, len(parsed) - len(staged))
+        suffix = f" ({held} held back by Rules Steward)" if held else ""
+        framework.log(f"[System] Review Log staged {len(staged)} Rules Steward-approved rule proposal(s) for owner approval{suffix}.")
     except Exception as e:
         if "cancelled" in str(e).lower():
             raise

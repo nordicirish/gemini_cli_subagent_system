@@ -648,8 +648,9 @@ class ImprovementProposalStore:
         generate: Callable[[str], str],
         turn_id: Optional[str] = None,
         steward_audit: Optional[Callable[[str], str]] = None,
-    ) -> None:
-        """Stages one card per rule; generate drafts rewrites and steward_audit checks contradictions/duplicates."""
+        on_held_back: Optional[Callable[[str, Optional[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Stages one card per rule; when steward_audit is given, incorporates FINDINGS, re-audits once, and stages only CLEAN rules."""
         texts = self._read_rules()
         new_rules: List[Dict[str, str]] = []
         changed: Dict[Tuple[str, int], Dict[str, Any]] = {}
@@ -684,26 +685,55 @@ class ImprovementProposalStore:
             }
             for item, text in zip(items, drafts)
         ]
+        enforce_steward = steward_audit is not None and bool(audit_inputs) and bool(texts)
         steward_reviews: List[Optional[Dict[str, Any]]] = (
             audit_rule_proposals(audit_inputs, texts, steward_audit)
-            if steward_audit is not None and audit_inputs and texts
+            if enforce_steward
             else [None] * len(audit_inputs)
         )
         final_texts, steward_reviews = incorporate_steward_findings(
             audit_inputs, steward_reviews, generate
         )
 
+        # Single re-audit pass on revised items so incorporated fixes can clear as CLEAN.
+        if enforce_steward:
+            revised_indices = [
+                idx for idx, rev in enumerate(steward_reviews)
+                if isinstance(rev, dict) and rev.get("incorporated") is True
+            ]
+            if revised_indices:
+                re_audit_inputs = [
+                    {**audit_inputs[idx], "text": final_texts[idx]}
+                    for idx in revised_indices
+                ]
+                re_reviews = audit_rule_proposals(re_audit_inputs, texts, steward_audit)
+                for idx, rev in zip(revised_indices, re_reviews):
+                    if isinstance(rev, dict):
+                        updated = dict(rev)
+                        updated["incorporated"] = True
+                        steward_reviews[idx] = updated
+
+        staged: List[Dict[str, Any]] = []
         split = len(new_rules)
         for prop, final_text, review in zip(new_rules, final_texts[:split], steward_reviews[:split]):
-            self.stage_rule(
+            if enforce_steward and (not isinstance(review, dict) or review.get("verdict") != "CLEAN"):
+                if on_held_back is not None:
+                    on_held_back(prop["rule_id"], review)
+                continue
+            staged.append(self.stage_rule(
                 prop["rule_id"], final_text, prop["action"], prop["justification"],
                 turn_id=turn_id, steward_review=review,
-            )
+            ))
         for item, final_text, review in zip(items, final_texts[split:], steward_reviews[split:]):
-            self.stage_rule(
+            if enforce_steward and (not isinstance(review, dict) or review.get("verdict") != "CLEAN"):
+                if on_held_back is not None:
+                    on_held_back(item["rule_id"], review)
+                continue
+            staged.append(self.stage_rule(
                 item["rule_id"], final_text, "MODIFY", item["justification"], turn_id=turn_id,
                 current_text=item["current_text"], change=item["change"], steward_review=review,
-            )
+            ))
+        return staged
 
     def stage_target(self, ticker: str, scale: float, text: str) -> Dict[str, Any]:
         rec = self._base_record(KIND_TARGET, text, "the daily target check", None)
