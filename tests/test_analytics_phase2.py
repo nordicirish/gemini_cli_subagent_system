@@ -577,6 +577,58 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertNotIn("spy_price", v2)
         self.assertNotIn("spy_observed_at_utc", v2)
 
+    def test_backtest_nordea_min_fee_floor_and_notional_eur_validation(self):
+        """When EUR notional is logged or supplied, Nordea's EUR minimum fee floor is applied exactly."""
+        import broker_fees
+
+        idx = pd.bdate_range("2026-11-02", periods=7, tz="America/New_York")
+        # +3.0% stock gain over 5 sessions on flat SPY.
+        umac = pd.DataFrame({"Close": [10.0, 10.0, 10.05, 10.1, 10.15, 10.2, 10.3]}, index=idx)
+        spy = pd.DataFrame({"Close": [100.0] * 7}, index=idx)
+        provider = {"UMAC": umac, "SPY": spy}.get
+
+        with patch.object(broker_fees, "get_level", return_value=1):
+            # Level 1: 0.20% commission, EUR 8 minimum (breakeven EUR 4,000), 0.30% FX, 0.13% RT spread.
+            # On EUR 500 notional: one-way = 8/500 (1.60%) + 0.30% + 0.065% = 1.965%; RT BUY = 3.93%.
+            # +3.0% gross BUY is therefore UNPROFITABLE (-0.93%) after the EUR 8 minimum fee floor!
+            buy_row = _scored([{"ticker": "UMAC", "action": "BUY", "date": "2026-11-03"}])
+            res_small = backtest_decision_log(buy_row, history_provider=provider, notional_eur=500)
+            e_small = res_small["entries"][0]
+            self.assertTrue(e_small["min_fee_floor_applied"])
+            self.assertEqual(e_small["notional_eur_used"], 500.0)
+            self.assertAlmostEqual(e_small["estimated_friction_pct"], 3.93, places=2)
+            self.assertAlmostEqual(e_small["net_directional_ret_5d_pct"], -0.93, places=2)
+            self.assertFalse(e_small["net_profitable"])
+            self.assertEqual(res_small["friction_model"]["min_fee_breakeven_notional_eur"], 4000.0)
+            self.assertFalse(res_small["friction_model"]["excludes_min_fee_floor"])
+
+            # Per-row votes["notional_eur"] = 5000 (above EUR 4,000 breakeven -> 1.13% RT) overrides default.
+            row_with_notional = _scored([{
+                "ticker": "UMAC", "action": "BUY", "date": "2026-11-03", "votes": {"notional_eur": 5000},
+            }])
+            res_big = backtest_decision_log(row_with_notional, history_provider=provider, notional_eur=500)
+            e_big = res_big["entries"][0]
+            self.assertTrue(e_big["min_fee_floor_applied"])
+            self.assertEqual(e_big["notional_eur_used"], 5000.0)
+            self.assertAlmostEqual(e_big["estimated_friction_pct"], 1.13, places=2)
+            self.assertAlmostEqual(e_big["net_directional_ret_5d_pct"], 1.87, places=2)
+            self.assertTrue(e_big["net_profitable"])
+
+            # Without notional_eur, percentage-only friction applies (no fake notional invented).
+            res_no_notional = backtest_decision_log(buy_row, history_provider=provider)
+            e_pct = res_no_notional["entries"][0]
+            self.assertFalse(e_pct["min_fee_floor_applied"])
+            self.assertIsNone(e_pct["notional_eur_used"])
+            self.assertTrue(res_no_notional["friction_model"]["excludes_min_fee_floor"])
+            self.assertAlmostEqual(e_pct["estimated_friction_pct"], 1.13, places=2)
+
+            with self.assertRaises(ValueError):
+                backtest_decision_log(buy_row, history_provider=provider, notional_eur=0)
+
+        # HTTP endpoint rejects non-positive notional_eur with 422.
+        client = TestClient(web_server.app, headers=_gem_session_headers())
+        self.assertEqual(client.get("/api/analytics/backtest", params={"notional_eur": -100}).status_code, 422)
+
     def test_backtest_waits_for_five_closed_sessions(self):
         hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6])
         days = [ts.strftime("%Y-%m-%d") for ts in hist.index]

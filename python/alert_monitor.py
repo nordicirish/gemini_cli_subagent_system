@@ -726,6 +726,25 @@ class AlertMonitor:
         mutated = False
         timing_tags: Optional[List[Dict[str, Any]]] = None
 
+        spy_row = row_map.get("SPY")
+        spy_provenance: Optional[Dict[str, Any]] = None
+        if isinstance(spy_row, dict):
+            spy_px = _safe_float(spy_row.get("price"))
+            if (
+                spy_px is not None
+                and spy_px > 0
+                and spy_row.get("price_validity") == "VALID"
+                and spy_row.get("freshness") in ("CURRENT", "DELAYED")
+            ):
+                spy_provenance = {
+                    "spy_price": round(spy_px, 4),
+                    "spy_price_validity": spy_row.get("price_validity"),
+                    "spy_freshness": spy_row.get("freshness"),
+                }
+                raw_spy_obs = spy_row.get("observation_time")
+                if isinstance(raw_spy_obs, str) and raw_spy_obs.strip():
+                    spy_provenance["spy_observed_at_utc"] = raw_spy_obs.strip()
+
         with self._lock:
             for rule in self._rules:
                 if not rule.get("enabled", True):
@@ -818,11 +837,18 @@ class AlertMonitor:
                     "observed_value": round(observed, 4),
                     "target_value": round(target_val, 4),
                     "price": round(price, 4),
+                    "price_validity": row.get("price_validity"),
+                    "price_freshness": row.get("freshness"),
                     "market_status": market_status or "UNKNOWN",
                     "message": f"{rule['ticker']}: {rule['label']} ({rule['metric']}={observed:.2f} {rule['op']} {target_val:.2f})",
                     "triggered_at_utc": now_iso,
                     "acknowledged": False,
                 }
+                raw_obs_time = row.get("observation_time")
+                if isinstance(raw_obs_time, str) and raw_obs_time.strip():
+                    event["price_observed_at_utc"] = raw_obs_time.strip()
+                if spy_provenance is not None:
+                    event.update(spy_provenance)
                 if timing_tags is None:
                     try:
                         timing_tags = timing_context(datetime.fromtimestamp(ts, tz=NY_TZ), self.timing_calendar_path)
@@ -969,6 +995,13 @@ class AlertMonitor:
                         "triggered_at_utc": now_iso,
                         "acknowledged": False,
                     }
+                    if pos.get("price_validity"):
+                        event["price_validity"] = pos.get("price_validity")
+                    if pos.get("freshness"):
+                        event["price_freshness"] = pos.get("freshness")
+                    raw_pos_obs = pos.get("observation_time")
+                    if isinstance(raw_pos_obs, str) and raw_pos_obs.strip():
+                        event["price_observed_at_utc"] = raw_pos_obs.strip()
                     self._mandate_cooldowns[cd_key] = ts
                     self._events.insert(0, event)
                     self._events = self._events[:MAX_EVENTS]

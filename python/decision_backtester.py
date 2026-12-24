@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import math
 import re
@@ -58,12 +59,27 @@ _CLOSING_ORDER_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE"}
 _NON_TICKER_LABELS = {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}
 
 try:
-    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, round_trip_costs as _broker_round_trip_costs
+    from broker_fees import (
+        CURRENCY_FEE as _BROKER_CURRENCY_FEE,
+        DEFAULT_US_FRICTION_HURDLE_PCT,
+        NORDEA_US_FEES as _NORDEA_US_FEES,
+        ROUND_TRIP_SPREAD as _BROKER_ROUND_TRIP_SPREAD,
+        round_trip_costs as _broker_round_trip_costs,
+    )
 except ImportError:
     try:
-        from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, round_trip_costs as _broker_round_trip_costs
+        from python.broker_fees import (
+            CURRENCY_FEE as _BROKER_CURRENCY_FEE,
+            DEFAULT_US_FRICTION_HURDLE_PCT,
+            NORDEA_US_FEES as _NORDEA_US_FEES,
+            ROUND_TRIP_SPREAD as _BROKER_ROUND_TRIP_SPREAD,
+            round_trip_costs as _broker_round_trip_costs,
+        )
     except ImportError:
         DEFAULT_US_FRICTION_HURDLE_PCT = 0.85
+        _BROKER_CURRENCY_FEE = Decimal("0.003")
+        _BROKER_ROUND_TRIP_SPREAD = Decimal("0.0013")
+        _NORDEA_US_FEES = {}
         _broker_round_trip_costs = None
 
 try:
@@ -492,8 +508,28 @@ def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
         return None
 
 
-def _resolve_friction_model(friction_pct: Optional[float] = None) -> Dict[str, Any]:
+def _parse_positive_decimal(val: Any) -> Optional[Decimal]:
+    """Parse a strictly positive finite Decimal (rejects bool, NaN, inf, <=0, malformed)."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        dec = val if isinstance(val, Decimal) else Decimal(str(val).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    return dec if (dec.is_finite() and dec > 0) else None
+
+
+def _resolve_friction_model(
+    friction_pct: Optional[float] = None,
+    notional_eur: Optional[Any] = None,
+) -> Dict[str, Any]:
     """Resolve percentage round-trip friction cost from explicit override or broker_fees."""
+    default_notional_dec: Optional[Decimal] = None
+    if notional_eur is not None:
+        default_notional_dec = _parse_positive_decimal(notional_eur)
+        if default_notional_dec is None:
+            raise ValueError("notional_eur must be a finite positive number")
+
     if friction_pct is not None:
         val = _safe_float(friction_pct)
         if val is None or val < 0.0:
@@ -503,19 +539,29 @@ def _resolve_friction_model(friction_pct: Optional[float] = None) -> Dict[str, A
             "nordea_level": None,
             "us_round_trip_pct": round(val, 4),
             "min_fee_eur_per_trade": None,
+            "min_fee_breakeven_notional_eur": None,
+            "default_notional_eur": float(default_notional_dec) if default_notional_dec is not None else None,
             "excludes_min_fee_floor": True,
         }
     if _broker_round_trip_costs is not None:
         try:
             costs = _broker_round_trip_costs()
             rt = _safe_float(costs.get("us_round_trip_pct"))
+            level = costs.get("nordea_level")
             if rt is not None and rt >= 0.0:
+                breakeven = None
+                if level in _NORDEA_US_FEES:
+                    rate, minimum = _NORDEA_US_FEES[level]
+                    if rate > 0:
+                        breakeven = round(float(minimum / rate), 2)
                 return {
                     "source": "broker_fees",
-                    "nordea_level": costs.get("nordea_level"),
+                    "nordea_level": level,
                     "us_round_trip_pct": round(rt, 4),
                     "min_fee_eur_per_trade": costs.get("min_fee_eur_per_trade"),
-                    "excludes_min_fee_floor": True,
+                    "min_fee_breakeven_notional_eur": breakeven,
+                    "default_notional_eur": float(default_notional_dec) if default_notional_dec is not None else None,
+                    "excludes_min_fee_floor": default_notional_dec is None,
                 }
         except Exception:
             pass
@@ -524,18 +570,45 @@ def _resolve_friction_model(friction_pct: Optional[float] = None) -> Dict[str, A
         "nordea_level": None,
         "us_round_trip_pct": round(float(DEFAULT_US_FRICTION_HURDLE_PCT), 4),
         "min_fee_eur_per_trade": None,
+        "min_fee_breakeven_notional_eur": None,
+        "default_notional_eur": float(default_notional_dec) if default_notional_dec is not None else None,
         "excludes_min_fee_floor": True,
     }
 
 
-def _action_friction_pct(action: str, round_trip_pct: float) -> float:
-    """Estimated percentage execution friction by action class (0% when no order is executed)."""
+def _action_friction_pct(
+    action: str,
+    round_trip_pct: float,
+    friction_model: Optional[Dict[str, Any]] = None,
+    row_notional_eur: Optional[Decimal] = None,
+) -> Tuple[float, bool, Optional[float]]:
+    """Estimated percentage execution friction by action class, applying Nordea EUR minimum fee floor
+    with exact Decimal arithmetic when a positive EUR notional is supplied or logged.
+
+    Returns (applied_friction_pct, min_fee_floor_applied, notional_eur_used).
+    """
     act = str(action or "").strip().upper()
-    if act in _OPENING_ORDER_ACTIONS:
-        return round_trip_pct
-    if act in _CLOSING_ORDER_ACTIONS:
-        return round_trip_pct / 2.0
-    return 0.0
+    if act not in _OPENING_ORDER_ACTIONS and act not in _CLOSING_ORDER_ACTIONS:
+        return 0.0, False, float(row_notional_eur) if row_notional_eur is not None else None
+
+    if (
+        row_notional_eur is not None
+        and isinstance(friction_model, dict)
+        and friction_model.get("source") == "broker_fees"
+        and friction_model.get("nordea_level") in _NORDEA_US_FEES
+    ):
+        rate, minimum = _NORDEA_US_FEES[friction_model["nordea_level"]]
+        comm_eur = max(row_notional_eur * rate, minimum)
+        one_way_pct = (
+            (comm_eur / row_notional_eur)
+            + _BROKER_CURRENCY_FEE
+            + (_BROKER_ROUND_TRIP_SPREAD / Decimal("2"))
+        ) * Decimal("100")
+        total_pct = (one_way_pct * Decimal("2")) if act in _OPENING_ORDER_ACTIONS else one_way_pct
+        return float(total_pct), True, float(row_notional_eur)
+
+    pct = round_trip_pct if act in _OPENING_ORDER_ACTIONS else (round_trip_pct / 2.0)
+    return pct, False, float(row_notional_eur) if row_notional_eur is not None else None
 
 
 def _bar_close_on_date(bars: Optional[Tuple[Any, List[date]]], target: date) -> Optional[float]:
@@ -668,6 +741,8 @@ def _evaluate_entry_window(
     logged_spy_price: Optional[float] = None,
     round_trip_friction_pct: float = 0.0,
     spot_provenance: Optional[Dict[str, Any]] = None,
+    friction_model: Optional[Dict[str, Any]] = None,
+    row_notional_eur: Optional[Decimal] = None,
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
     """Evaluate one entry's 5-session gross move, net directional estimate, and SPY-aligned performance.
 
@@ -755,7 +830,9 @@ def _evaluate_entry_window(
     hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
 
     gross_directional_5d = -ret_5d_raw if action in DEFENSIVE_ACTIONS else ret_5d_raw
-    applied_friction_pct = _action_friction_pct(action, round_trip_friction_pct)
+    applied_friction_pct, min_fee_applied, notional_used = _action_friction_pct(
+        action, round_trip_friction_pct, friction_model=friction_model, row_notional_eur=row_notional_eur
+    )
     net_directional_5d_raw = gross_directional_5d - applied_friction_pct
     realized_favorable = gross_directional_5d > 0.0
     net_profitable = net_directional_5d_raw > 0.0
@@ -777,6 +854,8 @@ def _evaluate_entry_window(
         "spy_ret_5d_pct": round(spy_ret_5d, 2),
         "vs_spy_5d_pct": vs_spy_5d,
         "estimated_friction_pct": round(applied_friction_pct, 2),
+        "min_fee_floor_applied": min_fee_applied,
+        "notional_eur_used": round(notional_used, 2) if notional_used is not None else None,
         "net_directional_ret_5d_pct": round(net_directional_5d_raw, 2),
         "max_favorable_pct": mfe,
         "max_adverse_pct": mae,
@@ -816,13 +895,15 @@ def backtest_decision_log(
     history_provider: Optional[Callable[[str], Any]] = None,
     max_entries: int = 25,
     friction_pct: Optional[float] = None,
+    notional_eur: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Evaluates decision_log entries against forward historical OHLCV bars.
 
     ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
     exact-date observations for those sessions, are not complete.
     """
-    friction_model = _resolve_friction_model(friction_pct)
+    friction_model = _resolve_friction_model(friction_pct, notional_eur=notional_eur)
+    default_notional_dec = _parse_positive_decimal(notional_eur) if notional_eur is not None else None
     rt_friction = float(friction_model["us_round_trip_pct"])
     entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(decision_log)
     provider = history_provider or _default_history_provider
@@ -863,6 +944,9 @@ def backtest_decision_log(
         logged_spy_price = _safe_float(
             item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
         )
+        row_notional = _parse_positive_decimal(
+            votes.get("notional_eur") if "notional_eur" in votes else item.get("notional_eur")
+        ) or default_notional_dec
         action = _extract_action_from_entry(item)
         status, metrics = _evaluate_entry_window(
             df,
@@ -874,6 +958,8 @@ def backtest_decision_log(
             logged_spy_price=logged_spy_price,
             round_trip_friction_pct=rt_friction,
             spot_provenance=_extract_spot_provenance(item, votes),
+            friction_model=friction_model,
+            row_notional_eur=row_notional,
         )
         if status == "pending":
             pending += 1
@@ -1009,13 +1095,15 @@ def backtest_alert_log(
     history_provider: Optional[Callable[[str], Any]] = None,
     max_entries: int = 50,
     friction_pct: Optional[float] = None,
+    notional_eur: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Evaluates logged Alert Sentinel events against forward OHLCV bars to measure false-alarm rates.
 
     Isolated from Council `backtest_decision_log()` (alert rows omit `agreement_score_sa`).
     Deduplicates by (date, ticker, rule_group) so repeated intraday firings do not inflate counts.
     """
-    friction_model = _resolve_friction_model(friction_pct)
+    friction_model = _resolve_friction_model(friction_pct, notional_eur=notional_eur)
+    default_notional_dec = _parse_positive_decimal(notional_eur) if notional_eur is not None else None
     rt_friction = float(friction_model["us_round_trip_pct"])
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
     alert_entries = [e for e in _flatten_decision_entries(raw_list) if _is_alert_decision_entry(e)]
@@ -1074,6 +1162,9 @@ def backtest_alert_log(
         logged_spy_price = None if is_rot_alert else _safe_float(
             item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
         )
+        row_notional = _parse_positive_decimal(
+            votes.get("notional_eur") if "notional_eur" in votes else item.get("notional_eur")
+        ) or default_notional_dec
         action = _extract_action_from_entry(item)
         status, metrics = _evaluate_entry_window(
             df,
@@ -1085,6 +1176,8 @@ def backtest_alert_log(
             logged_spy_price=logged_spy_price,
             round_trip_friction_pct=rt_friction,
             spot_provenance=_extract_spot_provenance(item, votes),
+            friction_model=friction_model,
+            row_notional_eur=row_notional,
         )
         if status == "pending":
             pending += 1

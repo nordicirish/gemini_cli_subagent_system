@@ -1110,6 +1110,54 @@ class TestAlertAccuracyFixes(unittest.TestCase):
             {("UMAC", "crosses_above", 12.0), ("AVEX", "crosses_below", 17.0)},
         )
 
+    def test_evaluate_snapshot_embeds_stock_and_spy_provenance_without_fabricating(self):
+        t0 = 1764522000.0
+        self.monitor.upsert_rules([{
+            "ticker": "UMAC", "metric": "price", "op": ">=", "target": 10.0,
+            "severity": "info", "label": "Breakout 10", "one_shot": True,
+        }], source="manual")
+        snapshot = [
+            {
+                "ticker": "UMAC", "price": 10.25, "price_validity": "VALID",
+                "freshness": "CURRENT", "observation_time": "2026-11-03T15:30:00+00:00",
+            },
+            {
+                "ticker": "SPY", "price": 605.0, "price_validity": "VALID",
+                "freshness": "DELAYED", "observation_time": "2026-11-03T15:30:40+00:00",
+            },
+        ]
+        fired = self.monitor.evaluate_snapshot(snapshot, market_status="OPEN", now_ts=t0)
+        self.assertEqual(len(fired), 1)
+        ev = fired[0]
+        self.assertEqual(ev["price_validity"], "VALID")
+        self.assertEqual(ev["price_freshness"], "CURRENT")
+        self.assertEqual(ev["price_observed_at_utc"], "2026-11-03T15:30:00+00:00")
+        self.assertAlmostEqual(ev["spy_price"], 605.0, places=2)
+        self.assertEqual(ev["spy_price_validity"], "VALID")
+        self.assertEqual(ev["spy_freshness"], "DELAYED")
+        self.assertEqual(ev["spy_observed_at_utc"], "2026-11-03T15:30:40+00:00")
+
+        # Stale SPY and missing stock observation_time are excluded rather than fabricated.
+        self.monitor.upsert_rules([{
+            "ticker": "AKAM", "metric": "price", "op": ">=", "target": 90.0,
+            "severity": "info", "label": "Breakout 90", "one_shot": True,
+        }], source="manual")
+        degraded = [
+            {
+                "ticker": "AKAM", "price": 91.0, "price_validity": "VALID",
+                "freshness": "CURRENT", "observation_time": None,
+            },
+            {
+                "ticker": "SPY", "price": 605.0, "price_validity": "STALE",
+                "freshness": "STALE", "observation_time": "2026-11-02T20:00:00+00:00",
+            },
+        ]
+        fired2 = self.monitor.evaluate_snapshot(degraded, market_status="OPEN", now_ts=t0 + 60)
+        self.assertEqual(len(fired2), 1)
+        self.assertNotIn("price_observed_at_utc", fired2[0])
+        self.assertNotIn("spy_price", fired2[0])
+        self.assertNotIn("spy_observed_at_utc", fired2[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3174,8 +3174,10 @@ def get_precomputed_analytics():
 
 
 @app.get("/api/analytics/backtest")
-def get_decision_backtest(limit: int = 25):
+def get_decision_backtest(limit: int = 25, notional_eur: Optional[float] = None):
     """Read-only deterministic forward-return & MAE backtest over decision_log."""
+    if notional_eur is not None and (not math.isfinite(notional_eur) or notional_eur <= 0):
+        raise HTTPException(status_code=422, detail="notional_eur must be a finite positive number")
     try:
         raw_log = get_persistence_service().get_decision_log()
     except Exception:
@@ -3183,8 +3185,11 @@ def get_decision_backtest(limit: int = 25):
     if not isinstance(raw_log, list):
         raw_log = []
     capped = max(1, min(100, int(limit or 25)))
-    result = backtest_decision_log(raw_log, max_entries=capped)
-    result["alert_backtest"] = backtest_alert_log(raw_log, max_entries=capped)
+    bt_kwargs: Dict[str, Any] = {"max_entries": capped}
+    if notional_eur is not None:
+        bt_kwargs["notional_eur"] = notional_eur
+    result = backtest_decision_log(raw_log, **bt_kwargs)
+    result["alert_backtest"] = backtest_alert_log(raw_log, **bt_kwargs)
     return result
 
 
