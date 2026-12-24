@@ -136,6 +136,10 @@ class TestImprovementStore(unittest.TestCase):
             '"summary": "No contradictions with active rules.", "findings": []}'
             ']}\n```'
         )
+        reaudit_reply = (
+            '{"reviews": [{"id": "1", "verdict": "CLEAN", "change_class": "B", '
+            '"summary": "Harmonized with ENH_47.", "findings": []}]}'
+        )
         proposals = [
             {"rule_id": "NEW_RULE", "text": "Halve size before PCE.", "action": "ADD", "justification": "Row 3"},
             {"rule_id": "MANDATE_48", "text": "Wait 9 minutes.", "action": "MODIFY", "justification": "Row 4"},
@@ -148,15 +152,23 @@ class TestImprovementStore(unittest.TestCase):
                 return '<rule id="1">\nHalve size before PCE (harmonized with ENH_47).\n</rule>'
             return f'<rule id="1">\n{new_m48}\n</rule>'
 
+        def fake_steward(prompt):
+            steward_prompts.append(prompt)
+            return steward_reply if len(steward_prompts) == 1 else reaudit_reply
+
         self.store.stage_rule_changes(
             proposals,
             fake_generate,
             turn_id="t-steward",
-            steward_audit=lambda prompt: steward_prompts.append(prompt) or steward_reply,
+            steward_audit=fake_steward,
         )
-        self.assertEqual(len(steward_prompts), 1)
+        # First audit reviews both items; second audit re-checks only the revised NEW_RULE.
+        self.assertEqual(len(steward_prompts), 2)
         self.assertIn("MANDATE_48", steward_prompts[0])
         self.assertIn("Halve size before PCE.", steward_prompts[0])
+        self.assertIn("harmonized with ENH_47", steward_prompts[1])
+        proposed_section = steward_prompts[1].split("<proposed_rules>", 1)[1].split("</proposed_rules>", 1)[0]
+        self.assertNotIn("MANDATE_48", proposed_section)
         # Second generate call incorporates findings for NEW_RULE only (MANDATE_48 was CLEAN).
         self.assertEqual(len(gen_prompts), 2)
         self.assertIn("\n<steward_feedback>\n", gen_prompts[1])
@@ -166,22 +178,22 @@ class TestImprovementStore(unittest.TestCase):
         self.assertEqual(len(cards), 2)
         by_id = {c["rule_id"]: c for c in cards}
         self.assertEqual(by_id["NEW_RULE"]["text"], "Halve size before PCE (harmonized with ENH_47).")
-        self.assertEqual(by_id["NEW_RULE"]["steward_review"]["verdict"], "FINDINGS")
+        self.assertEqual(by_id["NEW_RULE"]["steward_review"]["verdict"], "CLEAN")
         self.assertEqual(by_id["NEW_RULE"]["steward_review"]["change_class"], "B")
         self.assertIs(by_id["NEW_RULE"]["steward_review"]["incorporated"], True)
-        self.assertEqual(len(by_id["NEW_RULE"]["steward_review"]["findings"]), 1)
+        self.assertEqual(by_id["NEW_RULE"]["steward_review"]["findings"], [])
         self.assertEqual(by_id["MANDATE_48"]["text"], new_m48)
         self.assertEqual(by_id["MANDATE_48"]["steward_review"]["verdict"], "CLEAN")
         self.assertEqual(by_id["MANDATE_48"]["steward_review"]["findings"], [])
         self.assertNotIn("incorporated", by_id["MANDATE_48"]["steward_review"])
 
-    def test_incorporate_steward_findings_updates_modified_rule_and_falls_back_on_invalid_draft(self):
+    def test_incorporate_steward_findings_updates_modified_rule_and_holds_back_non_clean(self):
         with open(self.rules_path, "w", encoding="utf-8") as f:
             f.write(self.CORE)
         draft_m48 = "### [MANDATE_48] LOCK\n- **Content:** Wait 9 minutes.\n- **Cap:** 25%"
         revised_m48 = "### [MANDATE_48] LOCK\n- **Content:** Wait 9 minutes (retrospective).\n- **Cap:** 25%"
         long_finding = "Scope boundary: " + ("clarify ordering " * 30).strip()
-        steward_reply = json.dumps({
+        steward_findings = json.dumps({
             "reviews": [{
                 "id": "1",
                 "verdict": "FINDINGS",
@@ -190,51 +202,77 @@ class TestImprovementStore(unittest.TestCase):
                 "findings": [long_finding],
             }]
         })
+        steward_clean = json.dumps({
+            "reviews": [{
+                "id": "1",
+                "verdict": "CLEAN",
+                "change_class": "B",
+                "summary": "Resolved scope boundary.",
+                "findings": [],
+            }]
+        })
         proposals = [{"rule_id": "MANDATE_48", "text": "Wait 9 minutes.", "action": "MODIFY", "justification": "Obs"}]
-        # Valid revision path
+        # Valid revision clears as CLEAN on re-audit and is staged.
         def gen_ok(p):
             return f'<rule id="1">\n{revised_m48 if "\n<steward_feedback>\n" in p else draft_m48}\n</rule>'
+
+        calls = []
+
+        def steward_ok(_p):
+            calls.append(1)
+            return steward_findings if len(calls) == 1 else steward_clean
 
         self.store.stage_rule_changes(
             proposals,
             gen_ok,
             turn_id="t-steward-mod-ok",
-            steward_audit=lambda _p: steward_reply,
+            steward_audit=steward_ok,
         )
         ok_card = self.store.list(turn_id="t-steward-mod-ok")[0]
         self.assertEqual(ok_card["text"], revised_m48)
+        self.assertEqual(ok_card["steward_review"]["verdict"], "CLEAN")
         self.assertIs(ok_card["steward_review"]["incorporated"], True)
-        self.assertEqual(ok_card["steward_review"]["findings"][0], long_finding)
-        # Invalid revision (renames first line) falls back to initial draft_m48
+
+        # Invalid revision (renames first line) stays non-CLEAN and is held back.
         bad_m48 = "### [MANDATE_48] RENAMED\n- **Content:** Wait 9 minutes.\n- **Cap:** 25%"
 
         def gen_bad(p):
             return f'<rule id="1">\n{bad_m48 if "\n<steward_feedback>\n" in p else draft_m48}\n</rule>'
 
-        self.store.stage_rule_changes(
+        held = []
+        staged = self.store.stage_rule_changes(
             proposals,
             gen_bad,
             turn_id="t-steward-mod-bad",
-            steward_audit=lambda _p: steward_reply,
+            steward_audit=lambda _p: steward_findings,
+            on_held_back=lambda rid, rev: held.append((rid, rev)),
         )
-        bad_card = self.store.list(turn_id="t-steward-mod-bad")[0]
-        self.assertEqual(bad_card["text"], draft_m48)
-        self.assertIs(bad_card["steward_review"]["incorporated"], False)
+        self.assertEqual(staged, [])
+        self.assertEqual(self.store.list(turn_id="t-steward-mod-bad"), [])
+        self.assertEqual(len(held), 1)
+        self.assertEqual(held[0][0], "MANDATE_48")
+        self.assertEqual(held[0][1]["verdict"], "FINDINGS")
+        self.assertEqual(held[0][1]["findings"][0], long_finding)
+        self.assertIs(held[0][1]["incorporated"], False)
 
-    def test_stage_rule_changes_handles_unparseable_steward_reply_gracefully(self):
+    def test_stage_rule_changes_holds_back_unparseable_steward_reply(self):
         with open(self.rules_path, "w", encoding="utf-8") as f:
             f.write(self.CORE)
         proposals = [{"rule_id": "NEW_RULE", "text": "Tighten stop.", "action": "ADD", "justification": "Row 1"}]
-        self.store.stage_rule_changes(
+        held = []
+        staged = self.store.stage_rule_changes(
             proposals,
             lambda _p: "",
             turn_id="t-steward-bad",
             steward_audit=lambda _p: "not valid json",
+            on_held_back=lambda rid, rev: held.append((rid, rev)),
         )
-        cards = self.store.list(turn_id="t-steward-bad")
-        self.assertEqual(len(cards), 1)
-        self.assertEqual(cards[0]["steward_review"]["verdict"], "UNAVAILABLE")
-        self.assertEqual(cards[0]["steward_review"]["findings"], [])
+        self.assertEqual(staged, [])
+        self.assertEqual(self.store.list(turn_id="t-steward-bad"), [])
+        self.assertEqual(len(held), 1)
+        self.assertEqual(held[0][0], "NEW_RULE")
+        self.assertEqual(held[0][1]["verdict"], "UNAVAILABLE")
+        self.assertEqual(held[0][1]["findings"], [])
 
     def test_apply_is_refused_when_the_change_would_break_the_rule_files(self):
         cards, _ = self._stage_changes('<rule id="1">\n### [MANDATE_48] LOCK\n- new\n</rule>', ("MANDATE_48", "x"))
@@ -393,12 +431,20 @@ class TestImprovementEndpoints(unittest.TestCase):
             def __init__(self, text):
                 self.text = text
 
+        audit_calls = []
+
         def fake_gen(prompt, *_args, **_kwargs):
-            if "<steward_feedback>" in prompt:
+            if "\n<steward_feedback>\n" in prompt:
                 return FakeReply('<rule id="1">\nHalve size before PCE (harmonized with ENH_47).\n</rule>')
+            audit_calls.append(prompt)
+            if len(audit_calls) == 1:
+                return FakeReply(
+                    '{"reviews": [{"id": "1", "verdict": "FINDINGS", "change_class": "B", '
+                    '"summary": "Overlaps ENH_47.", "findings": ["Near-duplicate of ENH_47."]}]}'
+                )
             return FakeReply(
-                '{"reviews": [{"id": "1", "verdict": "FINDINGS", "change_class": "B", '
-                '"summary": "Overlaps ENH_47.", "findings": ["Near-duplicate of ENH_47."]}]}'
+                '{"reviews": [{"id": "1", "verdict": "CLEAN", "change_class": "B", '
+                '"summary": "Harmonized with ENH_47.", "findings": []}]}'
             )
 
         reply = "### 🎯 Actionable Recommendations\n- [RULE_PROPOSAL] ENH_259 — ADD: Halve size before PCE. Justification: row 3."
@@ -407,13 +453,13 @@ class TestImprovementEndpoints(unittest.TestCase):
                 patch.object(self.ws.framework, "generate_response_with_fallback", side_effect=fake_gen) as mock_gen:
             body = self.client.post("/api/review", json={"message": "Review Log", "turn_id": "turn-steward-1"}).json()
         self.assertEqual(body["status"], "success")
-        self.assertEqual(mock_gen.call_count, 2)
+        self.assertEqual(mock_gen.call_count, 3)
         staged = body["improvement_proposals"][0]
         self.assertEqual(staged["text"], "Halve size before PCE (harmonized with ENH_47).")
-        self.assertEqual(staged["steward_review"]["verdict"], "FINDINGS")
+        self.assertEqual(staged["steward_review"]["verdict"], "CLEAN")
         self.assertEqual(staged["steward_review"]["change_class"], "B")
         self.assertIs(staged["steward_review"]["incorporated"], True)
-        self.assertEqual(staged["steward_review"]["findings"], ["Near-duplicate of ENH_47."])
+        self.assertEqual(staged["steward_review"]["findings"], [])
 
 
 class TestDecisionLogBackfill(unittest.TestCase):
