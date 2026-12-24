@@ -821,11 +821,15 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         # Turn-x has valid S_A + basis
         self.assertEqual([r["votes"]["agreement_score_sa"] for r in logged[:2]], [0.71, 0.71])
         self.assertEqual([r["votes"]["agreement_score_basis"] for r in logged[:2]], ["estimate", "estimate"])
-        self.assertEqual([r["votes"]["agreement_score_status"] for r in logged[:2]], ["AVAILABLE", "AVAILABLE"])
-        # Turn-y (missing S_A) and Turn-z (invalid S_A) omit agreement_score_sa (never 0.0) and mark UNAVAILABLE
-        for row in logged[2:]:
+        self.assertEqual([r["votes"]["agreement_score_status"] for r in logged[:2]], ["VALID", "VALID"])
+        # Turn-y (missing S_A) omits agreement_score_sa (never 0.0) and marks MISSING
+        for row in logged[2:4]:
             self.assertNotIn("agreement_score_sa", row["votes"])
-            self.assertEqual(row["votes"]["agreement_score_status"], "UNAVAILABLE")
+            self.assertEqual(row["votes"]["agreement_score_status"], "MISSING")
+        # Turn-z (invalid S_A) omits raw invalid value (never 0.0) and marks INVALID
+        for row in logged[4:]:
+            self.assertNotIn("agreement_score_sa", row["votes"])
+            self.assertEqual(row["votes"]["agreement_score_status"], "INVALID")
 
     def test_backtester_reads_votes_price_and_uses_most_recent_entries(self):
         hist = _bars([10.0, 10.5, 11.0, 10.8, 11.5, 12.0, 12.1], end="2026-11-10")
@@ -1451,6 +1455,213 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(rev_ev["data_quality"]["market_context_snapshots"]["evaluated"], {"complete": 1, "partial": 1, "unavailable": 1})
         self.assertNotIn("agreement_score_calibration", rev_ev["backtest_summary"])
         self.assertIn("agreement_score_outcome_stratification", rev_ev["backtest_summary"])
+
+    def test_three_state_sa_status_end_to_end_logging_persistence_and_backtest_reconciliation(self):
+        """End-to-end: missing, malformed, boolean, non-finite, out-of-range, and valid S_A values
+        flow through _log_chat_recommendations -> persisted rows -> backtest_decision_log without
+        losing MISSING vs INVALID distinction, while preserving precedence, legacy compatibility,
+        alert isolation, and market evidence snapshots."""
+        from decision_backtester import (
+            backtest_alert_log,
+            extract_agreement_score_with_status,
+            validate_market_evidence_snapshot,
+        )
+
+        # 1. Payload-over-text precedence: invalid higher-precedence payload must NOT be overridden by valid text!
+        for bad_payload in (
+            json.dumps({"risk_metrics": {"agreement_score_sa": 1.8}}),
+            json.dumps({"risk_metrics": {"agreement_score_sa": -0.25}}),
+            json.dumps({"risk_metrics": {"agreement_score_sa": True}}),
+            json.dumps({"risk_metrics": {"agreement_score_sa": "malformed"}}),
+            '{"risk_metrics": {"agreement_score_sa": NaN}}',
+            '{"risk_metrics": {"agreement_score_sa": Infinity}}',
+        ):
+            score, status = extract_agreement_score_with_status(bad_payload, "Agreement Score: 0.85")
+            self.assertIsNone(score)
+            self.assertEqual(status, "INVALID")
+
+        # Text-only invalid values also classify as INVALID (never MISSING or 0.0)
+        for bad_text in (
+            "Agreement Score: 1.5",
+            "S_A = -0.2",
+            "Agreement Score: true",
+            "Agreement Score: NaN",
+            "S_A: bogus",
+        ):
+            score, status = extract_agreement_score_with_status(None, bad_text)
+            self.assertIsNone(score)
+            self.assertEqual(status, "INVALID")
+
+        self.assertEqual(extract_agreement_score_with_status(None, "No score here"), (None, "MISSING"))
+        self.assertEqual(
+            extract_agreement_score_with_status(json.dumps({"risk_metrics": {"agreement_score_sa": 0.0}}), ""),
+            (0.0, "VALID"),
+        )
+
+        # 2. End-to-end ingestion via _log_chat_recommendations() -> persisted rows -> backtest_decision_log()
+        persisted_rows = []
+
+        class FakePersistence:
+            def append_decision_log(self, row, prepend=False, caller_role=None):
+                persisted_rows.append(row)
+
+            def get_decision_log(self):
+                return list(persisted_rows)
+
+        snap = {
+            "status": "OPEN",
+            "tickers": [
+                {
+                    "ticker": "AAA", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 2.0, "vwap": 9.9, "net_gex_total": 1.5,
+                },
+                {
+                    "ticker": "BBB", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 1.8, "vwap": 9.95, "net_gex_total": -2.0,
+                },
+                {
+                    "ticker": "CCC", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 1.5, "vwap": 9.9, "net_gex_total": 0.5,
+                },
+                {
+                    "ticker": "DDD", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 1.6, "vwap": 9.9, "net_gex_total": 0.5,
+                },
+                {
+                    "ticker": "EEE", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 1.7, "vwap": 9.9, "net_gex_total": 0.5,
+                },
+                {
+                    "ticker": "FFF", "price": 10.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z", "rvol": 1.9, "vwap": 9.9, "net_gex_total": 0.5,
+                },
+                {
+                    "ticker": "SPY", "price": 580.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:05Z",
+                },
+                {
+                    "ticker": "^VIX", "price": 18.0, "price_validity": "VALID", "freshness": "CURRENT",
+                    "observation_time": "2026-11-02T15:30:00Z",
+                },
+            ],
+        }
+        analytics_ctx = {"regime": {"volatility_state": "BULL_QUIET", "volatility_regime": "NORMAL", "vix": 18.0}}
+
+        cases = [
+            # (ticker, turn_id, payload_json, text_prefix, expected_status, expected_score)
+            ("AAA", "t-valid", json.dumps({"risk_metrics": {"agreement_score_sa": 0.84, "agreement_score_basis": "debate"}}), "", "VALID", 0.84),
+            ("BBB", "t-missing", None, "", "MISSING", None),
+            ("CCC", "t-malformed", json.dumps({"risk_metrics": {"agreement_score_sa": "high"}}), "Agreement Score: 0.90", "INVALID", None),
+            ("DDD", "t-bool", json.dumps({"risk_metrics": {"agreement_score_sa": True}}), "", "INVALID", None),
+            ("EEE", "t-nan", '{"risk_metrics": {"agreement_score_sa": NaN}}', "", "INVALID", None),
+            ("FFF", "t-oor", json.dumps({"risk_metrics": {"agreement_score_sa": 1.5}}), "", "INVALID", None),
+        ]
+
+        fake_svc = FakePersistence()
+        with patch.object(web_server, "get_persistence_service", return_value=fake_svc), \
+                patch("fetch_stocks.get_global_state_snapshot", return_value=snap):
+            for sym, tid, payload_j, prefix, exp_status, exp_score in cases:
+                reply = f"{prefix}\n### 🎯 Actionable Recommendations\n- [BUY] {sym} — Entry at $10.00."
+                stats = {}
+                cnt = web_server._log_chat_recommendations(
+                    reply,
+                    tid,
+                    {sym},
+                    raw_payload_json=payload_j,
+                    precomputed_analytics=analytics_ctx,
+                    live_state=snap,
+                    snapshot_fingerprint="1234567890abcdef",
+                    capture_stats=stats,
+                )
+                self.assertEqual(cnt, 1)
+                self.assertEqual(stats["agreement_score_status"], exp_status)
+                row = persisted_rows[-1]
+                self.assertEqual(row["votes"]["agreement_score_status"], exp_status)
+                if exp_status == "VALID":
+                    self.assertAlmostEqual(row["votes"]["agreement_score_sa"], exp_score, places=4)
+                else:
+                    # Neither MISSING nor INVALID stores agreement_score_sa or raw invalid values or 0.0
+                    self.assertNotIn("agreement_score_sa", row["votes"])
+                # Market evidence snapshot remains intact and COMPLETE
+                ev = validate_market_evidence_snapshot(row["votes"]["market_evidence"])
+                self.assertEqual(ev["coverage_status"], "COMPLETE")
+
+            # Also persist one Alert Sentinel row via _log_alert_event to confirm alert isolation stays intact
+            self.assertTrue(web_server._log_alert_event({
+                "ticker": "AAA",
+                "rule_id": "mandate:e2e_test",
+                "source": "analytics",
+                "label": "TRIM trigger",
+                "price": 10.0,
+            }))
+
+        # Stamp persisted rows onto 2026-11-02 (so 5 full closed sessions exist in deterministic fixture)
+        for row in persisted_rows:
+            row["timestamp"] = "2026-11-02T15:30:10+00:00"
+
+        # Add legacy rows (no agreement_score_status) and inconsistent stored-status rows
+        persisted_rows.extend([
+            # Legacy valid score without agreement_score_status -> VALID
+            {"session_id": "leg-valid", "ticker": "LEG1", "action_proposed": "BUY", "timestamp": "2026-11-02T15:30:10+00:00", "price": 10.0, "votes": {"agreement_score_sa": 0.72}},
+            # Legacy scoreless row without agreement_score_status -> MISSING
+            {"session_id": "leg-miss", "ticker": "LEG2", "action_proposed": "BUY", "timestamp": "2026-11-02T15:30:10+00:00", "price": 10.0, "votes": {}},
+            # Inconsistent: stored VALID status with NO valid score -> rejected as INVALID
+            {"session_id": "inc-valid", "ticker": "INC1", "action_proposed": "BUY", "timestamp": "2026-11-02T15:30:10+00:00", "price": 10.0, "votes": {"agreement_score_status": "VALID"}},
+            # Inconsistent: stored MISSING status WITH a score -> rejected as INVALID
+            {"session_id": "inc-miss", "ticker": "INC2", "action_proposed": "BUY", "timestamp": "2026-11-02T15:30:10+00:00", "price": 10.0, "votes": {"agreement_score_status": "MISSING", "agreement_score_sa": 0.80}},
+        ])
+
+        idx = pd.bdate_range("2026-11-02", periods=6, tz="America/New_York")
+        up_df = pd.DataFrame({"Close": [10.0, 10.2, 10.4, 10.6, 10.8, 11.0]}, index=idx)
+        spy_df = pd.DataFrame({"Close": [580.0] * 6}, index=idx)
+
+        bt = backtest_decision_log(
+            fake_svc.get_decision_log(),
+            history_provider=lambda s: spy_df if s == "SPY" else up_df,
+            max_entries=25,
+        )
+        by_tk = {e["ticker"]: e for e in bt["entries"]}
+
+        # All 10 Council recommendations (6 ingested + 2 legacy + 2 inconsistent) are scored; alert is isolated!
+        self.assertEqual(bt["total_logged"], 10)
+        self.assertEqual(bt["evaluated_count"], 10)
+        self.assertEqual(bt["reconciliation"]["alert_rows_isolated"], 1)
+
+        # Verify exact classification & zero coercion to 0.0
+        self.assertEqual((by_tk["AAA"]["agreement_score_status"], by_tk["AAA"]["agreement_score_sa"]), ("VALID", 0.84))
+        self.assertEqual((by_tk["BBB"]["agreement_score_status"], by_tk["BBB"]["agreement_score_sa"]), ("MISSING", None))
+        for bad_sym in ("CCC", "DDD", "EEE", "FFF", "INC1", "INC2"):
+            self.assertEqual(by_tk[bad_sym]["agreement_score_status"], "INVALID")
+            self.assertIsNone(by_tk[bad_sym]["agreement_score_sa"])
+        self.assertEqual((by_tk["LEG1"]["agreement_score_status"], by_tk["LEG1"]["agreement_score_sa"]), ("VALID", 0.72))
+        self.assertEqual((by_tk["LEG2"]["agreement_score_status"], by_tk["LEG2"]["agreement_score_sa"]), ("MISSING", None))
+
+        # Exact logged and evaluated S_A reconciliation counts: 2 VALID, 2 MISSING, 6 INVALID
+        rec = bt["reconciliation"]
+        self.assertTrue(rec["reconciled"])
+        self.assertEqual(rec["logged_with_valid_sa"], 2)
+        self.assertEqual(rec["logged_missing_sa"], 2)
+        self.assertEqual(rec["logged_invalid_sa"], 6)
+        self.assertEqual(rec["evaluated_with_valid_sa"], 2)
+        self.assertEqual(rec["evaluated_missing_sa"], 2)
+        self.assertEqual(rec["evaluated_invalid_sa"], 6)
+
+        # Only the 2 VALID scores enter consensus-strength stratification
+        strat = bt["agreement_score_outcome_stratification"]
+        self.assertEqual(strat["stratified_count"], 2)
+        self.assertEqual(strat["excluded_missing_sa_count"], 2)
+        self.assertEqual(strat["excluded_invalid_sa_count"], 6)
+        self.assertEqual(strat["buckets"][">=0.80"]["count"], 1)
+        self.assertEqual(strat["buckets"]["0.60-0.79"]["count"], 1)
+        self.assertEqual(strat["buckets"]["<0.60"]["count"], 0)
+
+        # Alert Sentinel row remains scored only in backtest_alert_log
+        alert_bt = backtest_alert_log(
+            fake_svc.get_decision_log(),
+            history_provider=lambda s: spy_df if s == "SPY" else up_df,
+        )
+        self.assertEqual(alert_bt["total_logged"], 1)
+        self.assertEqual(alert_bt["evaluated_count"], 1)
 
 
 if __name__ == "__main__":

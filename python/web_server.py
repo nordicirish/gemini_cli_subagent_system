@@ -116,6 +116,7 @@ try:
         build_market_evidence_snapshot,
         extract_agreement_basis,
         extract_agreement_score,
+        extract_agreement_score_with_status,
         extract_chat_recommendations,
         infer_alert_action,
         summarize_rotation_alert_backtest,
@@ -146,6 +147,7 @@ except ImportError:
         build_market_evidence_snapshot,
         extract_agreement_basis,
         extract_agreement_score,
+        extract_agreement_score_with_status,
         extract_chat_recommendations,
         infer_alert_action,
         summarize_rotation_alert_backtest,
@@ -919,10 +921,10 @@ def _log_chat_recommendations(
 ) -> int:
     """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply.
 
-    Persists every valid, parsed per-ticker recommendation regardless of whether an agreement score
-    (S_A) is present. `agreement_score_sa` is stored ONLY when valid (never coerced to 0 or a
-    default); missing/invalid S_A stays explicitly unavailable so recommendations remain scored in
-    overall backtests and are excluded only from S_A consensus-strength stratification.
+    Persists every valid, parsed per-ticker recommendation regardless of S_A status (`VALID`,
+    `MISSING`, or `INVALID`). `agreement_score_sa` is stored ONLY when status is `VALID` (never
+    coerced to 0 or a default, and raw invalid values are never persisted); explicit three-state
+    `agreement_score_status` is preserved for exact backtest reconciliation.
 
     Attaches a compact, validated, market-only contemporaneous evidence snapshot derived strictly
     from the decision-time `live_state` and `precomputed_analytics` (never copying SSOT/balances
@@ -949,17 +951,22 @@ def _log_chat_recommendations(
                 "deduped_count": 0,
                 "logged_count": 0,
                 "agreement_score_available": False,
+                "agreement_score_status": "MISSING",
             })
         return 0
     try:
-        agreement_sa = extract_agreement_score(raw_payload_json, response_text)
+        agreement_sa, agreement_sa_status = extract_agreement_score_with_status(raw_payload_json, response_text)
     except Exception:
+        agreement_sa, agreement_sa_status = None, "INVALID"
+    if agreement_sa_status != "VALID" or agreement_sa is None:
         agreement_sa = None
-    agreement_basis = extract_agreement_basis(raw_payload_json) if agreement_sa is not None else None
-    if agreement_sa is None:
+        if agreement_sa_status not in ("MISSING", "INVALID"):
+            agreement_sa_status = "INVALID"
+    agreement_basis = extract_agreement_basis(raw_payload_json) if agreement_sa_status == "VALID" else None
+    if agreement_sa_status != "VALID":
         framework.log(
-            "[System] Council reply states no valid agreement score (S_A); logging "
-            f"{len(recos)} recommendation(s) with S_A marked UNAVAILABLE."
+            f"[System] Council reply S_A status={agreement_sa_status}; logging "
+            f"{len(recos)} recommendation(s) without agreement_score_sa."
         )
     recos = list({r["ticker"]: r for r in reversed(recos)}.values())[::-1]
     from datetime import datetime as _dt, timezone as _tz
@@ -984,9 +991,9 @@ def _log_chat_recommendations(
                 "source": "chat_recommendation",
                 "price": spot,
                 "level": reco["level"],
-                "agreement_score_status": "AVAILABLE" if agreement_sa is not None else "UNAVAILABLE",
+                "agreement_score_status": agreement_sa_status,
             }
-            if agreement_sa is not None:
+            if agreement_sa_status == "VALID" and agreement_sa is not None:
                 votes["agreement_score_sa"] = agreement_sa
                 if agreement_basis is not None:
                     votes["agreement_score_basis"] = agreement_basis
@@ -1040,7 +1047,8 @@ def _log_chat_recommendations(
             "conflicting_tickers": [c["ticker"] for c in conflicts],
             "deduped_count": len(recos),
             "logged_count": logged,
-            "agreement_score_available": agreement_sa is not None,
+            "agreement_score_available": agreement_sa_status == "VALID",
+            "agreement_score_status": agreement_sa_status,
         })
     if logged:
         framework.log(f"[System] Logged {logged} per-ticker recommendation(s) to decision_log for backtesting.")

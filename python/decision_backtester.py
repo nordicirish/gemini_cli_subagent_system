@@ -341,8 +341,9 @@ def extract_chat_recommendations(
 
 
 _SA_KEYS = ("agreement_score_sa", "agreement_score", "s_a")
+_SA_STATUS_VALUES = frozenset({"VALID", "MISSING", "INVALID"})
 _SA_TEXT_RE = re.compile(
-    r"(?:agreement[\s_]*score(?:[\s_]*\(?s[\s_]*a\)?)?|\bs[\s_]*a\b)\s*[:=]\s*\**\s*([01](?:\.\d+)?)\b",
+    r"(?:agreement[\s_]*score(?:[\s_]*\(?s[\s_]*a\)?)?|\bs[\s_]*a\b)\s*[:=]\s*\**\s*([^\s,;*`()\[\]]+)",
     re.IGNORECASE,
 )
 
@@ -354,47 +355,91 @@ def _valid_sa(val: Any) -> Optional[float]:
     return round(f, 4) if f is not None and 0.0 <= f <= 1.0 else None
 
 
-def _find_sa(node: Any, depth: int = 0) -> Optional[float]:
+def _find_sa_with_status(node: Any, depth: int = 0) -> Tuple[Optional[float], str]:
+    """Search parsed payload JSON for an explicit S_A field and classify it as VALID, INVALID, or MISSING.
+
+    - `None` or blank string counts as absent (keeps searching; resolves to MISSING if nothing else supplied).
+    - A present, finite numeric value in [0.0, 1.0] (non-bool) returns `(score, "VALID")`.
+    - Any explicitly supplied malformed, non-finite, boolean, or out-of-range value returns `(None, "INVALID")`.
+    """
     if depth > 6:
-        return None
+        return None, "MISSING"
+    saw_invalid = False
     if isinstance(node, dict):
         for key, value in node.items():
             if str(key).strip().lower() in _SA_KEYS:
+                if value is None or (isinstance(value, str) and not value.strip()):
+                    continue
                 found = _valid_sa(value)
                 if found is not None:
-                    return found
+                    return found, "VALID"
+                saw_invalid = True
         for value in node.values():
-            found = _find_sa(value, depth + 1)
-            if found is not None:
-                return found
+            found, status = _find_sa_with_status(value, depth + 1)
+            if status == "VALID":
+                return found, "VALID"
+            if status == "INVALID":
+                saw_invalid = True
     elif isinstance(node, list):
         for value in node:
-            found = _find_sa(value, depth + 1)
-            if found is not None:
-                return found
-    return None
+            found, status = _find_sa_with_status(value, depth + 1)
+            if status == "VALID":
+                return found, "VALID"
+            if status == "INVALID":
+                saw_invalid = True
+    return None, ("INVALID" if saw_invalid else "MISSING")
 
 
-def extract_agreement_score(raw_payload_json: Optional[str], response_text: str = "") -> Optional[float]:
-    """The Council's agreement score (S_A, 0..1) for a reply, or None when it does not state one.
+def _find_sa(node: Any, depth: int = 0) -> Optional[float]:
+    score, _ = _find_sa_with_status(node, depth=depth)
+    return score
 
-    Looks in the EXECUTION_PAYLOAD JSON first (`risk_metrics.agreement_score_sa`,
-    `Agreement_Score_Sa`, ...), then for an explicit "Agreement Score: 0.82" / "S_A = 0.82" in
-    the reply text. Out-of-range values are ignored, never clamped.
+
+def extract_agreement_score_with_status(
+    raw_payload_json: Optional[str],
+    response_text: str = "",
+) -> Tuple[Optional[float], str]:
+    """Extract Council agreement score (S_A, 0..1) and explicit three-state status (`VALID`, `MISSING`, `INVALID`).
+
+    Precedence:
+    1. `raw_payload_json` (`risk_metrics.agreement_score_sa`, `Agreement_Score_Sa`, etc.).
+       If the payload explicitly supplies an invalid S_A value (out-of-range, boolean, non-finite,
+       or malformed), returns `(None, "INVALID")` immediately — a lower-precedence value in
+       `response_text` is never allowed to silently override an invalid payload value.
+    2. `response_text` explicit `"Agreement Score: ..."` / `"S_A = ..."` token when the payload
+       did not supply an S_A field.
+    3. `(None, "MISSING")` when neither source supplies an S_A field.
     """
     if isinstance(raw_payload_json, str) and raw_payload_json.strip():
         try:
-            found = _find_sa(json.loads(raw_payload_json))
+            parsed_payload = json.loads(raw_payload_json)
         except ValueError:
-            found = None
-        if found is not None:
-            return found
+            parsed_payload = None
+        if parsed_payload is not None:
+            found, status = _find_sa_with_status(parsed_payload)
+            if status in ("VALID", "INVALID"):
+                return found, status
+
     if isinstance(response_text, str) and response_text:
+        saw_invalid_text = False
         for m in _SA_TEXT_RE.finditer(response_text):
-            found = _valid_sa(m.group(1))
+            tok = m.group(1).rstrip(".:;")
+            if not tok:
+                continue
+            found = _valid_sa(tok)
             if found is not None:
-                return found
-    return None
+                return found, "VALID"
+            saw_invalid_text = True
+        if saw_invalid_text:
+            return None, "INVALID"
+
+    return None, "MISSING"
+
+
+def extract_agreement_score(raw_payload_json: Optional[str], response_text: str = "") -> Optional[float]:
+    """The Council's agreement score (S_A, 0..1) for a reply, or None when missing or invalid."""
+    score, _ = extract_agreement_score_with_status(raw_payload_json, response_text)
+    return score
 
 
 def extract_agreement_basis(raw_payload_json: Optional[str]) -> Optional[str]:
@@ -516,21 +561,73 @@ def _entry_timestamp(entry: Dict[str, Any]) -> Any:
 def _entry_agreement_score_with_status(entry: Dict[str, Any]) -> Tuple[Optional[float], str]:
     """Return `(valid_sa_or_None, status)` where status is `VALID`, `INVALID`, or `MISSING`.
 
-    Rejects out-of-range, non-finite, boolean, and malformed values as `INVALID` with `None`
-    so missing or invalid S_A never coerces to 0.0 or a default.
+    Consumes both persisted `agreement_score_sa` and explicit `agreement_score_status`:
+    - Valid stored score + matching `VALID` (or legacy absent status) -> `(score, "VALID")`.
+    - Explicit stored `INVALID` status remains `(None, "INVALID")` even when `agreement_score_sa`
+      is intentionally omitted.
+    - Explicit stored `MISSING` status remains `(None, "MISSING")` when no score is stored.
+    - Inconsistent combinations (e.g. stored `VALID` with no valid score, stored `MISSING` with a
+      score, or unrecognized/non-string status) fail closed to `(None, "INVALID")`.
+    - Legacy rows without `agreement_score_status` (or transitional `AVAILABLE`/`UNAVAILABLE`)
+      retain safe fallback classification without coercing missing/invalid values to 0.0.
     """
-    saw_invalid = False
-    for source in (entry.get("scrutiny_audit"), entry, entry.get("votes")):
+    sources = (entry.get("scrutiny_audit"), entry, entry.get("votes"))
+
+    valid_score: Optional[float] = None
+    saw_invalid_raw = False
+    for source in sources:
         if not isinstance(source, dict) or "agreement_score_sa" not in source:
             continue
         raw = source.get("agreement_score_sa")
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
-        valid = _valid_sa(raw)
-        if valid is not None:
-            return valid, "VALID"
-        saw_invalid = True
-    return None, ("INVALID" if saw_invalid else "MISSING")
+        parsed = _valid_sa(raw)
+        if parsed is not None:
+            valid_score = parsed
+        else:
+            saw_invalid_raw = True
+        break
+
+    stored_status: Optional[str] = None
+    legacy_status: Optional[str] = None
+    saw_unknown_status = False
+    for source in sources:
+        if not isinstance(source, dict) or "agreement_score_status" not in source:
+            continue
+        raw_st = source.get("agreement_score_status")
+        if raw_st is None or (isinstance(raw_st, str) and not raw_st.strip()):
+            continue
+        if isinstance(raw_st, str):
+            norm_st = raw_st.strip().upper()
+            if norm_st in _SA_STATUS_VALUES:
+                stored_status = norm_st
+            elif norm_st in ("AVAILABLE", "UNAVAILABLE"):
+                legacy_status = norm_st
+            else:
+                saw_unknown_status = True
+        else:
+            saw_unknown_status = True
+        break
+
+    if saw_invalid_raw or saw_unknown_status:
+        return None, "INVALID"
+
+    if stored_status == "INVALID":
+        return None, "INVALID"
+    if stored_status == "VALID":
+        return (valid_score, "VALID") if valid_score is not None else (None, "INVALID")
+    if stored_status == "MISSING":
+        return (None, "MISSING") if valid_score is None else (None, "INVALID")
+
+    if legacy_status == "AVAILABLE":
+        return (valid_score, "VALID") if valid_score is not None else (None, "INVALID")
+    if legacy_status == "UNAVAILABLE":
+        return (None, "MISSING") if valid_score is None else (None, "INVALID")
+
+    # Legacy row with no stored agreement_score_status field
+    if valid_score is not None:
+        return valid_score, "VALID"
+    return None, "MISSING"
 
 
 def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
