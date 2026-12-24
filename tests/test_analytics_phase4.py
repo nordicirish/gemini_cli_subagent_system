@@ -252,23 +252,23 @@ class TestMacroCalendarShield(unittest.TestCase):
             with open(resched_path, "w", encoding="utf-8") as fh:
                 json.dump([{
                     "name": "US CPI",
-                    "date": "2027-02-11",
+                    "date": "2027-02-12",
                     "time_et": "08:30",
                     "tier": "TIER_1",
-                    "replaces_date": "2027-02-10",
+                    "replaces_date": "2027-02-11",
                 }], fh)
-            # On 2027-02-09 08:00 (24.5h before old Feb 10, 48.5h before new Feb 11) -> old Feb 10 is gone!
+            # On 2027-02-10 08:00 (24.5h before old Feb 11, 48.5h before new Feb 12) -> old Feb 11 is gone!
             before_new_window = get_macro_calendar_status(
-                now_ny=datetime(2027, 2, 9, 8, 0, tzinfo=NY_TZ),
+                now_ny=datetime(2027, 2, 10, 8, 0, tzinfo=NY_TZ),
                 calendar_path=resched_path,
             )
             self.assertEqual(before_new_window["reschedules_applied"], 1)
             self.assertEqual(before_new_window["next_event"]["name"], "US CPI")
-            self.assertEqual(before_new_window["next_event"]["date"], "2027-02-11")
+            self.assertEqual(before_new_window["next_event"]["date"], "2027-02-12")
             self.assertFalse(before_new_window["shield_active"])
-            # Inside 24h of rescheduled Feb 11 -> shield active!
+            # Inside 24h of rescheduled Feb 12 -> shield active!
             in_new_window = get_macro_calendar_status(
-                now_ny=datetime(2027, 2, 10, 12, 0, tzinfo=NY_TZ),
+                now_ny=datetime(2027, 2, 11, 12, 0, tzinfo=NY_TZ),
                 calendar_path=resched_path,
             )
             self.assertTrue(in_new_window["shield_active"])
@@ -310,18 +310,85 @@ class TestMacroCalendarShield(unittest.TestCase):
             with open(down_resched, "w", encoding="utf-8") as fh:
                 json.dump([{
                     "name": "US CPI",
-                    "date": "2027-02-11",
+                    "date": "2027-02-12",
                     "time_et": "08:30",
                     "tier": "TIER_2",
-                    "replaces_date": "2027-02-10",
+                    "replaces_date": "2027-02-11",
                 }], fh)
             down_st = get_macro_calendar_status(
-                now_ny=datetime(2027, 2, 10, 12, 0, tzinfo=NY_TZ),
+                now_ny=datetime(2027, 2, 11, 12, 0, tzinfo=NY_TZ),
                 calendar_path=down_resched,
             )
             self.assertTrue(down_st["shield_active"])
             self.assertEqual(down_st["next_event"]["tier"], "TIER_1")
             self.assertEqual(down_st["tier1_downgrades_blocked"], 1)
+
+    def test_builtin_2027_default_schedule_dates_and_october_fomc_classification(self):
+        """Built-in 2027 Tier-1 schedule (with no custom file) matches verified Fed/BLS/BEA dates."""
+        import macro_calendar
+
+        # Corrected Jan Core PCE (2027-01-28, not 2027-01-29).
+        jan_pce = get_macro_calendar_status(
+            now_ny=datetime(2027, 1, 27, 15, 0, tzinfo=NY_TZ),  # after Jan 27 FOMC grace window
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(jan_pce["shield_active"])
+        self.assertEqual(jan_pce["next_event"]["name"], "Core PCE")
+        self.assertEqual(jan_pce["next_event"]["date"], "2027-01-28")
+        self.assertEqual(jan_pce["sizing_dampener"], 0.5)
+        after_jan_pce = get_macro_calendar_status(
+            now_ny=datetime(2027, 1, 28, 12, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertFalse(after_jan_pce["shield_active"])
+        self.assertEqual(after_jan_pce["next_event"]["name"], "Non-Farm Payrolls")
+
+        # Corrected Feb US CPI (2027-02-11, not 2027-02-10).
+        feb_cpi_pre = get_macro_calendar_status(
+            now_ny=datetime(2027, 2, 9, 8, 0, tzinfo=NY_TZ),  # 48.5h before Feb 11 (would be inside 24.5h of Feb 10)
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertFalse(feb_cpi_pre["shield_active"])
+        self.assertEqual(feb_cpi_pre["next_event"]["name"], "US CPI")
+        self.assertEqual(feb_cpi_pre["next_event"]["date"], "2027-02-11")
+
+        # Corrected Feb Core PCE (2027-02-25, not 2027-02-26).
+        feb_pce = get_macro_calendar_status(
+            now_ny=datetime(2027, 2, 24, 12, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(feb_pce["shield_active"])
+        self.assertEqual(feb_pce["next_event"]["name"], "Core PCE")
+        self.assertEqual(feb_pce["next_event"]["date"], "2027-02-25")
+        self.assertEqual(feb_pce["sizing_dampener"], 0.5)
+
+        # Oct 26-27, 2027 FOMC is a monetary-policy strategy meeting (not a scheduled rate decision):
+        # no 2027-10-27 FOMC Rate Decision entry exists; next Tier-1 event is Core PCE on 2027-10-28.
+        oct_26 = get_macro_calendar_status(
+            now_ny=datetime(2027, 10, 26, 20, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertEqual(oct_26["next_event"]["name"], "Core PCE")
+        self.assertEqual(oct_26["next_event"]["date"], "2027-10-28")
+        fomc_2027_dates = sorted(
+            ev["date"]
+            for ev in macro_calendar.DEFAULT_MACRO_EVENTS
+            if ev["name"] == "FOMC Rate Decision" and ev["date"].startswith("2027-")
+        )
+        self.assertEqual(
+            fomc_2027_dates,
+            ["2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17"],
+        )
+
+        # November 2027 FOMC policy decision (2027-11-17 14:00 ET) is retained and activates the shield.
+        nov_fomc = get_macro_calendar_status(
+            now_ny=datetime(2027, 11, 16, 20, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(nov_fomc["shield_active"])
+        self.assertEqual(nov_fomc["next_event"]["name"], "FOMC Rate Decision")
+        self.assertEqual(nov_fomc["next_event"]["date"], "2027-11-17")
+        self.assertEqual(nov_fomc["sizing_dampener"], 0.5)
 
 
 class TestPhase4ExecutionAndRouter(unittest.TestCase):

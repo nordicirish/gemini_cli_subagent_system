@@ -353,7 +353,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual((res_no_prior["evaluated_count"], res_no_prior["pending_count"]), (0, 1))
 
     def test_backtest_contemporaneous_spy_spot_pair_and_net_friction_returns(self):
-        """Contemporaneous (stock, SPY) intraday spots capture true intraday alpha, and friction-adjusted
+        """Provenance-verified (stock, SPY) intraday spots capture true intraday alpha, and friction-adjusted
         net directional returns distinguish gross price moves from net profitability."""
         idx = pd.bdate_range("2026-11-02", periods=7, tz="America/New_York")
         # Tue 2026-11-03 10:30 ET: UMAC spot=10.00, SPY spot=100.00.
@@ -364,12 +364,23 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         paired_log = _scored([{
             "ticker": "UMAC",
             "action": "BUY",
-            "timestamp": "2026-11-03T15:30:00Z",
-            "votes": {"price": 10.0, "spy_price": 100.0},
+            "timestamp": "2026-11-03T15:31:30Z",
+            "votes": {
+                "price": 10.0,
+                "price_validity": "VALID",
+                "price_freshness": "CURRENT",
+                "price_observed_at_utc": "2026-11-03T15:30:00+00:00",
+                "spy_price": 100.0,
+                "spy_price_validity": "VALID",
+                "spy_freshness": "CURRENT",
+                "spy_observed_at_utc": "2026-11-03T15:31:00+00:00",
+            },
         }])
         res = backtest_decision_log(paired_log, history_provider={"UMAC": umac, "SPY": spy}.get, friction_pct=1.2)
         e = res["entries"][0]
         self.assertEqual(e["benchmark_alignment"], "logged_spot_pair")
+        self.assertEqual(e["spot_pair_status"], "valid_pair")
+        self.assertEqual(e["spot_pair_skew_seconds"], 60.0)
         self.assertEqual(e["benchmark_entry_price"], 10.0)
         self.assertEqual(e["benchmark_spy_entry_price"], 100.0)
         self.assertAlmostEqual(e["ret_5d_pct"], 8.0, places=2)
@@ -382,7 +393,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertAlmostEqual(e["net_directional_ret_5d_pct"], 6.8, places=2)
         self.assertTrue(e["net_profitable"])
 
-        # Missing SPY end bar STILL fails closed to pending even with logged spy_price.
+        # Missing SPY end bar STILL fails closed to pending even with provenance-verified spy_price.
         spy_missing_end = spy.iloc[:-1]
         res_pending = backtest_decision_log(paired_log, history_provider={"UMAC": umac, "SPY": spy_missing_end}.get)
         self.assertEqual((res_pending["evaluated_count"], res_pending["pending_count"]), (0, 1))
@@ -419,7 +430,73 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         with self.assertRaises(ValueError):
             backtest_decision_log(mixed, history_provider={"SPY": flat_spy}.get, friction_pct=-0.5)
 
-    def test_decision_and_alert_loggers_capture_contemporaneous_spy_spot(self):
+    def test_backtest_spot_pair_provenance_rejects_stale_missing_and_skewed_observations(self):
+        """Stale, unverified, missing-timestamp, or excessively skewed spot pairs must fall back
+        to close-to-close exact-date alignment and never substitute wall-clock logging time."""
+        from decision_backtester import MAX_SPOT_PAIR_SKEW_SECONDS
+
+        idx = pd.bdate_range("2026-11-02", periods=7, tz="America/New_York")
+        umac = pd.DataFrame({"Close": [9.9, 10.8, 10.8, 10.8, 10.8, 10.8, 10.8]}, index=idx)
+        spy = pd.DataFrame({"Close": [99.0, 102.0, 102.0, 102.0, 102.0, 102.0, 102.0]}, index=idx)
+        provider = {"UMAC": umac, "SPY": spy}.get
+
+        base_votes = {
+            "price": 10.0,
+            "price_validity": "VALID",
+            "price_freshness": "CURRENT",
+            "price_observed_at_utc": "2026-11-03T15:30:00+00:00",
+            "spy_price": 100.0,
+            "spy_price_validity": "VALID",
+            "spy_freshness": "CURRENT",
+            "spy_observed_at_utc": "2026-11-03T15:30:30+00:00",
+        }
+
+        rejected_cases = [
+            ("unverified_legacy_pair", {"price": 10.0, "spy_price": 100.0}, "unverified_or_stale_stock_spot"),
+            ("stale_stock", {**base_votes, "price_validity": "STALE", "price_freshness": "STALE"}, "unverified_or_stale_stock_spot"),
+            ("historical_stock", {**base_votes, "price_freshness": "HISTORICAL"}, "unverified_or_stale_stock_spot"),
+            ("stale_spy", {**base_votes, "spy_price_validity": "STALE", "spy_freshness": "STALE"}, "unverified_or_stale_spy_spot"),
+            ("historical_spy", {**base_votes, "spy_freshness": "HISTORICAL"}, "unverified_or_stale_spy_spot"),
+            ("missing_stock_obs_time", {k: v for k, v in base_votes.items() if k != "price_observed_at_utc"}, "missing_observation_timestamp"),
+            ("missing_spy_obs_time", {k: v for k, v in base_votes.items() if k != "spy_observed_at_utc"}, "missing_observation_timestamp"),
+            ("naive_obs_time", {**base_votes, "spy_observed_at_utc": "2026-11-03T15:30:00"}, "missing_observation_timestamp"),
+            ("rfc3339_unknown_offset", {**base_votes, "spy_observed_at_utc": "2026-11-03T15:30:00-00:00"}, "missing_observation_timestamp"),
+            ("excessive_skew", {**base_votes, "spy_observed_at_utc": "2026-11-03T15:35:01+00:00"}, "excessive_timestamp_skew"),
+            ("prior_session_obs_date", {**base_votes, "price_observed_at_utc": "2026-11-02T20:00:00+00:00", "spy_observed_at_utc": "2026-11-02T20:00:10+00:00"}, "observation_date_mismatch"),
+        ]
+        for label, votes, expected_status in rejected_cases:
+            with self.subTest(case=label):
+                row = _scored([{"ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T15:30:00Z", "votes": votes}])
+                res = backtest_decision_log(row, history_provider=provider)
+                self.assertEqual(res["evaluated_count"], 1)
+                e = res["entries"][0]
+                self.assertEqual(e["benchmark_alignment"], "close_to_close_exact_dates")
+                self.assertEqual(e["spot_pair_status"], expected_status)
+                # Close-to-close fallback uses Tue close (10.80 / 102.00) -> +5d close (10.80 / 102.00) = 0.0%
+                self.assertEqual(e["benchmark_entry_price"], 10.8)
+                self.assertEqual(e["benchmark_spy_entry_price"], 102.0)
+                self.assertAlmostEqual(e["vs_spy_5d_pct"], 0.0, places=2)
+                if label == "excessive_skew":
+                    self.assertEqual(e["spot_pair_skew_seconds"], float(MAX_SPOT_PAIR_SKEW_SECONDS + 1))
+
+        # Exact skew ceiling (300s) with DELAYED freshness is still valid and pairs contemporaneously.
+        boundary_votes = {
+            **base_votes,
+            "price_freshness": "DELAYED",
+            "spy_freshness": "DELAYED",
+            "spy_observed_at_utc": "2026-11-03T15:35:00+00:00",
+        }
+        res_ok = backtest_decision_log(
+            _scored([{"ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T15:35:05Z", "votes": boundary_votes}]),
+            history_provider=provider,
+        )
+        e_ok = res_ok["entries"][0]
+        self.assertEqual(e_ok["benchmark_alignment"], "logged_spot_pair")
+        self.assertEqual(e_ok["spot_pair_status"], "valid_pair")
+        self.assertEqual(e_ok["spot_pair_skew_seconds"], float(MAX_SPOT_PAIR_SKEW_SECONDS))
+        self.assertAlmostEqual(e_ok["vs_spy_5d_pct"], 6.0, places=2)
+
+    def test_decision_and_alert_loggers_capture_provenance_and_reject_stale_snapshot_quotes(self):
         logged = []
 
         class FakeSvc:
@@ -427,8 +504,26 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
                 logged.append(entry)
 
         text = "Agreement Score: 0.85\n### 🎯 Actionable Recommendations\n- **[BUY] UMAC** — Add at $8.80."
+        fresh_snapshot = {
+            "tickers": [
+                {
+                    "ticker": "UMAC",
+                    "price": 8.82,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-03T10:30:00-05:00",
+                },
+                {
+                    "ticker": "SPY",
+                    "price": 605.25,
+                    "price_validity": "VALID",
+                    "freshness": "DELAYED",
+                    "observation_time": "2026-11-03T15:30:45+00:00",
+                },
+            ]
+        }
         with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
-                patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 8.82, "SPY": 605.25}):
+                patch("fetch_stocks.get_global_state_snapshot", return_value=fresh_snapshot):
             n = web_server._log_chat_recommendations(text, "turn-spy-1", {"UMAC"})
             ok = web_server._log_alert_event({
                 "event_id": "evt-spy-1",
@@ -436,13 +531,51 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
                 "source": "manual",
                 "op": ">=",
                 "label": "Breakout",
-                "price": 8.85,
-                "triggered_at_utc": "2026-11-03T15:30:00Z",
+                "price": 8.82,
+                "triggered_at_utc": "2026-11-03T15:31:00Z",
             })
         self.assertEqual(n, 1)
         self.assertTrue(ok)
-        self.assertAlmostEqual(logged[0]["votes"]["spy_price"], 605.25, places=2)
-        self.assertAlmostEqual(logged[1]["votes"]["spy_price"], 605.25, places=2)
+        for row in logged:
+            v = row["votes"]
+            self.assertAlmostEqual(v["price"], 8.82, places=2)
+            self.assertEqual(v["price_validity"], "VALID")
+            self.assertEqual(v["price_freshness"], "CURRENT")
+            self.assertEqual(v["price_observed_at_utc"], "2026-11-03T15:30:00+00:00")
+            self.assertAlmostEqual(v["spy_price"], 605.25, places=2)
+            self.assertEqual(v["spy_price_validity"], "VALID")
+            self.assertEqual(v["spy_freshness"], "DELAYED")
+            self.assertEqual(v["spy_observed_at_utc"], "2026-11-03T15:30:45+00:00")
+
+        # Stale SPY and missing source observation_time: stale SPY is excluded and wall-clock time is never substituted.
+        logged.clear()
+        degraded_snapshot = {
+            "tickers": [
+                {
+                    "ticker": "UMAC",
+                    "price": 8.82,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": None,
+                },
+                {
+                    "ticker": "SPY",
+                    "price": 605.25,
+                    "price_validity": "STALE",
+                    "freshness": "STALE",
+                    "observation_time": "2026-11-02T20:00:00+00:00",
+                },
+            ]
+        }
+        with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
+                patch("fetch_stocks.get_global_state_snapshot", return_value=degraded_snapshot):
+            n2 = web_server._log_chat_recommendations(text, "turn-spy-2", {"UMAC"})
+        self.assertEqual(n2, 1)
+        v2 = logged[0]["votes"]
+        self.assertAlmostEqual(v2["price"], 8.82, places=2)
+        self.assertNotIn("price_observed_at_utc", v2)
+        self.assertNotIn("spy_price", v2)
+        self.assertNotIn("spy_observed_at_utc", v2)
 
     def test_backtest_waits_for_five_closed_sessions(self):
         hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6])
@@ -606,7 +739,16 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
                 appended.append(entry)
 
         text = "Agreement Score: 0.8\n### 🎯 Actionable Recommendations\n- **[TRIM] UMAC** — Sell 465 shares at $8.67."
-        with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()),                 patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 8.82}):
+        with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
+                patch("fetch_stocks.get_global_state_snapshot", return_value={
+                    "tickers": [{
+                        "ticker": "UMAC",
+                        "price": 8.82,
+                        "price_validity": "VALID",
+                        "freshness": "CURRENT",
+                        "observation_time": "2026-11-03T15:30:00+00:00",
+                    }]
+                }):
             n = web_server._log_chat_recommendations(text, "turn-x", {"UMAC"})
         self.assertEqual(n, 1)
         self.assertEqual(appended[0]["ticker"], "UMAC")

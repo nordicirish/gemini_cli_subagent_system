@@ -776,9 +776,35 @@ def _known_tickers() -> set:
         return set()
 
 
-def _live_spot_prices() -> Dict[str, float]:
-    """Latest live price per ticker from the market daemon snapshot (empty when unavailable)."""
-    prices: Dict[str, float] = {}
+_ACTIONABLE_SPOT_FRESHNESS = frozenset({"CURRENT", "DELAYED"})
+
+
+def _canonical_aware_iso(raw: Any) -> Optional[str]:
+    """Return canonical UTC ISO-8601 for a strict aware timestamp; None if absent, naive, or -00:00."""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or s.endswith("-00:00"):
+        return None
+    iso = f"{s[:-1]}+00:00" if s.endswith(("Z", "z")) else s
+    from datetime import datetime as _dt, timezone as _tz
+    try:
+        parsed = _dt.fromisoformat(iso)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(_tz.utc).isoformat()
+
+
+def _live_spot_observations() -> Dict[str, Dict[str, Any]]:
+    """Latest actionable live spot observations with provenance from the market daemon snapshot.
+
+    Enforces the existing market-data validity/freshness policy (`price > 0`,
+    `price_validity == 'VALID'`, `freshness in ('CURRENT', 'DELAYED')`) and retains each
+    symbol's actual source `observation_time` without substituting wall-clock time.
+    """
+    observations: Dict[str, Dict[str, Any]] = {}
     try:
         import fetch_stocks
         for t in fetch_stocks.get_global_state_snapshot().get("tickers", []) or []:
@@ -788,11 +814,27 @@ def _live_spot_prices() -> Dict[str, float]:
                 val = float(t.get("price"))
             except (TypeError, ValueError):
                 continue
-            if val > 0:
-                prices[str(t["ticker"]).strip().upper()] = val
+            if not math.isfinite(val) or val <= 0:
+                continue
+            validity = str(t.get("price_validity") or "UNAVAILABLE").strip().upper()
+            freshness = str(t.get("freshness") or "UNAVAILABLE").strip().upper()
+            if validity != "VALID" or freshness not in _ACTIONABLE_SPOT_FRESHNESS:
+                continue
+            sym = str(t["ticker"]).strip().upper()
+            observations[sym] = {
+                "price": val,
+                "price_validity": validity,
+                "freshness": freshness,
+                "observation_time": _canonical_aware_iso(t.get("observation_time")),
+            }
     except Exception as e:
         framework.log(f"[System Warning] Live price lookup for decision logging failed: {redact_secrets(str(e))}")
-    return prices
+    return observations
+
+
+def _live_spot_prices() -> Dict[str, float]:
+    """Latest actionable live price per ticker from the market daemon snapshot (empty when unavailable)."""
+    return {sym: obs["price"] for sym, obs in _live_spot_observations().items()}
 
 
 def _log_chat_recommendations(
@@ -833,13 +875,14 @@ def _log_chat_recommendations(
     recos = list({r["ticker"]: r for r in reversed(recos)}.values())[::-1]
     from datetime import datetime as _dt, timezone as _tz
     ts = _dt.now(_tz.utc).isoformat()
-    spot_by_ticker = _live_spot_prices()
-    spy_spot = spot_by_ticker.get("SPY")
+    obs_by_ticker = _live_spot_observations()
+    spy_obs = obs_by_ticker.get("SPY")
     logged = 0
     try:
         service = get_persistence_service()
         for reco in recos:
-            spot = spot_by_ticker.get(reco["ticker"])
+            stock_obs = obs_by_ticker.get(reco["ticker"])
+            spot = stock_obs["price"] if stock_obs else None
             votes: Dict[str, Any] = {
                 "source": "chat_recommendation",
                 "price": spot,
@@ -847,8 +890,17 @@ def _log_chat_recommendations(
                 "agreement_score_sa": agreement_sa,
                 "agreement_score_basis": extract_agreement_basis(raw_payload_json),
             }
-            if spy_spot is not None and spy_spot > 0:
-                votes["spy_price"] = spy_spot
+            if stock_obs is not None:
+                votes["price_validity"] = stock_obs["price_validity"]
+                votes["price_freshness"] = stock_obs["freshness"]
+                if stock_obs["observation_time"] is not None:
+                    votes["price_observed_at_utc"] = stock_obs["observation_time"]
+            if spy_obs is not None:
+                votes["spy_price"] = spy_obs["price"]
+                votes["spy_price_validity"] = spy_obs["price_validity"]
+                votes["spy_freshness"] = spy_obs["freshness"]
+                if spy_obs["observation_time"] is not None:
+                    votes["spy_observed_at_utc"] = spy_obs["observation_time"]
             service.append_decision_log({
                 "session_id": turn_id,
                 "ticker": reco["ticker"],
@@ -881,29 +933,64 @@ def _log_alert_event(event: Dict[str, Any]) -> bool:
     ticker = str(event.get("ticker") or "").strip().upper()
     if not ticker or ticker in {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}:
         return False
-    price = event.get("price")
-    if price is None and str(event.get("metric") or "").lower() == "price":
-        price = event.get("observed_value")
-    live_spots: Optional[Dict[str, float]] = None
-    if price is None or event.get("spy_price") is None:
+    event_price = event.get("price")
+    if event_price is None and str(event.get("metric") or "").lower() == "price":
+        event_price = event.get("observed_value")
+
+    live_obs = _live_spot_observations()
+    ticker_obs = live_obs.get(ticker)
+    spy_obs = live_obs.get("SPY")
+
+    price_validity: Optional[str] = None
+    price_freshness: Optional[str] = None
+    price_observed_at_utc: Optional[str] = None
+
+    if event_price is not None:
         try:
-            live_spots = _live_spot_prices()
-        except Exception:
-            live_spots = {}
-    if price is None and live_spots:
-        price = live_spots.get(ticker)
-    try:
-        price = float(price) if price is not None and float(price) > 0 else None
-    except (TypeError, ValueError):
+            price = float(event_price)
+            price = price if (math.isfinite(price) and price > 0) else None
+        except (TypeError, ValueError):
+            price = None
+        if price is not None:
+            raw_pv = str(event.get("price_validity") or "").strip().upper()
+            raw_pf = str(event.get("price_freshness") or event.get("freshness") or "").strip().upper()
+            raw_po = _canonical_aware_iso(event.get("price_observed_at_utc") or event.get("observation_time"))
+            if raw_pv and raw_pf:
+                price_validity = raw_pv
+                price_freshness = raw_pf
+                price_observed_at_utc = raw_po
+            elif ticker_obs is not None and math.isclose(price, ticker_obs["price"], rel_tol=1e-6, abs_tol=1e-4):
+                price_validity = ticker_obs["price_validity"]
+                price_freshness = ticker_obs["freshness"]
+                price_observed_at_utc = raw_po or ticker_obs["observation_time"]
+    elif ticker_obs is not None:
+        price = ticker_obs["price"]
+        price_validity = ticker_obs["price_validity"]
+        price_freshness = ticker_obs["freshness"]
+        price_observed_at_utc = ticker_obs["observation_time"]
+    else:
         price = None
 
-    spy_price = event.get("spy_price")
-    if spy_price is None and live_spots:
-        spy_price = live_spots.get("SPY")
-    try:
-        spy_price = float(spy_price) if spy_price is not None and float(spy_price) > 0 else None
-    except (TypeError, ValueError):
-        spy_price = None
+    spy_price: Optional[float] = None
+    spy_validity: Optional[str] = None
+    spy_freshness: Optional[str] = None
+    spy_observed_at_utc: Optional[str] = None
+
+    if event.get("spy_price") is not None:
+        try:
+            sp = float(event.get("spy_price"))
+            spy_price = sp if (math.isfinite(sp) and sp > 0) else None
+        except (TypeError, ValueError):
+            spy_price = None
+        if spy_price is not None:
+            spy_validity = str(event.get("spy_price_validity") or "").strip().upper() or None
+            spy_freshness = str(event.get("spy_freshness") or "").strip().upper() or None
+            spy_observed_at_utc = _canonical_aware_iso(event.get("spy_observed_at_utc"))
+    elif spy_obs is not None:
+        spy_price = spy_obs["price"]
+        spy_validity = spy_obs["price_validity"]
+        spy_freshness = spy_obs["freshness"]
+        spy_observed_at_utc = spy_obs["observation_time"]
 
     action = infer_alert_action(event)
     votes: Dict[str, Any] = {
@@ -919,8 +1006,20 @@ def _log_alert_event(event: Dict[str, Any]) -> bool:
         "target_value": event.get("target_value"),
         "market_status": str(event.get("market_status") or "UNKNOWN"),
     }
+    if price_validity:
+        votes["price_validity"] = price_validity
+    if price_freshness:
+        votes["price_freshness"] = price_freshness
+    if price_observed_at_utc:
+        votes["price_observed_at_utc"] = price_observed_at_utc
     if spy_price is not None:
         votes["spy_price"] = spy_price
+    if spy_validity:
+        votes["spy_price_validity"] = spy_validity
+    if spy_freshness:
+        votes["spy_freshness"] = spy_freshness
+    if spy_observed_at_utc:
+        votes["spy_observed_at_utc"] = spy_observed_at_utc
     if event.get("news_category"):
         votes["news_category"] = str(event.get("news_category"))
     if event.get("direction"):

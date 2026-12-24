@@ -36,6 +36,9 @@ from zoneinfo import ZoneInfo
 
 BENCHMARK_TICKER = "SPY"
 HOLDING_SESSIONS = 5
+MAX_SPOT_PAIR_SKEW_SECONDS = 300  # Max observation-time skew (5 min) for contemporaneous stock/SPY spot pairing
+_VALID_PRICE_VALIDITY = "VALID"
+_ACTIONABLE_FRESHNESS = frozenset({"CURRENT", "DELAYED"})
 _NY_TZ = ZoneInfo("America/New_York")
 _MIN_UTC_DT = datetime(1, 1, 1, tzinfo=timezone.utc)
 _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -43,7 +46,9 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "scoring_metric": "relative_vs_spy_close_to_close_5d",
     "benchmark_ticker": BENCHMARK_TICKER,
     "holding_sessions": HOLDING_SESSIONS,
-    "benchmark_alignment": "logged_spot_pair_when_available_else_close_to_close_exact_dates",
+    "benchmark_alignment": "logged_spot_pair_when_provenance_verified_else_close_to_close_exact_dates",
+    "spot_pair_provenance_policy": "both_valid_and_current_or_delayed_with_aware_observation_times",
+    "max_spot_pair_skew_seconds": MAX_SPOT_PAIR_SKEW_SECONDS,
     "realized_return_basis": "entry_price_to_5d_close_gross_with_nordea_pct_friction_net_estimate",
 }
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
@@ -558,6 +563,101 @@ def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, e
     return (last / first - 1.0) * 100.0
 
 
+def _parse_strict_aware_utc(raw: Any) -> Optional[datetime]:
+    """Parse a strict aware ISO-8601 source observation timestamp into UTC; rejects naive and -00:00."""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or s.endswith("-00:00"):
+        return None
+    iso = f"{s[:-1]}+00:00" if s.endswith(("Z", "z")) else s
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def _extract_spot_provenance(item: Dict[str, Any], votes: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract stock and SPY observation provenance fields without substituting wall-clock timestamps."""
+    return {
+        "price_validity": votes.get("price_validity") if "price_validity" in votes else item.get("price_validity"),
+        "price_freshness": (
+            votes.get("price_freshness")
+            if "price_freshness" in votes
+            else (item.get("price_freshness") or votes.get("freshness") or item.get("freshness"))
+        ),
+        "price_observed_at": (
+            votes.get("price_observed_at_utc")
+            or item.get("price_observed_at_utc")
+            or votes.get("observation_time")
+            or item.get("observation_time")
+        ),
+        "spy_price_validity": (
+            votes.get("spy_price_validity")
+            if "spy_price_validity" in votes
+            else item.get("spy_price_validity")
+        ),
+        "spy_freshness": (
+            votes.get("spy_freshness")
+            if "spy_freshness" in votes
+            else item.get("spy_freshness")
+        ),
+        "spy_observed_at": (
+            votes.get("spy_observed_at_utc")
+            or item.get("spy_observed_at_utc")
+            or votes.get("benchmark_observed_at_utc")
+            or item.get("benchmark_observed_at_utc")
+        ),
+    }
+
+
+def _validate_spot_pair_provenance(
+    has_logged_price: bool,
+    has_logged_spy_price: bool,
+    provenance: Optional[Dict[str, Any]],
+    benchmark_start_date: date,
+) -> Tuple[bool, str, Optional[float]]:
+    """Verify whether a logged (stock, SPY) price pair is provenance-safe for contemporaneous pairing.
+
+    Both sides must satisfy the market-data validity/freshness policy (`VALID` + `CURRENT`/`DELAYED`),
+    provide strict aware source observation timestamps on `benchmark_start_date` (NY), and fall
+    within `MAX_SPOT_PAIR_SKEW_SECONDS`. Wall-clock logging timestamps are never substituted.
+    """
+    if not (has_logged_price and has_logged_spy_price):
+        return False, "no_spy_spot", None
+    prov = provenance if isinstance(provenance, dict) else {}
+
+    stock_val = str(prov.get("price_validity") or "").strip().upper()
+    stock_fresh = str(prov.get("price_freshness") or "").strip().upper()
+    if stock_val != _VALID_PRICE_VALIDITY or stock_fresh not in _ACTIONABLE_FRESHNESS:
+        return False, "unverified_or_stale_stock_spot", None
+
+    spy_val = str(prov.get("spy_price_validity") or "").strip().upper()
+    spy_fresh = str(prov.get("spy_freshness") or "").strip().upper()
+    if spy_val != _VALID_PRICE_VALIDITY or spy_fresh not in _ACTIONABLE_FRESHNESS:
+        return False, "unverified_or_stale_spy_spot", None
+
+    stock_obs_utc = _parse_strict_aware_utc(prov.get("price_observed_at"))
+    spy_obs_utc = _parse_strict_aware_utc(prov.get("spy_observed_at"))
+    if stock_obs_utc is None or spy_obs_utc is None:
+        return False, "missing_observation_timestamp", None
+
+    skew_seconds = abs((stock_obs_utc - spy_obs_utc).total_seconds())
+    if skew_seconds > MAX_SPOT_PAIR_SKEW_SECONDS:
+        return False, "excessive_timestamp_skew", round(skew_seconds, 1)
+
+    if (
+        stock_obs_utc.astimezone(_NY_TZ).date() != benchmark_start_date
+        or spy_obs_utc.astimezone(_NY_TZ).date() != benchmark_start_date
+    ):
+        return False, "observation_date_mismatch", round(skew_seconds, 1)
+
+    return True, "valid_pair", round(skew_seconds, 1)
+
+
 def _evaluate_entry_window(
     df: Any,
     bar_dates: List[date],
@@ -567,12 +667,14 @@ def _evaluate_entry_window(
     action: str,
     logged_spy_price: Optional[float] = None,
     round_trip_friction_pct: float = 0.0,
+    spot_provenance: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
     """Evaluate one entry's 5-session gross move, net directional estimate, and SPY-aligned performance.
 
     Returns ("ok", metrics), ("pending", None), or ("skip", None).
-    - When both `logged_price` and `logged_spy_price` are present (`logged_spot_pair`), stock and
-      SPY are measured from their contemporaneous decision-time spots to the exact +5 session close.
+    - When both `logged_price` and `logged_spy_price` pass provenance, freshness, and bounded-skew
+      verification (`logged_spot_pair`), stock and SPY are measured from their contemporaneous
+      decision-time spots to the exact +5 session close.
     - Otherwise (`close_to_close_exact_dates`), relative benchmark performance (`vs_spy_5d_pct`,
       `hit`) pairs stock and SPY daily closes on the exact same `[benchmark_start_date ->
       benchmark_end_date]` window.
@@ -611,7 +713,11 @@ def _evaluate_entry_window(
     benchmark_start_date = bar_dates[anchor_pos]
     benchmark_end_date = bar_dates[end_pos]
 
-    if has_logged_price and has_logged_spy_price:
+    pair_ok, spot_pair_status, spot_pair_skew = _validate_spot_pair_provenance(
+        has_logged_price, has_logged_spy_price, spot_provenance, benchmark_start_date
+    )
+
+    if pair_ok:
         spy_end_close = _bar_close_on_date(spy_bars, benchmark_end_date)
         if spy_end_close is None:
             return "pending", None
@@ -658,6 +764,8 @@ def _evaluate_entry_window(
         "entry_price": round(entry_price, 4),
         "entry_price_source": "logged_price" if has_logged_price else "session_close",
         "benchmark_alignment": benchmark_alignment,
+        "spot_pair_status": spot_pair_status,
+        "spot_pair_skew_seconds": spot_pair_skew,
         "benchmark_start_date": benchmark_start_date.isoformat(),
         "benchmark_end_date": benchmark_end_date.isoformat(),
         "benchmark_entry_price": round(benchmark_entry_price, 4),
@@ -765,6 +873,7 @@ def backtest_decision_log(
             action,
             logged_spy_price=logged_spy_price,
             round_trip_friction_pct=rt_friction,
+            spot_provenance=_extract_spot_provenance(item, votes),
         )
         if status == "pending":
             pending += 1
@@ -975,6 +1084,7 @@ def backtest_alert_log(
             action,
             logged_spy_price=logged_spy_price,
             round_trip_friction_pct=rt_friction,
+            spot_provenance=_extract_spot_provenance(item, votes),
         )
         if status == "pending":
             pending += 1

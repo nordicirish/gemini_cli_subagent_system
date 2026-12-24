@@ -49,10 +49,10 @@ DEFAULT_MACRO_EVENTS: List[Dict[str, str]] = [
     {"name": "Non-Farm Payrolls", "date": "2027-01-08", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "US CPI", "date": "2027-01-13", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "FOMC Rate Decision", "date": "2027-01-27", "time_et": "14:00", "tier": "TIER_1"},
-    {"name": "Core PCE", "date": "2027-01-29", "time_et": "08:30", "tier": "TIER_1"},
+    {"name": "Core PCE", "date": "2027-01-28", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "Non-Farm Payrolls", "date": "2027-02-05", "time_et": "08:30", "tier": "TIER_1"},
-    {"name": "US CPI", "date": "2027-02-10", "time_et": "08:30", "tier": "TIER_1"},
-    {"name": "Core PCE", "date": "2027-02-26", "time_et": "08:30", "tier": "TIER_1"},
+    {"name": "US CPI", "date": "2027-02-11", "time_et": "08:30", "tier": "TIER_1"},
+    {"name": "Core PCE", "date": "2027-02-25", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "Non-Farm Payrolls", "date": "2027-03-05", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "US CPI", "date": "2027-03-10", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "FOMC Rate Decision", "date": "2027-03-17", "time_et": "14:00", "tier": "TIER_1"},
@@ -82,7 +82,8 @@ DEFAULT_MACRO_EVENTS: List[Dict[str, str]] = [
     {"name": "Core PCE", "date": "2027-09-30", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "Non-Farm Payrolls", "date": "2027-10-08", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "US CPI", "date": "2027-10-14", "time_et": "08:30", "tier": "TIER_1"},
-    {"name": "FOMC Rate Decision", "date": "2027-10-27", "time_et": "14:00", "tier": "TIER_1"},
+    # Note: The Federal Reserve's Oct 26-27, 2027 FOMC meeting is dedicated to monetary-policy
+    # strategy rather than a scheduled rate decision (no rate-decision release time invented).
     {"name": "Core PCE", "date": "2027-10-28", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "Non-Farm Payrolls", "date": "2027-11-05", "time_et": "08:30", "tier": "TIER_1"},
     {"name": "US CPI", "date": "2027-11-10", "time_et": "08:30", "tier": "TIER_1"},
