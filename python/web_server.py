@@ -834,24 +834,28 @@ def _log_chat_recommendations(
     from datetime import datetime as _dt, timezone as _tz
     ts = _dt.now(_tz.utc).isoformat()
     spot_by_ticker = _live_spot_prices()
+    spy_spot = spot_by_ticker.get("SPY")
     logged = 0
     try:
         service = get_persistence_service()
         for reco in recos:
             spot = spot_by_ticker.get(reco["ticker"])
+            votes: Dict[str, Any] = {
+                "source": "chat_recommendation",
+                "price": spot,
+                "level": reco["level"],
+                "agreement_score_sa": agreement_sa,
+                "agreement_score_basis": extract_agreement_basis(raw_payload_json),
+            }
+            if spy_spot is not None and spy_spot > 0:
+                votes["spy_price"] = spy_spot
             service.append_decision_log({
                 "session_id": turn_id,
                 "ticker": reco["ticker"],
                 "action_proposed": reco["action"],
                 "decision_outcome": "RECOMMENDED",
                 # price = live spot at decision time (backtest entry); level = stop/limit the bullet cites
-                "votes": {
-                    "source": "chat_recommendation",
-                    "price": spot,
-                    "level": reco["level"],
-                    "agreement_score_sa": agreement_sa,
-                    "agreement_score_basis": extract_agreement_basis(raw_payload_json),
-                },
+                "votes": votes,
                 "transcript_text": reco["text"],
                 "timestamp": ts,
                 "price": spot,
@@ -880,15 +884,26 @@ def _log_alert_event(event: Dict[str, Any]) -> bool:
     price = event.get("price")
     if price is None and str(event.get("metric") or "").lower() == "price":
         price = event.get("observed_value")
-    if price is None:
+    live_spots: Optional[Dict[str, float]] = None
+    if price is None or event.get("spy_price") is None:
         try:
-            price = _live_spot_prices().get(ticker)
+            live_spots = _live_spot_prices()
         except Exception:
-            price = None
+            live_spots = {}
+    if price is None and live_spots:
+        price = live_spots.get(ticker)
     try:
         price = float(price) if price is not None and float(price) > 0 else None
     except (TypeError, ValueError):
         price = None
+
+    spy_price = event.get("spy_price")
+    if spy_price is None and live_spots:
+        spy_price = live_spots.get("SPY")
+    try:
+        spy_price = float(spy_price) if spy_price is not None and float(spy_price) > 0 else None
+    except (TypeError, ValueError):
+        spy_price = None
 
     action = infer_alert_action(event)
     votes: Dict[str, Any] = {
@@ -904,6 +919,8 @@ def _log_alert_event(event: Dict[str, Any]) -> bool:
         "target_value": event.get("target_value"),
         "market_status": str(event.get("market_status") or "UNKNOWN"),
     }
+    if spy_price is not None:
+        votes["spy_price"] = spy_price
     if event.get("news_category"):
         votes["news_category"] = str(event.get("news_category"))
     if event.get("direction"):

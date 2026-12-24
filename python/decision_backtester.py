@@ -3,16 +3,23 @@
 Evaluates historical decision_log entries against cached/provided OHLCV daily
 bars to quantify:
   1. Gross forward price moves from the logged/entry price (`ret_1d_pct`,
-     `ret_3d_pct`, `ret_5d_pct`, `max_favorable_pct`, `max_adverse_pct`) —
-     price-only moves excluding broker commissions, FX fees, and slippage
-     (not net realised trade profitability).
-  2. Relative benchmark performance vs SPY (`vs_spy_5d_pct`, `hit`) computed
-     close-to-close across identical start and end trading dates for both the
-     stock and SPY so intraday entry prices never skew benchmark alpha.
+     `ret_3d_pct`, `ret_5d_pct`, `max_favorable_pct`, `max_adverse_pct`).
+  2. Estimated net directional payoff (`net_directional_ret_5d_pct`,
+     `net_profitable`) after Nordea percentage execution friction from
+     `broker_fees.round_trip_costs()` (full round-trip for BUY/ADD/EXECUTE/
+     ACCUMULATE, one-way half round-trip for TRIM/SELL/EXIT/REDUCE/LIQUIDATE,
+     0% for HOLD/REJECT/AVOID; excludes EUR minimum fee floor when tranche
+     notional is not logged).
+  3. Relative benchmark performance vs SPY (`vs_spy_5d_pct`, `hit`):
+     - When both stock and SPY entry spots are logged (`logged_spot_pair`),
+       both are measured from the contemporaneous decision-time spot to the
+       exact +5 session close.
+     - Otherwise (`close_to_close_exact_dates`), both are measured close-to-
+       close across identical start and end trading dates so intraday entry
+       prices never skew benchmark alpha.
 
 A decision is scored only once five full sessions have closed after its anchor
-session and both the stock and SPY have final bars on the exact start and end
-dates.
+session and both the stock and SPY have final bars on the required exact dates.
 """
 
 from __future__ import annotations
@@ -36,12 +43,23 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "scoring_metric": "relative_vs_spy_close_to_close_5d",
     "benchmark_ticker": BENCHMARK_TICKER,
     "holding_sessions": HOLDING_SESSIONS,
-    "benchmark_alignment": "close_to_close_exact_dates",
-    "realized_return_basis": "entry_price_to_5d_close_gross_unadjusted_for_fees",
+    "benchmark_alignment": "logged_spot_pair_when_available_else_close_to_close_exact_dates",
+    "realized_return_basis": "entry_price_to_5d_close_gross_with_nordea_pct_friction_net_estimate",
 }
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
+_OPENING_ORDER_ACTIONS = {"BUY", "ADD", "EXECUTE", "ACCUMULATE"}
+_CLOSING_ORDER_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE"}
 _NON_TICKER_LABELS = {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}
+
+try:
+    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, round_trip_costs as _broker_round_trip_costs
+except ImportError:
+    try:
+        from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, round_trip_costs as _broker_round_trip_costs
+    except ImportError:
+        DEFAULT_US_FRICTION_HURDLE_PCT = 0.85
+        _broker_round_trip_costs = None
 
 try:
     from yahoo_throttle import YAHOO_THROTTLE, is_rate_limit_error
@@ -469,22 +487,73 @@ def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
         return None
 
 
-def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, end: date) -> Optional[float]:
-    """Benchmark close-to-close return between exact trading dates; None if either observation is missing."""
-    if bars is None or end < start:
+def _resolve_friction_model(friction_pct: Optional[float] = None) -> Dict[str, Any]:
+    """Resolve percentage round-trip friction cost from explicit override or broker_fees."""
+    if friction_pct is not None:
+        val = _safe_float(friction_pct)
+        if val is None or val < 0.0:
+            raise ValueError("friction_pct must be a finite non-negative number")
+        return {
+            "source": "explicit_override",
+            "nordea_level": None,
+            "us_round_trip_pct": round(val, 4),
+            "min_fee_eur_per_trade": None,
+            "excludes_min_fee_floor": True,
+        }
+    if _broker_round_trip_costs is not None:
+        try:
+            costs = _broker_round_trip_costs()
+            rt = _safe_float(costs.get("us_round_trip_pct"))
+            if rt is not None and rt >= 0.0:
+                return {
+                    "source": "broker_fees",
+                    "nordea_level": costs.get("nordea_level"),
+                    "us_round_trip_pct": round(rt, 4),
+                    "min_fee_eur_per_trade": costs.get("min_fee_eur_per_trade"),
+                    "excludes_min_fee_floor": True,
+                }
+        except Exception:
+            pass
+    return {
+        "source": "default_hurdle",
+        "nordea_level": None,
+        "us_round_trip_pct": round(float(DEFAULT_US_FRICTION_HURDLE_PCT), 4),
+        "min_fee_eur_per_trade": None,
+        "excludes_min_fee_floor": True,
+    }
+
+
+def _action_friction_pct(action: str, round_trip_pct: float) -> float:
+    """Estimated percentage execution friction by action class (0% when no order is executed)."""
+    act = str(action or "").strip().upper()
+    if act in _OPENING_ORDER_ACTIONS:
+        return round_trip_pct
+    if act in _CLOSING_ORDER_ACTIONS:
+        return round_trip_pct / 2.0
+    return 0.0
+
+
+def _bar_close_on_date(bars: Optional[Tuple[Any, List[date]]], target: date) -> Optional[float]:
+    """Exact-date closing price from final bars; None when that date is absent or non-positive."""
+    if bars is None:
         return None
     df, dates = bars
     if not dates:
         return None
-    start_idx = bisect_left(dates, start)
-    end_idx = bisect_left(dates, end)
-    if start_idx >= len(dates) or dates[start_idx] != start:
+    idx = bisect_left(dates, target)
+    if idx >= len(dates) or dates[idx] != target:
         return None
-    if end_idx >= len(dates) or dates[end_idx] != end:
+    val = _safe_float(df["Close"].iloc[idx])
+    return val if (val is not None and val > 0) else None
+
+
+def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, end: date) -> Optional[float]:
+    """Benchmark close-to-close return between exact trading dates; None if either observation is missing."""
+    if bars is None or end < start:
         return None
-    first = _safe_float(df["Close"].iloc[start_idx])
-    last = _safe_float(df["Close"].iloc[end_idx])
-    if not first or first <= 0 or last is None or last <= 0:
+    first = _bar_close_on_date(bars, start)
+    last = _bar_close_on_date(bars, end)
+    if not first or not last:
         return None
     return (last / first - 1.0) * 100.0
 
@@ -496,16 +565,22 @@ def _evaluate_entry_window(
     decision_date: date,
     logged_price: Optional[float],
     action: str,
+    logged_spy_price: Optional[float] = None,
+    round_trip_friction_pct: float = 0.0,
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Evaluate one entry's 5-session gross forward move and close-to-close SPY-aligned performance.
+    """Evaluate one entry's 5-session gross move, net directional estimate, and SPY-aligned performance.
 
     Returns ("ok", metrics), ("pending", None), or ("skip", None).
-    - Relative benchmark performance (`vs_spy_5d_pct`, `hit`) ALWAYS pairs the stock's and SPY's
-      daily closes on the exact same `[benchmark_start_date -> benchmark_end_date]` window.
+    - When both `logged_price` and `logged_spy_price` are present (`logged_spot_pair`), stock and
+      SPY are measured from their contemporaneous decision-time spots to the exact +5 session close.
+    - Otherwise (`close_to_close_exact_dates`), relative benchmark performance (`vs_spy_5d_pct`,
+      `hit`) pairs stock and SPY daily closes on the exact same `[benchmark_start_date ->
+      benchmark_end_date]` window.
     - Gross forward moves (`ret_1d_pct`, `ret_3d_pct`, `ret_5d_pct`, MFE/MAE) start from
-      `entry_price` (logged spot when provided, else `benchmark_entry_price`).
+      `entry_price` (logged spot when provided, else `anchor_close`).
     """
     has_logged_price = bool(logged_price and logged_price > 0)
+    has_logged_spy_price = bool(logged_spy_price and logged_spy_price > 0)
     ge_pos = bisect_left(bar_dates, decision_date)
     if ge_pos < len(bar_dates) and bar_dates[ge_pos] == decision_date:
         anchor_pos = ge_pos
@@ -524,20 +599,35 @@ def _evaluate_entry_window(
     if end_pos >= len(bar_dates):
         return "pending", None
 
-    benchmark_entry_price = _safe_float(df.iloc[anchor_pos]["Close"])
+    anchor_close = _safe_float(df.iloc[anchor_pos]["Close"])
     end_close = _safe_float(df.iloc[end_pos]["Close"])
-    if not benchmark_entry_price or benchmark_entry_price <= 0 or not end_close or end_close <= 0:
+    if not anchor_close or anchor_close <= 0 or not end_close or end_close <= 0:
         return "skip", None
 
-    entry_price = float(logged_price) if has_logged_price else float(benchmark_entry_price)
+    entry_price = float(logged_price) if has_logged_price else float(anchor_close)
     if entry_price <= 0:
         return "skip", None
 
     benchmark_start_date = bar_dates[anchor_pos]
     benchmark_end_date = bar_dates[end_pos]
-    spy_ret_5d = _benchmark_return_pct(spy_bars, benchmark_start_date, benchmark_end_date)
-    if spy_ret_5d is None:
-        return "pending", None
+
+    if has_logged_price and has_logged_spy_price:
+        spy_end_close = _bar_close_on_date(spy_bars, benchmark_end_date)
+        if spy_end_close is None:
+            return "pending", None
+        spy_entry_ref = float(logged_spy_price)
+        spy_ret_5d = ((spy_end_close - spy_entry_ref) / spy_entry_ref) * 100.0
+        benchmark_entry_price = entry_price
+        benchmark_alignment = "logged_spot_pair"
+    else:
+        spy_start_close = _bar_close_on_date(spy_bars, benchmark_start_date)
+        spy_end_close = _bar_close_on_date(spy_bars, benchmark_end_date)
+        if spy_start_close is None or spy_end_close is None:
+            return "pending", None
+        spy_entry_ref = spy_start_close
+        spy_ret_5d = ((spy_end_close - spy_start_close) / spy_start_close) * 100.0
+        benchmark_entry_price = float(anchor_close)
+        benchmark_alignment = "close_to_close_exact_dates"
 
     fwd = df.iloc[anchor_pos + 1 : end_pos + 1]
     closes = [float(x) for x in fwd["Close"].tolist()]
@@ -557,24 +647,34 @@ def _evaluate_entry_window(
     benchmark_stock_ret_5d = round(benchmark_stock_ret_5d_raw, 2)
     vs_spy_5d = round(benchmark_stock_ret_5d_raw - spy_ret_5d, 2)
     hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
-    realized_favorable = ret_5d_raw < 0.0 if action in DEFENSIVE_ACTIONS else ret_5d_raw > 0.0
+
+    gross_directional_5d = -ret_5d_raw if action in DEFENSIVE_ACTIONS else ret_5d_raw
+    applied_friction_pct = _action_friction_pct(action, round_trip_friction_pct)
+    net_directional_5d_raw = gross_directional_5d - applied_friction_pct
+    realized_favorable = gross_directional_5d > 0.0
+    net_profitable = net_directional_5d_raw > 0.0
 
     return "ok", {
         "entry_price": round(entry_price, 4),
         "entry_price_source": "logged_price" if has_logged_price else "session_close",
+        "benchmark_alignment": benchmark_alignment,
         "benchmark_start_date": benchmark_start_date.isoformat(),
         "benchmark_end_date": benchmark_end_date.isoformat(),
         "benchmark_entry_price": round(benchmark_entry_price, 4),
+        "benchmark_spy_entry_price": round(spy_entry_ref, 4),
         "ret_1d_pct": ret_1d,
         "ret_3d_pct": ret_3d,
         "ret_5d_pct": ret_5d,
         "benchmark_stock_ret_5d_pct": benchmark_stock_ret_5d,
         "spy_ret_5d_pct": round(spy_ret_5d, 2),
         "vs_spy_5d_pct": vs_spy_5d,
+        "estimated_friction_pct": round(applied_friction_pct, 2),
+        "net_directional_ret_5d_pct": round(net_directional_5d_raw, 2),
         "max_favorable_pct": mfe,
         "max_adverse_pct": mae,
         "hit": hit,
         "realized_favorable": realized_favorable,
+        "net_profitable": net_profitable,
     }
 
 
@@ -607,12 +707,15 @@ def backtest_decision_log(
     decision_log: List[Dict[str, Any]],
     history_provider: Optional[Callable[[str], Any]] = None,
     max_entries: int = 25,
+    friction_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Evaluates decision_log entries against forward historical OHLCV bars.
 
     ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
     exact-date observations for those sessions, are not complete.
     """
+    friction_model = _resolve_friction_model(friction_pct)
+    rt_friction = float(friction_model["us_round_trip_pct"])
     entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(decision_log)
     provider = history_provider or _default_history_provider
 
@@ -649,9 +752,19 @@ def backtest_decision_log(
         logged_price = _safe_float(
             item.get("price") or item.get("price_at_eval") or item.get("entry_price") or votes.get("price")
         )
+        logged_spy_price = _safe_float(
+            item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
+        )
         action = _extract_action_from_entry(item)
         status, metrics = _evaluate_entry_window(
-            df, bar_dates, final_bars(BENCHMARK_TICKER), decision_date, logged_price, action
+            df,
+            bar_dates,
+            final_bars(BENCHMARK_TICKER),
+            decision_date,
+            logged_price,
+            action,
+            logged_spy_price=logged_spy_price,
+            round_trip_friction_pct=rt_friction,
         )
         if status == "pending":
             pending += 1
@@ -669,12 +782,14 @@ def backtest_decision_log(
         evaluated.append(row_res)
 
         bucket = by_action.setdefault(
-            action, {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_vs_spy_pct": 0.0, "sum_mae_pct": 0.0}
+            action,
+            {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_net_5d_pct": 0.0, "sum_vs_spy_pct": 0.0, "sum_mae_pct": 0.0},
         )
         bucket["count"] += 1
         if metrics["hit"]:
             bucket["hits"] += 1
         bucket["sum_5d_pct"] += metrics["ret_5d_pct"]
+        bucket["sum_net_5d_pct"] += metrics["net_directional_ret_5d_pct"]
         bucket["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
         bucket["sum_mae_pct"] += metrics["max_adverse_pct"]
 
@@ -685,6 +800,7 @@ def backtest_decision_log(
             "count": b["count"],
             "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
             "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+            "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
             "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
             "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
         }
@@ -699,11 +815,14 @@ def backtest_decision_log(
         "evaluated_count": n,
         "pending_count": pending,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
+        "net_profitable_rate_pct": round((sum(1 for e in evaluated if e["net_profitable"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_net_directional_ret_5d_pct": round(sum(e["net_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
+        "friction_model": friction_model,
         "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_action": by_action_summary,
         "entries": evaluated,
@@ -780,12 +899,15 @@ def backtest_alert_log(
     decision_log: List[Dict[str, Any]],
     history_provider: Optional[Callable[[str], Any]] = None,
     max_entries: int = 50,
+    friction_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Evaluates logged Alert Sentinel events against forward OHLCV bars to measure false-alarm rates.
 
     Isolated from Council `backtest_decision_log()` (alert rows omit `agreement_score_sa`).
     Deduplicates by (date, ticker, rule_group) so repeated intraday firings do not inflate counts.
     """
+    friction_model = _resolve_friction_model(friction_pct)
+    rt_friction = float(friction_model["us_round_trip_pct"])
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
     alert_entries = [e for e in _flatten_decision_entries(raw_list) if _is_alert_decision_entry(e)]
     alert_entries.sort(key=lambda e: _sort_key_utc(_entry_timestamp(e)))
@@ -840,9 +962,19 @@ def backtest_alert_log(
         logged_price = None if is_rot_alert else _safe_float(
             item.get("price") or item.get("entry_price") or votes.get("price")
         )
+        logged_spy_price = None if is_rot_alert else _safe_float(
+            item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
+        )
         action = _extract_action_from_entry(item)
         status, metrics = _evaluate_entry_window(
-            df, bar_dates, final_bars(BENCHMARK_TICKER), decision_date, logged_price, action
+            df,
+            bar_dates,
+            final_bars(BENCHMARK_TICKER),
+            decision_date,
+            logged_price,
+            action,
+            logged_spy_price=logged_spy_price,
+            round_trip_friction_pct=rt_friction,
         )
         if status == "pending":
             pending += 1
@@ -873,6 +1005,7 @@ def backtest_alert_log(
                 "false_alarms": 0,
                 "sum_1d_pct": 0.0,
                 "sum_5d_pct": 0.0,
+                "sum_net_5d_pct": 0.0,
                 "sum_vs_spy_pct": 0.0,
                 "sum_mae_pct": 0.0,
                 "sum_mfe_pct": 0.0,
@@ -885,6 +1018,7 @@ def backtest_alert_log(
             b["false_alarms"] += 1
         b["sum_1d_pct"] += metrics["ret_1d_pct"]
         b["sum_5d_pct"] += metrics["ret_5d_pct"]
+        b["sum_net_5d_pct"] += metrics["net_directional_ret_5d_pct"]
         b["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
         b["sum_mae_pct"] += metrics["max_adverse_pct"]
         b["sum_mfe_pct"] += metrics["max_favorable_pct"]
@@ -902,6 +1036,7 @@ def backtest_alert_log(
                 "false_alarm_rate_pct": round((b["false_alarms"] / b["count"]) * 100.0, 1),
                 "avg_ret_1d_pct": round(b["sum_1d_pct"] / b["count"], 2),
                 "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+                "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
                 "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
                 "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
                 "avg_mfe_pct": round(b["sum_mfe_pct"] / b["count"], 2),
@@ -919,12 +1054,15 @@ def backtest_alert_log(
         "pending_count": pending,
         "hit_rate_pct": hit_rate,
         "false_alarm_rate_pct": round(100.0 - hit_rate, 1) if hit_rate is not None else None,
+        "net_profitable_rate_pct": round((sum(1 for e in evaluated if e["net_profitable"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_net_directional_ret_5d_pct": round(sum(e["net_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mfe_pct": round(sum(e["max_favorable_pct"] for e in evaluated) / n, 2) if n else None,
+        "friction_model": friction_model,
         "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_rule": dict(by_rule_items),
         "entries": evaluated,

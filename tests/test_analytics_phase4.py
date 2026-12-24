@@ -219,6 +219,110 @@ class TestMacroCalendarShield(unittest.TestCase):
         self.assertEqual(dst_edt["next_event"]["name"], "FOMC Rate Decision")
         self.assertEqual(dst_edt["next_event"]["hours_away"], 48.0)
 
+    def test_extended_2027_coverage_lead_time_warning_and_safe_rescheduling(self):
+        # 1. Default schedule now covers official 2027 Q2-Q4 Tier-1 releases through 2027-12-22.
+        q3_fomc = get_macro_calendar_status(
+            now_ny=datetime(2027, 9, 14, 20, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(q3_fomc["shield_active"])
+        self.assertEqual(q3_fomc["next_event"]["name"], "FOMC Rate Decision")
+        self.assertEqual(q3_fomc["next_event"]["date"], "2027-09-15")
+        self.assertEqual(q3_fomc["last_tier1_event_date"], "2027-12-22")
+        self.assertFalse(q3_fomc["calendar_coverage_warning"])
+        self.assertFalse(q3_fomc["calendar_coverage_exhausted"])
+
+        # 2. Proactive 30-day lead-time warning fires before coverage expires, and clears when custom 2028 events exist.
+        warn_dt = datetime(2027, 12, 1, 12, 0, tzinfo=NY_TZ)  # 21 days before 2027-12-22
+        warn_st = get_macro_calendar_status(now_ny=warn_dt, calendar_path="__nonexistent__.json")
+        self.assertTrue(warn_st["calendar_coverage_warning"])
+        self.assertFalse(warn_st["calendar_coverage_exhausted"])
+        self.assertEqual(warn_st["days_until_calendar_exhausted"], 21)
+
+        with tempfile.TemporaryDirectory() as td:
+            ext_path = os.path.join(td, "ext_2028.json")
+            with open(ext_path, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "FOMC Rate Decision", "date": "2028-01-26", "time_et": "14:00", "tier": "TIER_1"}], fh)
+            extended_st = get_macro_calendar_status(now_ny=warn_dt, calendar_path=ext_path)
+            self.assertFalse(extended_st["calendar_coverage_warning"])
+            self.assertEqual(extended_st["last_tier1_event_date"], "2028-01-26")
+
+            # 3. Valid `replaces_date` moves a built-in Tier-1 date cleanly without leaving a phantom duplicate.
+            resched_path = os.path.join(td, "resched.json")
+            with open(resched_path, "w", encoding="utf-8") as fh:
+                json.dump([{
+                    "name": "US CPI",
+                    "date": "2027-02-11",
+                    "time_et": "08:30",
+                    "tier": "TIER_1",
+                    "replaces_date": "2027-02-10",
+                }], fh)
+            # On 2027-02-09 08:00 (24.5h before old Feb 10, 48.5h before new Feb 11) -> old Feb 10 is gone!
+            before_new_window = get_macro_calendar_status(
+                now_ny=datetime(2027, 2, 9, 8, 0, tzinfo=NY_TZ),
+                calendar_path=resched_path,
+            )
+            self.assertEqual(before_new_window["reschedules_applied"], 1)
+            self.assertEqual(before_new_window["next_event"]["name"], "US CPI")
+            self.assertEqual(before_new_window["next_event"]["date"], "2027-02-11")
+            self.assertFalse(before_new_window["shield_active"])
+            # Inside 24h of rescheduled Feb 11 -> shield active!
+            in_new_window = get_macro_calendar_status(
+                now_ny=datetime(2027, 2, 10, 12, 0, tzinfo=NY_TZ),
+                calendar_path=resched_path,
+            )
+            self.assertTrue(in_new_window["shield_active"])
+            self.assertEqual(in_new_window["sizing_dampener"], 0.5)
+
+            # 4. Out-of-bounds reschedule (>31d shift into the past), chained shift, malformed replaces_date,
+            #    and TIER_2 downgrade during reschedule cannot disable Tier-1 protection.
+            sabotage_path = os.path.join(td, "sabotage.json")
+            with open(sabotage_path, "w", encoding="utf-8") as fh:
+                json.dump([
+                    {"name": "FOMC Rate Decision", "date": "2026-01-05", "time_et": "14:00", "tier": "TIER_1", "replaces_date": "2026-12-09"},
+                    {"name": "FOMC Rate Decision", "date": "2026-12-10", "time_et": "14:00", "tier": "TIER_1", "replaces_date": "not-a-date"},
+                ], fh)
+            sab_st = get_macro_calendar_status(
+                now_ny=datetime(2026, 12, 8, 20, 0, tzinfo=NY_TZ),
+                calendar_path=sabotage_path,
+            )
+            self.assertTrue(sab_st["shield_active"])
+            self.assertEqual(sab_st["next_event"]["date"], "2026-12-09")
+            self.assertEqual(sab_st["custom_events_rejected"], 2)
+
+            # Chained 20-day + 20-day backward shift (>31 days total from origin 2026-12-09) is blocked.
+            chain_path = os.path.join(td, "chain.json")
+            with open(chain_path, "w", encoding="utf-8") as fh:
+                json.dump([
+                    {"name": "FOMC Rate Decision", "date": "2026-11-19", "time_et": "14:00", "tier": "TIER_1", "replaces_date": "2026-12-09"},
+                    {"name": "FOMC Rate Decision", "date": "2026-10-30", "time_et": "14:00", "tier": "TIER_1", "replaces_date": "2026-11-19"},
+                ], fh)
+            chain_st = get_macro_calendar_status(
+                now_ny=datetime(2026, 11, 18, 20, 0, tzinfo=NY_TZ),
+                calendar_path=chain_path,
+            )
+            self.assertTrue(chain_st["shield_active"])
+            self.assertEqual(chain_st["next_event"]["date"], "2026-11-19")
+            self.assertEqual(chain_st["custom_events_rejected"], 1)
+
+            # Rescheduling a Tier-1 event with tier="TIER_2" keeps TIER_1 protection intact.
+            down_resched = os.path.join(td, "down_resched.json")
+            with open(down_resched, "w", encoding="utf-8") as fh:
+                json.dump([{
+                    "name": "US CPI",
+                    "date": "2027-02-11",
+                    "time_et": "08:30",
+                    "tier": "TIER_2",
+                    "replaces_date": "2027-02-10",
+                }], fh)
+            down_st = get_macro_calendar_status(
+                now_ny=datetime(2027, 2, 10, 12, 0, tzinfo=NY_TZ),
+                calendar_path=down_resched,
+            )
+            self.assertTrue(down_st["shield_active"])
+            self.assertEqual(down_st["next_event"]["tier"], "TIER_1")
+            self.assertEqual(down_st["tier1_downgrades_blocked"], 1)
+
 
 class TestPhase4ExecutionAndRouter(unittest.TestCase):
     def setUp(self):

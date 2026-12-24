@@ -224,7 +224,7 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertAlmostEqual(e["spy_ret_5d_pct"], 0.0, places=2)
         self.assertAlmostEqual(e["vs_spy_5d_pct"], 0.0, places=2)
         self.assertFalse(e["hit"])
-        self.assertEqual(res["evaluation_methodology"]["benchmark_alignment"], "close_to_close_exact_dates")
+        self.assertEqual(e["benchmark_alignment"], "close_to_close_exact_dates")
         self.assertEqual(res["evaluation_methodology"]["scoring_metric"], "relative_vs_spy_close_to_close_5d")
 
         # Without a logged entry price, stock and SPY still use identical session-close observations.
@@ -351,6 +351,98 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         spy_full = pd.DataFrame({"Close": [100.0] * 8}, index=idx)
         res_no_prior = backtest_decision_log(sat_log, history_provider={"UMAC": umac, "SPY": spy_full}.get)
         self.assertEqual((res_no_prior["evaluated_count"], res_no_prior["pending_count"]), (0, 1))
+
+    def test_backtest_contemporaneous_spy_spot_pair_and_net_friction_returns(self):
+        """Contemporaneous (stock, SPY) intraday spots capture true intraday alpha, and friction-adjusted
+        net directional returns distinguish gross price moves from net profitability."""
+        idx = pd.bdate_range("2026-11-02", periods=7, tz="America/New_York")
+        # Tue 2026-11-03 10:30 ET: UMAC spot=10.00, SPY spot=100.00.
+        # UMAC rallies +8% into close (10.80) while SPY rallies +2% (102.00); both flat over next 5 sessions.
+        umac = pd.DataFrame({"Close": [9.9, 10.8, 10.8, 10.8, 10.8, 10.8, 10.8]}, index=idx)
+        spy = pd.DataFrame({"Close": [99.0, 102.0, 102.0, 102.0, 102.0, 102.0, 102.0]}, index=idx)
+
+        paired_log = _scored([{
+            "ticker": "UMAC",
+            "action": "BUY",
+            "timestamp": "2026-11-03T15:30:00Z",
+            "votes": {"price": 10.0, "spy_price": 100.0},
+        }])
+        res = backtest_decision_log(paired_log, history_provider={"UMAC": umac, "SPY": spy}.get, friction_pct=1.2)
+        e = res["entries"][0]
+        self.assertEqual(e["benchmark_alignment"], "logged_spot_pair")
+        self.assertEqual(e["benchmark_entry_price"], 10.0)
+        self.assertEqual(e["benchmark_spy_entry_price"], 100.0)
+        self.assertAlmostEqual(e["ret_5d_pct"], 8.0, places=2)
+        self.assertAlmostEqual(e["benchmark_stock_ret_5d_pct"], 8.0, places=2)
+        self.assertAlmostEqual(e["spy_ret_5d_pct"], 2.0, places=2)
+        self.assertAlmostEqual(e["vs_spy_5d_pct"], 6.0, places=2)
+        self.assertTrue(e["hit"])
+        # BUY incurs full round-trip friction (1.2%): +8.0% - 1.2% = +6.8% net directional.
+        self.assertAlmostEqual(e["estimated_friction_pct"], 1.2, places=2)
+        self.assertAlmostEqual(e["net_directional_ret_5d_pct"], 6.8, places=2)
+        self.assertTrue(e["net_profitable"])
+
+        # Missing SPY end bar STILL fails closed to pending even with logged spy_price.
+        spy_missing_end = spy.iloc[:-1]
+        res_pending = backtest_decision_log(paired_log, history_provider={"UMAC": umac, "SPY": spy_missing_end}.get)
+        self.assertEqual((res_pending["evaluated_count"], res_pending["pending_count"]), (0, 1))
+
+        # Action-class friction: BUY (+0.5% gross vs 1.2% RT -> net -0.7% unprofitable),
+        # TRIM (-0.4% stock move -> +0.4% gross avoided vs 0.6% 1-way -> net -0.2% unprofitable),
+        # HOLD (+0.5% gross vs 0.0% friction -> net +0.5% profitable).
+        small_up = pd.DataFrame({"Close": [10.0, 10.0, 10.01, 10.02, 10.03, 10.04, 10.05]}, index=idx)
+        small_dn = pd.DataFrame({"Close": [10.0, 10.0, 9.99, 9.98, 9.97, 9.96, 9.96]}, index=idx)
+        flat_spy = pd.DataFrame({"Close": [100.0] * 7}, index=idx)
+        mixed = _scored([
+            {"session_id": "m1", "ticker": "AAA", "action": "BUY", "date": "2026-11-03"},
+            {"session_id": "m2", "ticker": "BBB", "action": "TRIM", "date": "2026-11-03"},
+            {"session_id": "m3", "ticker": "CCC", "action": "HOLD", "date": "2026-11-03"},
+        ])
+        res_mix = backtest_decision_log(
+            mixed,
+            history_provider={"AAA": small_up, "BBB": small_dn, "CCC": small_up, "SPY": flat_spy}.get,
+            friction_pct=1.2,
+        )
+        by_tk = {row["ticker"]: row for row in res_mix["entries"]}
+        self.assertTrue(by_tk["AAA"]["realized_favorable"])
+        self.assertFalse(by_tk["AAA"]["net_profitable"])
+        self.assertAlmostEqual(by_tk["AAA"]["net_directional_ret_5d_pct"], -0.7, places=2)
+        self.assertTrue(by_tk["BBB"]["realized_favorable"])
+        self.assertFalse(by_tk["BBB"]["net_profitable"])
+        self.assertAlmostEqual(by_tk["BBB"]["estimated_friction_pct"], 0.6, places=2)
+        self.assertAlmostEqual(by_tk["BBB"]["net_directional_ret_5d_pct"], -0.2, places=2)
+        self.assertTrue(by_tk["CCC"]["net_profitable"])
+        self.assertAlmostEqual(by_tk["CCC"]["estimated_friction_pct"], 0.0, places=2)
+        self.assertAlmostEqual(res_mix["net_profitable_rate_pct"], 33.3, places=1)
+        self.assertEqual(res_mix["friction_model"]["us_round_trip_pct"], 1.2)
+
+        with self.assertRaises(ValueError):
+            backtest_decision_log(mixed, history_provider={"SPY": flat_spy}.get, friction_pct=-0.5)
+
+    def test_decision_and_alert_loggers_capture_contemporaneous_spy_spot(self):
+        logged = []
+
+        class FakeSvc:
+            def append_decision_log(self, entry, prepend=False, caller_role=None):
+                logged.append(entry)
+
+        text = "Agreement Score: 0.85\n### 🎯 Actionable Recommendations\n- **[BUY] UMAC** — Add at $8.80."
+        with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
+                patch.object(web_server, "_live_spot_prices", return_value={"UMAC": 8.82, "SPY": 605.25}):
+            n = web_server._log_chat_recommendations(text, "turn-spy-1", {"UMAC"})
+            ok = web_server._log_alert_event({
+                "event_id": "evt-spy-1",
+                "ticker": "UMAC",
+                "source": "manual",
+                "op": ">=",
+                "label": "Breakout",
+                "price": 8.85,
+                "triggered_at_utc": "2026-11-03T15:30:00Z",
+            })
+        self.assertEqual(n, 1)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(logged[0]["votes"]["spy_price"], 605.25, places=2)
+        self.assertAlmostEqual(logged[1]["votes"]["spy_price"], 605.25, places=2)
 
     def test_backtest_waits_for_five_closed_sessions(self):
         hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6])
