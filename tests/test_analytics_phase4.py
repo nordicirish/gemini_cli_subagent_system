@@ -1,6 +1,6 @@
 """Unit & Integration Tests for Phase 4 Python Analytics Offload."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import os
@@ -85,6 +85,139 @@ class TestMacroCalendarShield(unittest.TestCase):
             self.assertEqual(cal_expired["stop_tighten_factor"], 1.0)
             self.assertEqual(cal_expired["sizing_dampener"], 1.0)
             self.assertEqual(cal_expired["next_event"]["name"], "Non-Farm Payrolls")
+
+    def test_custom_calendar_merges_and_overrides_without_disabling_tier1_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Incomplete custom file (1 event) merges with defaults rather than replacing them.
+            partial_path = os.path.join(td, "partial.json")
+            with open(partial_path, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "Emergency FOMC", "date": "2026-11-30", "time_et": "11:00", "tier": "TIER_1"}], fh)
+            cal_partial = get_macro_calendar_status(
+                now_ny=datetime(2026, 11, 29, 12, 0, tzinfo=NY_TZ),
+                calendar_path=partial_path,
+            )
+            self.assertEqual(cal_partial["calendar_source"], "merged")
+            self.assertEqual(cal_partial["custom_events_applied"], 1)
+            self.assertEqual(cal_partial["next_event"]["name"], "Emergency FOMC")
+            # Default NFP on 2026-12-04 is still present after the custom event.
+            self.assertIn("Non-Farm Payrolls", [e["name"] for e in cal_partial["upcoming_events"]])
+
+            # 2. Same-(name, date) custom entry updates time_et in place without duplicating the event.
+            override_path = os.path.join(td, "override.json")
+            with open(override_path, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "  fomc   rate decision ", "date": "2026-12-09", "time_et": "14:30", "tier": "TIER_1"}], fh)
+            cal_override = get_macro_calendar_status(
+                now_ny=datetime(2026, 12, 8, 20, 0, tzinfo=NY_TZ),
+                calendar_path=override_path,
+            )
+            self.assertTrue(cal_override["shield_active"])
+            self.assertEqual(cal_override["next_event"]["time_et"], "14:30")
+            fomc_same_day = [e for e in cal_override["upcoming_events"] if e["date"] == "2026-12-09"]
+            self.assertEqual(len(fomc_same_day), 1)
+
+            # 3. Attempting to downgrade a default TIER_1 event to TIER_2 is blocked.
+            downgrade_path = os.path.join(td, "downgrade.json")
+            with open(downgrade_path, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "FOMC Rate Decision", "date": "2026-12-09", "time_et": "14:00", "tier": "TIER_2"}], fh)
+            cal_down = get_macro_calendar_status(
+                now_ny=datetime(2026, 12, 8, 20, 0, tzinfo=NY_TZ),
+                calendar_path=downgrade_path,
+            )
+            self.assertTrue(cal_down["shield_active"])
+            self.assertEqual(cal_down["next_event"]["tier"], "TIER_1")
+            self.assertEqual(cal_down["tier1_downgrades_blocked"], 1)
+
+    def test_malformed_stale_and_empty_custom_calendars_preserve_tier1_protection(self):
+        check_dt = datetime(2026, 12, 8, 20, 0, tzinfo=NY_TZ)  # 18h before default FOMC 2026-12-09 14:00
+        with tempfile.TemporaryDirectory() as td:
+            cases = [
+                ("bad_json.json", "{not valid json"),
+                ("wrong_root.json", json.dumps({"name": "FOMC"})),
+                ("empty_list.json", json.dumps([])),
+                ("bad_entries.json", json.dumps([
+                    {"name": "Bad Date", "date": "2026-02-30", "time_et": "08:30", "tier": "TIER_1"},
+                    {"name": "Trailing Garbage", "date": "2026-12-09xyz", "time_et": "08:30", "tier": "TIER_1"},
+                    {"name": "Bad Time", "date": "2026-12-09", "time_et": "25:99", "tier": "TIER_1"},
+                    {"name": "Bad Tier", "date": "2026-12-09", "time_et": "08:30", "tier": "HIGH"},
+                    {"name": "Spring DST Gap", "date": "2026-03-08", "time_et": "02:30", "tier": "TIER_1"},
+                ])),
+                ("stale_only.json", json.dumps([
+                    {"name": "Old CPI", "date": "2025-01-15", "time_et": "08:30", "tier": "TIER_1"},
+                ])),
+            ]
+            for filename, raw in cases:
+                with self.subTest(case=filename):
+                    p = os.path.join(td, filename)
+                    with open(p, "w", encoding="utf-8") as fh:
+                        fh.write(raw)
+                    st = get_macro_calendar_status(now_ny=check_dt, calendar_path=p)
+                    self.assertTrue(st["shield_active"])
+                    self.assertEqual(st["stop_tighten_factor"], 0.5)
+                    self.assertEqual(st["sizing_dampener"], 0.5)
+                    self.assertEqual(st["next_event"]["name"], "FOMC Rate Decision")
+                    if filename == "bad_entries.json":
+                        self.assertEqual(st["custom_events_rejected"], 5)
+                        self.assertEqual(st["calendar_source"], "defaults_fallback_invalid_custom")
+
+    def test_missing_events_coverage_exhausted_and_date_boundaries(self):
+        # Beyond the last scheduled default Tier-1 event -> calendar_coverage_exhausted flagged cleanly.
+        exhausted = get_macro_calendar_status(
+            now_ny=datetime(2028, 1, 15, 12, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertFalse(exhausted["shield_active"])
+        self.assertIsNone(exhausted["next_event"])
+        self.assertEqual(exhausted["upcoming_events"], [])
+        self.assertTrue(exhausted["calendar_coverage_exhausted"])
+
+        # UTC midnight boundary: 2026-12-09T01:00:00Z is 2026-12-08 20:00 EST (18h before FOMC 14:00 EST).
+        utc_midnight = get_macro_calendar_status(
+            now_ny=datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(utc_midnight["shield_active"])
+        self.assertEqual(utc_midnight["sizing_dampener"], 0.5)
+        self.assertEqual(utc_midnight["next_event"]["name"], "FOMC Rate Decision")
+        self.assertEqual(utc_midnight["next_event"]["hours_away"], 18.0)
+
+        # Exact 48h, 24h, and 30m post-event grace boundaries around 2026-12-09 14:00 EST FOMC.
+        at_48h = get_macro_calendar_status(
+            now_ny=datetime(2026, 12, 7, 14, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(at_48h["shield_active"])
+        self.assertEqual(at_48h["sizing_dampener"], 0.75)
+
+        outside_48h = get_macro_calendar_status(
+            now_ny=datetime(2026, 12, 7, 13, 50, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertFalse(outside_48h["shield_active"])
+        self.assertEqual(outside_48h["sizing_dampener"], 1.0)
+
+        at_24h = get_macro_calendar_status(
+            now_ny=datetime(2026, 12, 8, 14, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(at_24h["shield_active"])
+        self.assertEqual(at_24h["sizing_dampener"], 0.5)
+
+        at_grace_edge = get_macro_calendar_status(
+            now_ny=datetime(2026, 12, 9, 14, 30, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(at_grace_edge["shield_active"])
+        self.assertTrue(at_grace_edge["next_event"]["in_release_window"])
+
+        # Spring-forward DST boundary: 2027-03-10 08:30 EDT (after 2027-03-14? No, 2027-03-14 is DST start,
+        # so 2027-03-17 14:00 FOMC is in EDT!). 2027-03-15 14:00 EDT is exactly 48.0h before FOMC.
+        dst_edt = get_macro_calendar_status(
+            now_ny=datetime(2027, 3, 15, 14, 0, tzinfo=NY_TZ),
+            calendar_path="__nonexistent__.json",
+        )
+        self.assertTrue(dst_edt["shield_active"])
+        self.assertEqual(dst_edt["next_event"]["name"], "FOMC Rate Decision")
+        self.assertEqual(dst_edt["next_event"]["hours_away"], 48.0)
 
 
 class TestPhase4ExecutionAndRouter(unittest.TestCase):

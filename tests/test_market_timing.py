@@ -101,13 +101,26 @@ class TestTier2Calendar(unittest.TestCase):
 
     def test_tier2_events_never_drive_the_shield(self):
         with tempfile.TemporaryDirectory() as td:
+            # A Tier-2-only custom file merges with defaults: JOLTS (22h away) never triggers the
+            # shield AND never wipes out default Tier-1 events (Non-Farm Payrolls on 4 Dec).
             only_t2 = os.path.join(td, "t2.json")
             with open(only_t2, "w", encoding="utf-8") as fh:
                 json.dump([{"name": "JOLTS", "date": "2026-12-01", "time_et": "10:00", "tier": "TIER_2"}], fh)
             status = macro_calendar.get_macro_calendar_status(now_ny=_ny(2026, 11, 30, 12, 0), calendar_path=only_t2)
-        self.assertFalse(status["shield_active"])
-        self.assertIsNone(status["next_event"])
-        self.assertEqual(status["upcoming_events"], [])
+            self.assertFalse(status["shield_active"])
+            self.assertEqual(status["next_event"]["name"], "Non-Farm Payrolls")
+            self.assertTrue(all(e.get("tier") == "TIER_1" for e in status["upcoming_events"]))
+
+            # Even when no Tier-1 events follow at all, a Tier-2 release inside 24h stays shield-off.
+            future_t2 = os.path.join(td, "future_t2.json")
+            with open(future_t2, "w", encoding="utf-8") as fh:
+                json.dump([{"name": "JOLTS", "date": "2028-06-02", "time_et": "10:00", "tier": "TIER_2"}], fh)
+            future_status = macro_calendar.get_macro_calendar_status(
+                now_ny=_ny(2028, 6, 1, 12, 0), calendar_path=future_t2
+            )
+            self.assertFalse(future_status["shield_active"])
+            self.assertIsNone(future_status["next_event"])
+            self.assertEqual(future_status["upcoming_events"], [])
 
         # Default calendar: 1 Dec ISM/JOLTS is closer than NFP (4 Dec), but the shield still keys off NFP.
         default = macro_calendar.get_macro_calendar_status(now_ny=_ny(2026, 11, 30, 12, 0), calendar_path="__nonexistent__.json")

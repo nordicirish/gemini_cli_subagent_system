@@ -1,15 +1,24 @@
 """Deterministic Decision Log Backtester (Phase 2).
 
 Evaluates historical decision_log entries against cached/provided OHLCV daily
-bars to quantify realized 1d/3d/5d forward returns, max favorable/adverse
-excursion (MAE), and hit rates against SPY without burning LLM tokens. A decision
-is scored only once five full sessions have closed after it.
+bars to quantify:
+  1. Gross forward price moves from the logged/entry price (`ret_1d_pct`,
+     `ret_3d_pct`, `ret_5d_pct`, `max_favorable_pct`, `max_adverse_pct`) —
+     price-only moves excluding broker commissions, FX fees, and slippage
+     (not net realised trade profitability).
+  2. Relative benchmark performance vs SPY (`vs_spy_5d_pct`, `hit`) computed
+     close-to-close across identical start and end trading dates for both the
+     stock and SPY so intraday entry prices never skew benchmark alpha.
+
+A decision is scored only once five full sessions have closed after its anchor
+session and both the stock and SPY have final bars on the exact start and end
+dates.
 """
 
 from __future__ import annotations
 
-from bisect import bisect_right
-from datetime import date, datetime
+from bisect import bisect_left
+from datetime import date, datetime, timezone
 import json
 import math
 import re
@@ -21,6 +30,15 @@ from zoneinfo import ZoneInfo
 BENCHMARK_TICKER = "SPY"
 HOLDING_SESSIONS = 5
 _NY_TZ = ZoneInfo("America/New_York")
+_MIN_UTC_DT = datetime(1, 1, 1, tzinfo=timezone.utc)
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_EVALUATION_METHODOLOGY: Dict[str, Any] = {
+    "scoring_metric": "relative_vs_spy_close_to_close_5d",
+    "benchmark_ticker": BENCHMARK_TICKER,
+    "holding_sessions": HOLDING_SESSIONS,
+    "benchmark_alignment": "close_to_close_exact_dates",
+    "realized_return_basis": "entry_price_to_5d_close_gross_unadjusted_for_fees",
+}
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
 _NON_TICKER_LABELS = {"SESSION", "PORTFOLIO", "SYSTEM", "MARKET", "COUNCIL", "GLOBAL"}
@@ -349,9 +367,9 @@ def dedupe_decision_entries(
         actions = sorted({_extract_action_from_entry(e) for e in group})
         if len({_direction(a) for a in actions}) > 1:
             excluded_ids.update(id(e) for e in group)
-            dt = _parse_entry_date(_ts(group[0]))
+            dt = _parse_entry_datetime_ny(_ts(group[0]))
             conflicts.append({
-                "date": dt.strftime("%Y-%m-%d") if dt else "",
+                "date": dt.date().isoformat() if dt else "",
                 "ticker": ticker,
                 "session_id": sess,
                 "actions": actions,
@@ -365,8 +383,8 @@ def dedupe_decision_entries(
             continue
         ticker = _extract_ticker_from_entry(e)
         if ticker:
-            dt = _parse_entry_date(_ts(e))
-            key = (dt.strftime("%Y-%m-%d") if dt else "", ticker, _extract_action_from_entry(e))
+            dt = _parse_entry_datetime_ny(_ts(e))
+            key = (dt.date().isoformat() if dt else "", ticker, _extract_action_from_entry(e))
             if key in seen:
                 duplicates += 1
                 continue
@@ -375,35 +393,43 @@ def dedupe_decision_entries(
     return kept, duplicates, conflicts
 
 
-def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
+def _parse_entry_datetime_ny(raw_date: Any) -> Optional[datetime]:
+    """Parse a date or ISO-8601 timestamp into an aware America/New_York datetime.
+
+    Aware timestamps (Z, +00:00, ±HH:MM) are converted to America/New_York so decisions
+    logged around midnight UTC map to their actual NY session date across DST boundaries.
+    RFC 3339 unknown-local offsets (-00:00) are rejected. Bare dates and legacy naive
+    ISO timestamps are interpreted in America/New_York.
+    """
     if not raw_date:
         return None
     s = str(raw_date).strip()
-    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%SZ"):
-        try:
-            return datetime.strptime(s[:len(fmt) + 2].rstrip("Z"), fmt.rstrip("Z"))
-        except ValueError:
-            continue
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
-    except Exception:
+    if not s or s.endswith("-00:00"):
         return None
+    if _DATE_ONLY_RE.match(s):
+        try:
+            return datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=_NY_TZ)
+        except ValueError:
+            return None
+    iso = f"{s[:-1]}+00:00" if s.endswith(("Z", "z")) else s
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(_NY_TZ)
+    return dt.replace(tzinfo=_NY_TZ)
+
+
+def _parse_entry_date(raw_date: Any) -> Optional[datetime]:
+    """Parse timestamp into an America/New_York naive datetime for legacy callers."""
+    dt = _parse_entry_datetime_ny(raw_date)
+    return dt.replace(tzinfo=None) if dt is not None else None
 
 
 def _parse_entry_date_ny(raw_date: Any) -> Optional[datetime]:
-    """Parse timestamp into America/New_York naive datetime so UTC evening alerts map to NY session date."""
-    if not raw_date:
-        return None
-    s = str(raw_date).strip()
-    if len(s) == 10:
-        return _parse_entry_date(s)
-    try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        if dt.tzinfo is not None:
-            return dt.astimezone(_NY_TZ).replace(tzinfo=None)
-        return dt
-    except Exception:
-        return _parse_entry_date(s)
+    """Parse timestamp into America/New_York naive datetime so UTC evening entries map to NY session date."""
+    return _parse_entry_date(raw_date)
 
 
 def _entry_timestamp(entry: Dict[str, Any]) -> Any:
@@ -419,7 +445,7 @@ def _entry_agreement_score(entry: Dict[str, Any]) -> Optional[float]:
 
 
 def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
-    """Oldest-first daily bars with a final close, and their dates. Today's bar (New York) may still move."""
+    """Oldest-first daily bars with a final close, and their unique NY dates. Today's bar may still move."""
     if hist_df is None or getattr(hist_df, "empty", True) or "Close" not in hist_df.columns:
         return None
     try:
@@ -429,24 +455,133 @@ def _final_bars(hist_df: Any) -> Optional[Tuple[Any, List[date]]]:
             ts.tz_convert(_NY_TZ).date() if getattr(ts, "tzinfo", None) is not None else ts.date()
             for ts in df.index
         ]
-        keep = [d < today for d in bar_dates]
-        df = df[keep]
-        kept_dates = [d for d, k in zip(bar_dates, keep) if k]
-        return (df, kept_dates) if len(df) else None
+        # Keep strictly prior sessions and deduplicate any repeated exchange dates (keep latest row).
+        last_idx_by_date: Dict[date, int] = {}
+        for idx, d in enumerate(bar_dates):
+            if d < today:
+                last_idx_by_date[d] = idx
+        if not last_idx_by_date:
+            return None
+        kept_dates = sorted(last_idx_by_date.keys())
+        kept_positions = [last_idx_by_date[d] for d in kept_dates]
+        return df.iloc[kept_positions], kept_dates
     except Exception:
         return None
 
 
 def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, end: date) -> Optional[float]:
-    """Benchmark return between its last closes on or before each date; None unless its bars cover both."""
-    if bars is None:
+    """Benchmark close-to-close return between exact trading dates; None if either observation is missing."""
+    if bars is None or end < start:
         return None
     df, dates = bars
-    if dates[0] > start or dates[-1] < end:
+    if not dates:
         return None
-    first = float(df["Close"].iloc[bisect_right(dates, start) - 1])
-    last = float(df["Close"].iloc[bisect_right(dates, end) - 1])
+    start_idx = bisect_left(dates, start)
+    end_idx = bisect_left(dates, end)
+    if start_idx >= len(dates) or dates[start_idx] != start:
+        return None
+    if end_idx >= len(dates) or dates[end_idx] != end:
+        return None
+    first = _safe_float(df["Close"].iloc[start_idx])
+    last = _safe_float(df["Close"].iloc[end_idx])
+    if not first or first <= 0 or last is None or last <= 0:
+        return None
     return (last / first - 1.0) * 100.0
+
+
+def _evaluate_entry_window(
+    df: Any,
+    bar_dates: List[date],
+    spy_bars: Optional[Tuple[Any, List[date]]],
+    decision_date: date,
+    logged_price: Optional[float],
+    action: str,
+) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """Evaluate one entry's 5-session gross forward move and close-to-close SPY-aligned performance.
+
+    Returns ("ok", metrics), ("pending", None), or ("skip", None).
+    - Relative benchmark performance (`vs_spy_5d_pct`, `hit`) ALWAYS pairs the stock's and SPY's
+      daily closes on the exact same `[benchmark_start_date -> benchmark_end_date]` window.
+    - Gross forward moves (`ret_1d_pct`, `ret_3d_pct`, `ret_5d_pct`, MFE/MAE) start from
+      `entry_price` (logged spot when provided, else `benchmark_entry_price`).
+    """
+    has_logged_price = bool(logged_price and logged_price > 0)
+    ge_pos = bisect_left(bar_dates, decision_date)
+    if ge_pos < len(bar_dates) and bar_dates[ge_pos] == decision_date:
+        anchor_pos = ge_pos
+    elif has_logged_price:
+        # Decision logged on a weekend/holiday reflects the last completed session close before it.
+        if ge_pos == 0:
+            return "pending", None
+        anchor_pos = ge_pos - 1
+    else:
+        # Preserve existing behaviour when no entry price was logged: anchor at next trading close.
+        if ge_pos >= len(bar_dates):
+            return "pending", None
+        anchor_pos = ge_pos
+
+    end_pos = anchor_pos + HOLDING_SESSIONS
+    if end_pos >= len(bar_dates):
+        return "pending", None
+
+    benchmark_entry_price = _safe_float(df.iloc[anchor_pos]["Close"])
+    end_close = _safe_float(df.iloc[end_pos]["Close"])
+    if not benchmark_entry_price or benchmark_entry_price <= 0 or not end_close or end_close <= 0:
+        return "skip", None
+
+    entry_price = float(logged_price) if has_logged_price else float(benchmark_entry_price)
+    if entry_price <= 0:
+        return "skip", None
+
+    benchmark_start_date = bar_dates[anchor_pos]
+    benchmark_end_date = bar_dates[end_pos]
+    spy_ret_5d = _benchmark_return_pct(spy_bars, benchmark_start_date, benchmark_end_date)
+    if spy_ret_5d is None:
+        return "pending", None
+
+    fwd = df.iloc[anchor_pos + 1 : end_pos + 1]
+    closes = [float(x) for x in fwd["Close"].tolist()]
+    highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
+    lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
+    valid_highs = [h for h in highs if h is not None] or closes
+    valid_lows = [lo for lo in lows if lo is not None] or closes
+
+    ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
+    ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
+    ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
+    ret_5d = round(ret_5d_raw, 2)
+    mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
+    mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
+
+    benchmark_stock_ret_5d_raw = ((end_close - benchmark_entry_price) / benchmark_entry_price) * 100.0
+    benchmark_stock_ret_5d = round(benchmark_stock_ret_5d_raw, 2)
+    vs_spy_5d = round(benchmark_stock_ret_5d_raw - spy_ret_5d, 2)
+    hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
+    realized_favorable = ret_5d_raw < 0.0 if action in DEFENSIVE_ACTIONS else ret_5d_raw > 0.0
+
+    return "ok", {
+        "entry_price": round(entry_price, 4),
+        "entry_price_source": "logged_price" if has_logged_price else "session_close",
+        "benchmark_start_date": benchmark_start_date.isoformat(),
+        "benchmark_end_date": benchmark_end_date.isoformat(),
+        "benchmark_entry_price": round(benchmark_entry_price, 4),
+        "ret_1d_pct": ret_1d,
+        "ret_3d_pct": ret_3d,
+        "ret_5d_pct": ret_5d,
+        "benchmark_stock_ret_5d_pct": benchmark_stock_ret_5d,
+        "spy_ret_5d_pct": round(spy_ret_5d, 2),
+        "vs_spy_5d_pct": vs_spy_5d,
+        "max_favorable_pct": mfe,
+        "max_adverse_pct": mae,
+        "hit": hit,
+        "realized_favorable": realized_favorable,
+    }
+
+
+def _sort_key_utc(raw_date: Any) -> datetime:
+    """UTC instant for chronological sorting (avoids PEP 495 same-zone fold equality at DST fall-back)."""
+    dt = _parse_entry_datetime_ny(raw_date)
+    return dt.astimezone(timezone.utc) if dt is not None else _MIN_UTC_DT
 
 
 def scored_decisions(decision_log: Any) -> Tuple[List[Dict[str, Any]], int, int, List[Dict[str, Any]]]:
@@ -455,17 +590,17 @@ def scored_decisions(decision_log: Any) -> Tuple[List[Dict[str, Any]], int, int,
     # Amendment A-4: rows without an agreement score predate the rule and are not scored. Dropped before
     # deduping, so they cannot replace a scored row for the same ticker and day.
     entries = [e for e in _flatten_decision_entries(raw_list) if _entry_agreement_score(e) is not None]
-    # Adapters differ in order (SQLite lists newest-first); sort oldest-first, as deduping expects.
-    entries.sort(key=lambda e: _parse_entry_date(_entry_timestamp(e)) or datetime.min)
+    # Adapters differ in order (SQLite lists newest-first); sort oldest-first by UTC instant.
+    entries.sort(key=lambda e: _sort_key_utc(_entry_timestamp(e)))
     # Amendment A-1: drop repeats and simultaneous HOLD/TRIM conflicts, so repeats do not inflate the sample.
     kept, duplicates, conflicts = dedupe_decision_entries(entries)
     return kept, len(entries), duplicates, conflicts
 
 
 def decision_key(entry: Dict[str, Any]) -> Tuple[str, str, str]:
-    """(date, ticker, action): what identifies a decision once deduped."""
-    dt = _parse_entry_date(_entry_timestamp(entry))
-    return dt.strftime("%Y-%m-%d") if dt else "", _extract_ticker_from_entry(entry), _extract_action_from_entry(entry)
+    """(ny_date, ticker, action): what identifies a decision once deduped."""
+    dt = _parse_entry_datetime_ny(_entry_timestamp(entry))
+    return dt.date().isoformat() if dt else "", _extract_ticker_from_entry(entry), _extract_action_from_entry(entry)
 
 
 def backtest_decision_log(
@@ -476,7 +611,7 @@ def backtest_decision_log(
     """Evaluates decision_log entries against forward historical OHLCV bars.
 
     ``pending_count`` is the decisions not scored yet because their five sessions, or SPY's
-    prices for those sessions, are not complete.
+    exact-date observations for those sessions, are not complete.
     """
     entries_list, total_logged, duplicates_removed, conflicting_sessions = scored_decisions(decision_log)
     provider = history_provider or _default_history_provider
@@ -505,66 +640,31 @@ def backtest_decision_log(
             continue
         df, bar_dates = bars
 
-        target_dt = _parse_entry_date(item.get("date") or item.get("timestamp") or item.get("timestamp_utc"))
-        decision_date = target_dt.date() if target_dt is not None else bar_dates[0]
-        start_pos = next((i for i, d in enumerate(bar_dates) if d >= decision_date), None)
-        if start_pos is None or start_pos + HOLDING_SESSIONS >= len(df):
-            pending += 1
+        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
+        if target_dt is None:
             continue
+        decision_date = target_dt.date()
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
         logged_price = _safe_float(
             item.get("price") or item.get("price_at_eval") or item.get("entry_price") or votes.get("price")
         )
-        entry_close = _safe_float(df.iloc[start_pos]["Close"])
-        has_logged_price = bool(logged_price and logged_price > 0)
-        entry_price = logged_price if has_logged_price else entry_close
-        if not entry_price or entry_price <= 0:
-            continue
-
-        # A logged price dates from the decision itself, so SPY is measured from that day too.
-        spy_ret_5d = _benchmark_return_pct(
-            final_bars(BENCHMARK_TICKER),
-            decision_date if has_logged_price else bar_dates[start_pos],
-            bar_dates[start_pos + HOLDING_SESSIONS],
+        action = _extract_action_from_entry(item)
+        status, metrics = _evaluate_entry_window(
+            df, bar_dates, final_bars(BENCHMARK_TICKER), decision_date, logged_price, action
         )
-        if spy_ret_5d is None:
+        if status == "pending":
             pending += 1
             continue
-
-        fwd = df.iloc[start_pos + 1 : start_pos + 1 + HOLDING_SESSIONS]
-        closes = [float(x) for x in fwd["Close"].tolist()]
-
-        highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
-        lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
-        valid_highs = [h for h in highs if h is not None] or closes
-        valid_lows = [lo for lo in lows if lo is not None] or closes
-
-        ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
-        ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
-        ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
-        ret_5d = round(ret_5d_raw, 2)
-        mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
-        mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
-
-        action = _extract_action_from_entry(item)
-        vs_spy_5d = round(ret_5d_raw - spy_ret_5d, 2)
-        hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
+        if status != "ok" or metrics is None:
+            continue
 
         row_res = {
-            "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
+            "date": target_dt.date().isoformat() if target_dt is not None else str(item.get("date") or ""),
             "ticker": ticker,
             "action": action,
-            "entry_price": round(entry_price, 4),
             "agreement_score_sa": round(_entry_agreement_score(item), 4),
-            "ret_1d_pct": ret_1d,
-            "ret_3d_pct": ret_3d,
-            "ret_5d_pct": ret_5d,
-            "spy_ret_5d_pct": round(spy_ret_5d, 2),
-            "vs_spy_5d_pct": vs_spy_5d,
-            "max_favorable_pct": mfe,
-            "max_adverse_pct": mae,
-            "hit": hit,
+            **metrics,
         }
         evaluated.append(row_res)
 
@@ -572,11 +672,11 @@ def backtest_decision_log(
             action, {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_vs_spy_pct": 0.0, "sum_mae_pct": 0.0}
         )
         bucket["count"] += 1
-        if hit:
+        if metrics["hit"]:
             bucket["hits"] += 1
-        bucket["sum_5d_pct"] += ret_5d
-        bucket["sum_vs_spy_pct"] += vs_spy_5d
-        bucket["sum_mae_pct"] += mae
+        bucket["sum_5d_pct"] += metrics["ret_5d_pct"]
+        bucket["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
+        bucket["sum_mae_pct"] += metrics["max_adverse_pct"]
 
     evaluated.reverse()  # back to oldest first
     n = len(evaluated)
@@ -601,8 +701,10 @@ def backtest_decision_log(
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
+        "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_action": by_action_summary,
         "entries": evaluated,
     }
@@ -686,7 +788,7 @@ def backtest_alert_log(
     """
     raw_list = list(decision_log) if isinstance(decision_log, list) else []
     alert_entries = [e for e in _flatten_decision_entries(raw_list) if _is_alert_decision_entry(e)]
-    alert_entries.sort(key=lambda e: _parse_entry_date_ny(_entry_timestamp(e)) or datetime.min)
+    alert_entries.sort(key=lambda e: _sort_key_utc(_entry_timestamp(e)))
 
     kept: List[Dict[str, Any]] = []
     seen: set = set()
@@ -695,9 +797,9 @@ def backtest_alert_log(
         ticker = _extract_ticker_from_entry(e)
         if not ticker:
             continue
-        dt = _parse_entry_date_ny(_entry_timestamp(e))
+        dt = _parse_entry_datetime_ny(_entry_timestamp(e))
         rule_key = _alert_rule_group_key(e)
-        dedupe_key = (dt.strftime("%Y-%m-%d") if dt else "", ticker, rule_key)
+        dedupe_key = (dt.date().isoformat() if dt else "", ticker, rule_key)
         if dedupe_key in seen:
             duplicates_removed += 1
             continue
@@ -728,70 +830,36 @@ def backtest_alert_log(
             continue
         df, bar_dates = bars
 
-        target_dt = _parse_entry_date_ny(_entry_timestamp(item))
-        decision_date = target_dt.date() if target_dt is not None else bar_dates[0]
-        start_pos = next((i for i, d in enumerate(bar_dates) if d >= decision_date), None)
-        if start_pos is None or start_pos + HOLDING_SESSIONS >= len(df):
-            pending += 1
+        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
+        if target_dt is None:
             continue
+        decision_date = target_dt.date()
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
         is_rot_alert = str(votes.get("alert_source") or "").strip().lower() == "sector_rotation"
-        logged_price = _safe_float(
+        logged_price = None if is_rot_alert else _safe_float(
             item.get("price") or item.get("entry_price") or votes.get("price")
         )
-        entry_close = _safe_float(df.iloc[start_pos]["Close"])
-        # Daily-bar sector rotation alerts score close-to-close aligned with SPY.
-        has_logged_price = (not is_rot_alert) and bool(logged_price and logged_price > 0)
-        entry_price = logged_price if has_logged_price else entry_close
-        if not entry_price or entry_price <= 0:
-            continue
-
-        spy_ret_5d = _benchmark_return_pct(
-            final_bars(BENCHMARK_TICKER),
-            decision_date if has_logged_price else bar_dates[start_pos],
-            bar_dates[start_pos + HOLDING_SESSIONS],
+        action = _extract_action_from_entry(item)
+        status, metrics = _evaluate_entry_window(
+            df, bar_dates, final_bars(BENCHMARK_TICKER), decision_date, logged_price, action
         )
-        if spy_ret_5d is None:
+        if status == "pending":
             pending += 1
             continue
+        if status != "ok" or metrics is None:
+            continue
 
-        fwd = df.iloc[start_pos + 1 : start_pos + 1 + HOLDING_SESSIONS]
-        closes = [float(x) for x in fwd["Close"].tolist()]
-        highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
-        lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
-        valid_highs = [h for h in highs if h is not None] or closes
-        valid_lows = [lo for lo in lows if lo is not None] or closes
-
-        ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
-        ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
-        ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
-        ret_5d = round(ret_5d_raw, 2)
-        mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
-        mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
-
-        action = _extract_action_from_entry(item)
-        vs_spy_5d = round(ret_5d_raw - spy_ret_5d, 2)
-        hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
         rule_key = _alert_rule_group_key(item)
-
         entry_out: Dict[str, Any] = {
-            "date": str(item.get("date") or (target_dt.strftime("%Y-%m-%d") if target_dt else "")),
+            "date": target_dt.date().isoformat() if target_dt is not None else str(item.get("date") or ""),
             "ticker": ticker,
             "rule": rule_key,
             "label": str(votes.get("label") or rule_key),
             "severity": str(votes.get("severity") or "info"),
             "action": action,
-            "entry_price": round(entry_price, 4),
-            "ret_1d_pct": ret_1d,
-            "ret_3d_pct": ret_3d,
-            "ret_5d_pct": ret_5d,
-            "spy_ret_5d_pct": round(spy_ret_5d, 2),
-            "vs_spy_5d_pct": vs_spy_5d,
-            "max_favorable_pct": mfe,
-            "max_adverse_pct": mae,
-            "hit": hit,
-            "false_alarm": not hit,
+            **metrics,
+            "false_alarm": not metrics["hit"],
         }
         if isinstance(votes.get("rotation_snapshot"), dict):
             entry_out["rotation_snapshot"] = dict(votes["rotation_snapshot"])
@@ -811,15 +879,15 @@ def backtest_alert_log(
             },
         )
         b["count"] += 1
-        if hit:
+        if metrics["hit"]:
             b["hits"] += 1
         else:
             b["false_alarms"] += 1
-        b["sum_1d_pct"] += ret_1d
-        b["sum_5d_pct"] += ret_5d
-        b["sum_vs_spy_pct"] += vs_spy_5d
-        b["sum_mae_pct"] += mae
-        b["sum_mfe_pct"] += mfe
+        b["sum_1d_pct"] += metrics["ret_1d_pct"]
+        b["sum_5d_pct"] += metrics["ret_5d_pct"]
+        b["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
+        b["sum_mae_pct"] += metrics["max_adverse_pct"]
+        b["sum_mfe_pct"] += metrics["max_favorable_pct"]
 
     evaluated.reverse()
     n = len(evaluated)
@@ -853,9 +921,11 @@ def backtest_alert_log(
         "false_alarm_rate_pct": round(100.0 - hit_rate, 1) if hit_rate is not None else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mfe_pct": round(sum(e["max_favorable_pct"] for e in evaluated) / n, 2) if n else None,
+        "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_rule": dict(by_rule_items),
         "entries": evaluated,
     }

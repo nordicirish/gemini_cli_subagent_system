@@ -182,13 +182,175 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual((no_spy["evaluated_count"], no_spy["pending_count"]), (0, 2))
         self.assertIsNone(no_spy["hit_rate_pct"])
 
-        # Logged on a Saturday at Friday's price: SPY also starts from Friday's close.
+        # Logged on a Saturday at Friday's price: SPY and stock both anchor on Friday's close
+        # and evaluate the exact 5 subsequent trading sessions (Mon..Fri).
         weekend = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6], end="2026-11-30")  # Fri 20 Nov to Mon 30 Nov
         res = backtest_decision_log(
             _scored([{"date": "2026-11-21", "ticker": "UMAC", "action": "HOLD", "price": 10.0}]),
             history_provider=_provider(weekend, [100.0] + [110.0] * 6),
         )
-        self.assertAlmostEqual(res["entries"][0]["spy_ret_5d_pct"], 10.0, places=2)
+        entry = res["entries"][0]
+        self.assertAlmostEqual(entry["spy_ret_5d_pct"], 10.0, places=2)
+        self.assertAlmostEqual(entry["ret_5d_pct"], 5.0, places=2)
+        self.assertAlmostEqual(entry["benchmark_stock_ret_5d_pct"], 5.0, places=2)
+        self.assertEqual((entry["benchmark_start_date"], entry["benchmark_end_date"]), ("2026-11-20", "2026-11-27"))
+
+    def test_backtest_intraday_logged_price_aligns_benchmark_and_distinguishes_realized_return(self):
+        """Intraday logged entry prices must not create phantom alpha vs EOD SPY closes."""
+        idx = pd.bdate_range("2026-11-02", periods=7, tz="America/New_York")
+        # Tue 2026-11-03: intraday entry logged at 10.00; both stock and SPY rally +5% into Tue close,
+        # then both are completely flat over the next 5 sessions (Wed..Tue).
+        umac = pd.DataFrame({"Close": [9.8, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5]}, index=idx)
+        spy = pd.DataFrame({"Close": [98.0, 105.0, 105.0, 105.0, 105.0, 105.0, 105.0]}, index=idx)
+        log = _scored([{
+            "ticker": "UMAC",
+            "action": "BUY",
+            "timestamp": "2026-11-03T15:30:00Z",  # 10:30 EST intraday
+            "price": 10.0,
+        }])
+        res = backtest_decision_log(log, history_provider={"UMAC": umac, "SPY": spy}.get)
+        self.assertEqual(res["evaluated_count"], 1)
+        e = res["entries"][0]
+        self.assertEqual(e["date"], "2026-11-03")
+        self.assertEqual(e["entry_price"], 10.0)
+        self.assertEqual(e["entry_price_source"], "logged_price")
+        self.assertEqual(e["benchmark_entry_price"], 10.5)
+        self.assertEqual((e["benchmark_start_date"], e["benchmark_end_date"]), ("2026-11-03", "2026-11-10"))
+        # Realised gross move from logged intraday entry is +5.0% (favorable), while
+        # aligned close-to-close benchmark excess return is 0.0% (no phantom alpha).
+        self.assertAlmostEqual(e["ret_5d_pct"], 5.0, places=2)
+        self.assertTrue(e["realized_favorable"])
+        self.assertAlmostEqual(e["benchmark_stock_ret_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(e["spy_ret_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(e["vs_spy_5d_pct"], 0.0, places=2)
+        self.assertFalse(e["hit"])
+        self.assertEqual(res["evaluation_methodology"]["benchmark_alignment"], "close_to_close_exact_dates")
+        self.assertEqual(res["evaluation_methodology"]["scoring_metric"], "relative_vs_spy_close_to_close_5d")
+
+        # Without a logged entry price, stock and SPY still use identical session-close observations.
+        unlogged = backtest_decision_log(
+            _scored([{"ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T15:30:00Z"}]),
+            history_provider={"UMAC": umac, "SPY": spy}.get,
+        )
+        u = unlogged["entries"][0]
+        self.assertEqual(u["entry_price"], 10.5)
+        self.assertEqual(u["entry_price_source"], "session_close")
+        self.assertAlmostEqual(u["ret_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(u["benchmark_stock_ret_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(u["vs_spy_5d_pct"], 0.0, places=2)
+
+        # Positive gross return (+10% from intraday entry) can still underperform SPY close-to-close.
+        umac2 = pd.DataFrame({"Close": [9.8, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0]}, index=idx)
+        spy2 = pd.DataFrame({"Close": [98.0, 105.0, 106.0, 107.0, 108.0, 110.0, 112.0]}, index=idx)
+        res2 = backtest_decision_log(log, history_provider={"UMAC": umac2, "SPY": spy2}.get)
+        e2 = res2["entries"][0]
+        self.assertAlmostEqual(e2["ret_5d_pct"], 10.0, places=2)
+        self.assertTrue(e2["realized_favorable"])
+        self.assertAlmostEqual(e2["benchmark_stock_ret_5d_pct"], 4.76, places=2)
+        self.assertAlmostEqual(e2["spy_ret_5d_pct"], 6.67, places=2)
+        self.assertLess(e2["vs_spy_5d_pct"], 0.0)
+        self.assertFalse(e2["hit"])
+
+    def test_backtest_after_hours_midnight_utc_and_dst_boundaries(self):
+        """After-hours UTC timestamps past 00:00Z map to the prior NY session across EST and EDT."""
+        from decision_backtester import backtest_alert_log, decision_key
+
+        # EST (UTC-5): 2026-11-04T00:30:00Z is Tue 2026-11-03 19:30 EST -> session date 2026-11-03.
+        est_idx = pd.bdate_range("2026-11-02", periods=8, tz="America/New_York")
+        est_stock = pd.DataFrame({"Close": [10.0, 10.0, 10.2, 10.4, 10.6, 10.8, 11.0, 12.0]}, index=est_idx)
+        est_spy = pd.DataFrame({"Close": [100.0] * 8}, index=est_idx)
+        after_hours = _scored([
+            {"session_id": "t1", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T20:00:00Z", "price": 10.0},
+            {"session_id": "t2", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-04T00:30:00Z", "price": 10.05},
+        ])
+        # Both turns occurred on NY trading date 2026-11-03 -> deduplicated to 1 entry.
+        self.assertEqual(decision_key(after_hours[1]), ("2026-11-03", "UMAC", "BUY"))
+        res_est = backtest_decision_log(after_hours, history_provider={"UMAC": est_stock, "SPY": est_spy}.get)
+        self.assertEqual(res_est["duplicates_removed"], 1)
+        self.assertEqual(res_est["evaluated_count"], 1)
+        self.assertEqual(res_est["entries"][0]["date"], "2026-11-03")
+        self.assertEqual(res_est["entries"][0]["benchmark_start_date"], "2026-11-03")
+        self.assertEqual(res_est["entries"][0]["benchmark_end_date"], "2026-11-10")
+        self.assertAlmostEqual(res_est["entries"][0]["ret_5d_pct"], 10.0, places=2)
+
+        # Spring-forward DST boundary (2026-03-08):
+        # 2026-03-07T04:30:00Z = Fri 2026-03-06 23:30 EST -> 2026-03-06
+        # 2026-03-10T04:30:00Z = Tue 2026-03-10 00:30 EDT -> 2026-03-10
+        spring_idx = pd.bdate_range("2026-03-05", periods=10, tz="America/New_York")
+        spring_stock = pd.DataFrame({"Close": [10.0 + i * 0.5 for i in range(10)]}, index=spring_idx)
+        spring_spy = pd.DataFrame({"Close": [100.0] * 10}, index=spring_idx)
+        spring_log = _scored([
+            {"session_id": "s1", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-03-07T04:30:00Z"},
+            {"session_id": "s2", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-03-10T04:30:00Z"},
+        ])
+        res_spring = backtest_decision_log(spring_log, history_provider={"UMAC": spring_stock, "SPY": spring_spy}.get)
+        self.assertEqual([e["date"] for e in res_spring["entries"]], ["2026-03-06", "2026-03-10"])
+        self.assertEqual(res_spring["entries"][0]["benchmark_start_date"], "2026-03-06")
+        self.assertEqual(res_spring["entries"][1]["benchmark_start_date"], "2026-03-10")
+
+        # Fall-back DST boundary (2026-11-01):
+        # 2026-11-01T05:30:00Z (01:30 EDT) < 2026-11-01T06:30:00Z (01:30 EST) preserves chronological order,
+        # and 2026-11-03T04:30:00Z is Mon 2026-11-02 23:30 EST -> 2026-11-02 (NOT 2026-11-03).
+        fallback_log = _scored([
+            {"session_id": "f2", "ticker": "UMAC", "action": "HOLD", "timestamp": "2026-11-01T06:30:00Z", "price": 9.9},
+            {"session_id": "f1", "ticker": "UMAC", "action": "HOLD", "timestamp": "2026-11-01T05:30:00Z", "price": 9.8},
+            {"session_id": "f3", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T04:30:00Z", "price": 10.0},
+        ])
+        fb_idx = pd.bdate_range("2026-10-30", periods=9, tz="America/New_York")
+        fb_stock = pd.DataFrame({"Close": [9.8, 10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7]}, index=fb_idx)
+        fb_spy = pd.DataFrame({"Close": [100.0] * 9}, index=fb_idx)
+        res_fb = backtest_decision_log(fallback_log, history_provider={"UMAC": fb_stock, "SPY": fb_spy}.get)
+        # Earliest turn (f1, 05:30Z = 01:30 EDT, price 9.8) wins dedupe over f2 (06:30Z = 01:30 EST, price 9.9).
+        by_act = {e["action"]: e for e in res_fb["entries"]}
+        self.assertEqual(by_act["HOLD"]["date"], "2026-11-01")
+        self.assertEqual(by_act["HOLD"]["entry_price"], 9.8)
+        self.assertEqual(by_act["HOLD"]["benchmark_start_date"], "2026-10-30")
+        self.assertEqual(by_act["BUY"]["date"], "2026-11-02")
+        self.assertEqual(by_act["BUY"]["benchmark_start_date"], "2026-11-02")
+
+        # RFC 3339 unknown-local offset (-00:00) is rejected rather than silently defaulted.
+        bad_ts = _scored([{"ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-03T15:00:00-00:00"}])
+        res_bad = backtest_decision_log(bad_ts, history_provider={"UMAC": est_stock, "SPY": est_spy}.get)
+        self.assertEqual(res_bad["evaluated_count"], 0)
+
+        # Alert backtester applies the exact same intraday close-to-close SPY alignment.
+        alert_rows = [{
+            "session_id": "alert:intraday-1",
+            "ticker": "UMAC",
+            "action_proposed": "BUY",
+            "decision_outcome": "ALERT_FIRED",
+            "votes": {"source": "alert_sentinel", "alert_source": "manual", "label": "Breakout", "price": 10.0},
+            "timestamp": "2026-11-03T15:30:00Z",
+        }]
+        umac_flat_after = pd.DataFrame({"Close": [9.8, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5]}, index=est_idx[:7])
+        spy_flat_after = pd.DataFrame({"Close": [98.0, 105.0, 105.0, 105.0, 105.0, 105.0, 105.0]}, index=est_idx[:7])
+        abt = backtest_alert_log(alert_rows, history_provider={"UMAC": umac_flat_after, "SPY": spy_flat_after}.get)
+        self.assertEqual(abt["evaluated_count"], 1)
+        self.assertAlmostEqual(abt["entries"][0]["ret_5d_pct"], 5.0, places=2)
+        self.assertAlmostEqual(abt["entries"][0]["vs_spy_5d_pct"], 0.0, places=2)
+        self.assertFalse(abt["entries"][0]["hit"])
+
+    def test_backtest_missing_benchmark_observations_fail_closed_to_pending(self):
+        """Missing SPY observations on exact start or end dates must mark pending, never slip dates."""
+        idx = pd.bdate_range("2026-11-02", periods=8, tz="America/New_York")
+        umac = pd.DataFrame({"Close": [10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7]}, index=idx)
+        log = _scored([{"date": "2026-11-03", "ticker": "UMAC", "action": "BUY", "price": 10.1}])
+
+        # SPY covers wider range [Nov 2 .. Nov 11] but is missing the exact start date (Nov 3).
+        spy_missing_start = pd.DataFrame({"Close": [100.0] * 7}, index=idx.delete(1))
+        res_no_start = backtest_decision_log(log, history_provider={"UMAC": umac, "SPY": spy_missing_start}.get)
+        self.assertEqual((res_no_start["evaluated_count"], res_no_start["pending_count"]), (0, 1))
+
+        # SPY covers wider range [Nov 2 .. Nov 11] but is missing the exact end date (Nov 10 = index 6).
+        spy_missing_end = pd.DataFrame({"Close": [100.0] * 7}, index=idx.delete(6))
+        res_no_end = backtest_decision_log(log, history_provider={"UMAC": umac, "SPY": spy_missing_end}.get)
+        self.assertEqual((res_no_end["evaluated_count"], res_no_end["pending_count"]), (0, 1))
+
+        # Weekend decision with logged price when no prior bar exists fails closed to pending.
+        sat_log = _scored([{"date": "2026-11-01", "ticker": "UMAC", "action": "HOLD", "price": 10.0}])
+        spy_full = pd.DataFrame({"Close": [100.0] * 8}, index=idx)
+        res_no_prior = backtest_decision_log(sat_log, history_provider={"UMAC": umac, "SPY": spy_full}.get)
+        self.assertEqual((res_no_prior["evaluated_count"], res_no_prior["pending_count"]), (0, 1))
 
     def test_backtest_waits_for_five_closed_sessions(self):
         hist = _bars([10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6])

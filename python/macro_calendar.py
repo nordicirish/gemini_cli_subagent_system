@@ -1,17 +1,25 @@
 """Deterministic US Macro Economic Calendar Shield (ENH_47 / ENH_259).
 
 Tracks scheduled Tier-1/Tier-2 US macroeconomic releases (FOMC, CPI, Core PCE, NFP)
-in America/New_York time with optional local override via cache/macro_calendar.json.
+in America/New_York time with deterministic local merging from cache/macro_calendar.json.
 Flags the 24-48 hour pre-event window for automatic trailing stop tightening (50%)
 and sizing dampening without consuming LLM search turns.
+
+Custom calendar merge semantics (fail-safe):
+- Built-in ``DEFAULT_MACRO_EVENTS`` are always loaded as the protected base schedule.
+- Valid entries from ``calendar_path`` merge deterministically by ``(normalized_name, date)``:
+  new events are added and same-(name, date) entries override ``time_et`` / display casing.
+- Default ``TIER_1`` events can never be deleted or downgraded to ``TIER_2`` by custom data;
+  malformed, stale, or incomplete custom files never disable required Tier-1 protection.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -61,39 +69,135 @@ DEFAULT_MACRO_EVENTS: List[Dict[str, str]] = [
 ]
 
 # Only Tier-1 releases drive the ENH_47 shield, stop tightening and sizing dampener.
+VALID_TIERS = frozenset({"TIER_1", "TIER_2"})
 SHIELD_TIERS = frozenset({"TIER_1"})
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
 
-def _load_calendar_events(calendar_path: Optional[str]) -> List[Dict[str, str]]:
-    events = [dict(ev) for ev in DEFAULT_MACRO_EVENTS]
+def _normalize_event_name(name: str) -> str:
+    return " ".join(name.strip().lower().split())
+
+
+def _parse_event_dt(ev: Dict[str, Any]) -> Optional[datetime]:
+    """Parse an event's strict YYYY-MM-DD and HH:MM (America/New_York) into an aware datetime."""
+    if not isinstance(ev, dict):
+        return None
+    raw_date = ev.get("date")
+    raw_time = "08:30" if ev.get("time_et") is None else ev.get("time_et")
+    if not isinstance(raw_date, str) or not isinstance(raw_time, str):
+        return None
+    date_s = raw_date.strip()
+    time_s = raw_time.strip()
+    if not _DATE_RE.match(date_s) or not _TIME_RE.match(time_s):
+        return None
+    try:
+        naive = datetime.strptime(f"{date_s} {time_s}", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+    dt = naive.replace(tzinfo=NY_TZ)
+    # Reject nonexistent local wall-clock times skipped by a US spring-forward DST transition.
+    roundtrip = dt.astimezone(timezone.utc).astimezone(NY_TZ)
+    if (roundtrip.year, roundtrip.month, roundtrip.day, roundtrip.hour, roundtrip.minute) != (
+        naive.year,
+        naive.month,
+        naive.day,
+        naive.hour,
+        naive.minute,
+    ):
+        return None
+    return dt
+
+
+def _validate_custom_event(item: Any) -> Optional[Dict[str, str]]:
+    """Validate one custom calendar entry; returns None if any required field is malformed."""
+    if not isinstance(item, dict):
+        return None
+    raw_name = item.get("name")
+    raw_date = item.get("date")
+    raw_time = "08:30" if item.get("time_et") is None else item.get("time_et")
+    raw_tier = "TIER_1" if item.get("tier") is None else item.get("tier")
+    if not (
+        isinstance(raw_name, str)
+        and isinstance(raw_date, str)
+        and isinstance(raw_time, str)
+        and isinstance(raw_tier, str)
+    ):
+        return None
+    name = " ".join(raw_name.strip().split())
+    date_s = raw_date.strip()
+    time_s = raw_time.strip()
+    tier_s = raw_tier.strip().upper()
+    if not name or tier_s not in VALID_TIERS:
+        return None
+    candidate = {"name": name, "date": date_s, "time_et": time_s, "tier": tier_s}
+    if _parse_event_dt(candidate) is None:
+        return None
+    return candidate
+
+
+def _load_calendar_events_with_meta(calendar_path: Optional[str]) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
+    """Deterministically merge validated custom events onto DEFAULT_MACRO_EVENTS.
+
+    Defaults are always preserved so malformed, stale, or incomplete custom files can never
+    silently disable Tier-1 shield protection. Matching (normalized_name, date) entries update
+    time_et/name in place while preserving TIER_1 monotonicity (a default TIER_1 event cannot
+    be downgraded to TIER_2).
+    """
+    merged: Dict[Tuple[str, str], Dict[str, str]] = {}
+    for ev in DEFAULT_MACRO_EVENTS:
+        key = (_normalize_event_name(ev["name"]), ev["date"])
+        merged[key] = dict(ev)
+
+    meta: Dict[str, Any] = {
+        "calendar_source": "defaults_only",
+        "custom_events_applied": 0,
+        "custom_events_rejected": 0,
+        "tier1_downgrades_blocked": 0,
+    }
+
     if calendar_path and os.path.exists(calendar_path):
         try:
             with open(calendar_path, "r", encoding="utf-8") as f:
                 custom = json.load(f)
-            if isinstance(custom, list):
-                cleaned: List[Dict[str, str]] = []
-                for item in custom:
-                    if not isinstance(item, dict):
-                        continue
-                    name = str(item.get("name") or "").strip()
-                    date_s = str(item.get("date") or "").strip()
-                    time_s = str(item.get("time_et") or "08:30").strip()
-                    tier_s = str(item.get("tier") or "TIER_1").strip().upper()
-                    if name and date_s:
-                        cleaned.append({"name": name, "date": date_s, "time_et": time_s, "tier": tier_s})
-                if cleaned:
-                    events = cleaned
         except Exception:
-            pass
+            meta["calendar_source"] = "defaults_fallback_invalid_custom"
+            custom = None
+
+        if custom is not None:
+            if not isinstance(custom, list):
+                meta["calendar_source"] = "defaults_fallback_invalid_custom"
+            else:
+                for item in custom:
+                    cleaned = _validate_custom_event(item)
+                    if cleaned is None:
+                        meta["custom_events_rejected"] += 1
+                        continue
+                    key = (_normalize_event_name(cleaned["name"]), cleaned["date"])
+                    existing = merged.get(key)
+                    if existing is not None and existing["tier"] in SHIELD_TIERS and cleaned["tier"] not in SHIELD_TIERS:
+                        cleaned["tier"] = existing["tier"]
+                        meta["tier1_downgrades_blocked"] += 1
+                    merged[key] = cleaned
+                    meta["custom_events_applied"] += 1
+                meta["calendar_source"] = (
+                    "merged" if meta["custom_events_applied"] > 0 else "defaults_fallback_invalid_custom"
+                )
+
+    ordered = sorted(
+        merged.values(),
+        key=lambda ev: (
+            _parse_event_dt(ev) or datetime.max.replace(tzinfo=NY_TZ),
+            0 if ev.get("tier") in SHIELD_TIERS else 1,
+            _normalize_event_name(ev.get("name", "")),
+        ),
+    )
+    return ordered, meta
+
+
+def _load_calendar_events(calendar_path: Optional[str]) -> List[Dict[str, str]]:
+    events, _ = _load_calendar_events_with_meta(calendar_path)
     return events
-
-
-def _parse_event_dt(ev: Dict[str, str]) -> Optional[datetime]:
-    try:
-        dt = datetime.strptime(f"{ev['date'][:10]} {ev.get('time_et', '08:30')[:5]}", "%Y-%m-%d %H:%M")
-        return dt.replace(tzinfo=NY_TZ)
-    except Exception:
-        return None
 
 
 def get_macro_calendar_status(
@@ -107,9 +211,10 @@ def get_macro_calendar_status(
     else:
         current = current.astimezone(NY_TZ)
 
+    events, meta = _load_calendar_events_with_meta(calendar_path)
     cutoff = current - timedelta(minutes=POST_EVENT_GRACE_MINUTES)
-    upcoming: List[tuple[datetime, Dict[str, Any]]] = []
-    for ev in _load_calendar_events(calendar_path):
+    upcoming: List[Tuple[datetime, Dict[str, Any]]] = []
+    for ev in events:
         if str(ev.get("tier") or "TIER_1").upper() not in SHIELD_TIERS:
             continue
         ev_dt = _parse_event_dt(ev)
@@ -128,7 +233,7 @@ def get_macro_calendar_status(
             },
         ))
 
-    upcoming.sort(key=lambda pair: pair[0])
+    upcoming.sort(key=lambda pair: (pair[0], _normalize_event_name(pair[1]["name"])))
     upcoming_list = [pair[1] for pair in upcoming[:4]]
     next_event = upcoming_list[0] if upcoming_list else None
     hours_to_next = next_event["hours_away"] if next_event else None
@@ -150,4 +255,9 @@ def get_macro_calendar_status(
         "active_rules": ["ENH_47", "ENH_259"] if shield_active else [],
         "next_event": next_event,
         "upcoming_events": upcoming_list,
+        "calendar_source": meta["calendar_source"],
+        "custom_events_applied": meta["custom_events_applied"],
+        "custom_events_rejected": meta["custom_events_rejected"],
+        "tier1_downgrades_blocked": meta["tier1_downgrades_blocked"],
+        "calendar_coverage_exhausted": next_event is None,
     }
