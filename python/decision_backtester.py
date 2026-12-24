@@ -356,38 +356,44 @@ def _valid_sa(val: Any) -> Optional[float]:
 
 
 def _find_sa_with_status(node: Any, depth: int = 0) -> Tuple[Optional[float], str]:
-    """Search parsed payload JSON for an explicit S_A field and classify it as VALID, INVALID, or MISSING.
+    """Search parsed payload JSON for all explicit S_A fields and classify as VALID, INVALID, or MISSING.
 
-    - `None` or blank string counts as absent (keeps searching; resolves to MISSING if nothing else supplied).
-    - A present, finite numeric value in [0.0, 1.0] (non-bool) returns `(score, "VALID")`.
-    - Any explicitly supplied malformed, non-finite, boolean, or out-of-range value returns `(None, "INVALID")`.
+    Traversal-order independent and fail-closed within the permitted depth (`<= 6`):
+    - `None` or blank string counts as absent.
+    - Any explicitly supplied malformed, non-finite, boolean, or out-of-range S_A value makes
+      the payload `INVALID`, even if another alias contains a valid value.
+    - Multiple valid S_A fields with differing numeric values fail closed as `INVALID`.
+    - One valid value (or multiple aliases agreeing on the exact same value) returns `(score, "VALID")`.
     """
-    if depth > 6:
-        return None, "MISSING"
+    valid_values: set = set()
     saw_invalid = False
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if str(key).strip().lower() in _SA_KEYS:
-                if value is None or (isinstance(value, str) and not value.strip()):
-                    continue
-                found = _valid_sa(value)
-                if found is not None:
-                    return found, "VALID"
-                saw_invalid = True
-        for value in node.values():
-            found, status = _find_sa_with_status(value, depth + 1)
-            if status == "VALID":
-                return found, "VALID"
-            if status == "INVALID":
-                saw_invalid = True
-    elif isinstance(node, list):
-        for value in node:
-            found, status = _find_sa_with_status(value, depth + 1)
-            if status == "VALID":
-                return found, "VALID"
-            if status == "INVALID":
-                saw_invalid = True
-    return None, ("INVALID" if saw_invalid else "MISSING")
+
+    def _collect(cur: Any, cur_depth: int) -> None:
+        nonlocal saw_invalid
+        if cur_depth > 6:
+            return
+        if isinstance(cur, dict):
+            for key, value in cur.items():
+                if str(key).strip().lower() in _SA_KEYS:
+                    if value is None or (isinstance(value, str) and not value.strip()):
+                        continue
+                    found = _valid_sa(value)
+                    if found is not None:
+                        valid_values.add(found)
+                    else:
+                        saw_invalid = True
+                else:
+                    _collect(value, cur_depth + 1)
+        elif isinstance(cur, list):
+            for value in cur:
+                _collect(value, cur_depth + 1)
+
+    _collect(node, depth)
+    if saw_invalid or len(valid_values) > 1:
+        return None, "INVALID"
+    if len(valid_values) == 1:
+        return next(iter(valid_values)), "VALID"
+    return None, "MISSING"
 
 
 def _find_sa(node: Any, depth: int = 0) -> Optional[float]:

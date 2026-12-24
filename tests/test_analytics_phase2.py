@@ -1663,6 +1663,79 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(alert_bt["total_logged"], 1)
         self.assertEqual(alert_bt["evaluated_count"], 1)
 
+    def test_payload_sa_classification_is_order_independent_and_fails_closed_on_conflicts(self):
+        from decision_backtester import extract_agreement_score_with_status
+
+        rescue_text = "Council consensus — Agreement Score: 0.85"
+
+        # 1. Valid agreement_score_sa + malformed agreement_score (both key orders) -> INVALID, never rescued by text
+        for items in (
+            [("agreement_score_sa", 0.82), ("agreement_score", "high")],
+            [("agreement_score", "high"), ("agreement_score_sa", 0.82)],
+        ):
+            payload = json.dumps(dict(items))
+            self.assertEqual(extract_agreement_score_with_status(payload, ""), (None, "INVALID"))
+            self.assertEqual(extract_agreement_score_with_status(payload, rescue_text), (None, "INVALID"))
+
+        # 2. Valid nested field + invalid top-level alias (both key orders) -> INVALID
+        for items in (
+            [("risk_metrics", {"agreement_score_sa": 0.82}), ("s_a", 1.5)],
+            [("s_a", 1.5), ("risk_metrics", {"agreement_score_sa": 0.82})],
+            [("risk_metrics", {"agreement_score_sa": 0.82}), ("agreement_score", True)],
+            [("agreement_score", True), ("risk_metrics", {"agreement_score_sa": 0.82})],
+        ):
+            payload = json.dumps(dict(items))
+            self.assertEqual(extract_agreement_score_with_status(payload, ""), (None, "INVALID"))
+            self.assertEqual(extract_agreement_score_with_status(payload, rescue_text), (None, "INVALID"))
+
+        # 3. Invalid nested field + valid top-level alias (both key orders) -> INVALID
+        for items in (
+            [("agreement_score_sa", 0.82), ("risk_metrics", {"s_a": -0.1})],
+            [("risk_metrics", {"s_a": -0.1}), ("agreement_score_sa", 0.82)],
+            [("agreement_score", 0.75), ("risk_metrics", {"agreement_score_sa": False})],
+            [("risk_metrics", {"agreement_score_sa": False}), ("agreement_score", 0.75)],
+        ):
+            payload = json.dumps(dict(items))
+            self.assertEqual(extract_agreement_score_with_status(payload, ""), (None, "INVALID"))
+            self.assertEqual(extract_agreement_score_with_status(payload, rescue_text), (None, "INVALID"))
+
+        # Non-finite nested value alongside valid top-level alias -> INVALID (both orders)
+        for raw_json in (
+            '{"agreement_score_sa": 0.82, "risk_metrics": {"s_a": NaN}}',
+            '{"risk_metrics": {"s_a": NaN}, "agreement_score_sa": 0.82}',
+        ):
+            self.assertEqual(extract_agreement_score_with_status(raw_json, rescue_text), (None, "INVALID"))
+
+        # 4. Two conflicting valid aliases (top-level and nested, both key orders) -> INVALID
+        for items in (
+            [("agreement_score_sa", 0.82), ("s_a", 0.65)],
+            [("s_a", 0.65), ("agreement_score_sa", 0.82)],
+            [("agreement_score_sa", 0.82), ("risk_metrics", {"agreement_score": 0.70})],
+            [("risk_metrics", {"agreement_score": 0.70}), ("agreement_score_sa", 0.82)],
+        ):
+            payload = json.dumps(dict(items))
+            self.assertEqual(extract_agreement_score_with_status(payload, ""), (None, "INVALID"))
+            self.assertEqual(extract_agreement_score_with_status(payload, rescue_text), (None, "INVALID"))
+
+        # 5. Duplicate valid aliases with identical value (plus absent None/blank aliases, both orders) -> VALID
+        for items in (
+            [("agreement_score_sa", 0.82), ("risk_metrics", {"s_a": "0.8200"}), ("agreement_score", None)],
+            [("agreement_score", "  "), ("risk_metrics", {"s_a": "0.8200"}), ("agreement_score_sa", 0.82)],
+        ):
+            payload = json.dumps(dict(items))
+            self.assertEqual(extract_agreement_score_with_status(payload, ""), (0.82, "VALID"))
+            self.assertEqual(extract_agreement_score_with_status(payload, rescue_text), (0.82, "VALID"))
+
+        # 6. Single-field valid, missing, and invalid cases remain unchanged
+        self.assertEqual(extract_agreement_score_with_status(json.dumps({"agreement_score_sa": 0.64}), ""), (0.64, "VALID"))
+        self.assertEqual(extract_agreement_score_with_status(json.dumps({"risk_metrics": {"other": 1}}), ""), (None, "MISSING"))
+        self.assertEqual(extract_agreement_score_with_status(json.dumps({"agreement_score_sa": None}), ""), (None, "MISSING"))
+        self.assertEqual(extract_agreement_score_with_status(json.dumps({"agreement_score_sa": 1.4}), rescue_text), (None, "INVALID"))
+
+        # 7. Depth bound (> 6) preserved: nested S_A beyond depth 6 is ignored
+        deep = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"agreement_score_sa": 0.88}}}}}}}}
+        self.assertEqual(extract_agreement_score_with_status(json.dumps(deep), ""), (None, "MISSING"))
+
 
 if __name__ == "__main__":
     unittest.main()
