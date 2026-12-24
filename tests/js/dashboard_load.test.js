@@ -1180,6 +1180,26 @@ async function main() {
         assert(box.textContent.includes('Overlaps ENH_47.'));
         assert(box.textContent.includes('Near-duplicate of ENH_47 <img src=x onerror=alert(1)>'));
         assert.strictEqual(box.querySelector('img'), null, 'steward findings must render via textContent');
+
+        const incCard = window.chatUI._buildImprovementCard({
+            id: 'imp-steward-inc',
+            kind: 'rule',
+            rule_id: 'MANDATE_26',
+            action: 'MODIFY',
+            text: 'Revised rule.',
+            steward_review: { verdict: 'FINDINGS', change_class: 'B', summary: 's', findings: ['f'], incorporated: true },
+        });
+        assert(incCard.querySelector('.steward-review-head').textContent.includes('Suggestions incorporated'));
+
+        const manualCard = window.chatUI._buildImprovementCard({
+            id: 'imp-steward-man',
+            kind: 'rule',
+            rule_id: 'MANDATE_26',
+            action: 'MODIFY',
+            text: 'Draft rule.',
+            steward_review: { verdict: 'FINDINGS', change_class: 'B', summary: 's', findings: ['f'], incorporated: false },
+        });
+        assert(manualCard.querySelector('.steward-review-head').textContent.includes('Review manually'));
     });
 
     const sendWithReply = async (status, body) => {

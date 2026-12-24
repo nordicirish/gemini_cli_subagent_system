@@ -2310,8 +2310,11 @@ const ModernChat = {
             const head = document.createElement('div');
             head.className = 'steward-review-head';
             const classLabel = (cls === 'A' || cls === 'B') ? ` · Class ${cls}` : '';
+            const incorporatedLabel = sr.incorporated === true
+                ? ' · Suggestions incorporated'
+                : (verdict === 'FINDINGS' && sr.incorporated === false ? ' · Review manually' : '');
             const icon = verdict === 'CLEAN' ? '✓' : verdict === 'FINDINGS' ? '⚠' : 'ℹ';
-            head.textContent = `${icon} Rules Steward: ${verdict}${classLabel}`;
+            head.textContent = `${icon} Rules Steward: ${verdict}${classLabel}${incorporatedLabel}`;
             box.appendChild(head);
             if (sr.summary) {
                 const sum = document.createElement('div');

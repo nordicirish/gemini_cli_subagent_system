@@ -2,10 +2,12 @@
 {items}
 </items>
 
-Each item above holds one trading rule and a requested change. Rewrite each rule so that it includes its change.
+Each item above holds one trading rule and either a requested change, or a draft/proposed rule with `<steward_feedback>`. Rewrite each rule so that it includes its requested change and resolves every actionable point in `<steward_feedback>`.
 
-- Keep the first line exactly as it is.
-- Make only the requested change. Keep every other threshold, number, exception, rule ID and link exactly as written, and keep the formatting and indentation.
+- If `<current_rule>` is present, keep the first line exactly as it is and keep the result as one rule with no new headings or dividers.
+- If `<draft_rule>` is present, start from it and apply every `<steward_feedback>` correction (provenance tags, cross-references, ordering/precedence, scope boundaries, clarity).
+- If only `<proposed_rule>` is present (new rule addition), return the refined rule body incorporating all `<steward_feedback>` suggestions as concise rule text without extra headings.
+- Make only the requested change and the `<steward_feedback>` fixes. Keep every other threshold, number, exception, rule ID and link exactly as written, and keep the formatting and indentation.
 - Rewrite the sentences the change affects, so the rule reads as one current rule with no contradictions. Do not add a note about what changed.
 
 Return only the rewritten rules, each one in full, in this form:

@@ -56,8 +56,8 @@ REWRITE_PROMPT_PATH = os.path.join("prompts", "rule_rewrite_prompt.txt")
 STEWARD_PROMPT_PATH = os.path.join("prompts", "rules_steward_audit_prompt.txt")
 MAX_STEWARD_CORE_CHARS = 45000
 MAX_STEWARD_FINDINGS = 5
-MAX_STEWARD_SUMMARY_CHARS = 400
-MAX_STEWARD_FINDING_CHARS = 300
+MAX_STEWARD_SUMMARY_CHARS = 800
+MAX_STEWARD_FINDING_CHARS = 1000
 
 _RULE_ID_RE = re.compile(r"^(?:MANDATE|ENH|L)[-_ ]?[A-Z0-9_]+$|^[A-Z][A-Z0-9_\-]{2,40}$")
 _ROT_RECO_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s.*actionable recommendations?", re.IGNORECASE)
@@ -352,12 +352,15 @@ def _normalize_steward_review(raw: Any) -> Optional[Dict[str, Any]]:
                 break
     if findings and verdict == "CLEAN":
         verdict = "FINDINGS"
-    return {
+    normalized = {
         "verdict": verdict,
         "change_class": change_class,
         "summary": summary,
         "findings": findings,
     }
+    if isinstance(raw.get("incorporated"), bool):
+        normalized["incorporated"] = raw["incorporated"]
+    return normalized
 
 
 def audit_rule_proposals(
@@ -412,6 +415,86 @@ def audit_rule_proposals(
         }
         return [dict(fallback) for _ in items]
     return [by_id.get(str(n)) for n in range(1, len(items) + 1)]
+
+
+def incorporate_steward_findings(
+    items: List[Dict[str, Any]],
+    reviews: List[Optional[Dict[str, Any]]],
+    generate: Callable[[str], str],
+) -> Tuple[List[str], List[Optional[Dict[str, Any]]]]:
+    """Revises proposed rule texts to incorporate Rules Steward FINDINGS before staging for approval.
+
+    Only items with verdict == "FINDINGS" and non-empty findings trigger a revision call.
+    Falls back safely to the previous valid text if a revised draft is missing or invalid.
+    """
+    final_texts = [str(item.get("text") or "") for item in items]
+    updated_reviews: List[Optional[Dict[str, Any]]] = [
+        dict(r) if isinstance(r, dict) else r for r in reviews
+    ]
+    targets = [
+        idx for idx, rev in enumerate(updated_reviews)
+        if isinstance(rev, dict) and rev.get("verdict") == "FINDINGS" and rev.get("findings")
+    ]
+    if not targets:
+        return final_texts, updated_reviews
+
+    with open(REWRITE_PROMPT_PATH, "r", encoding="utf-8") as f:
+        template = f.read()
+
+    blocks: List[str] = []
+    for n, idx in enumerate(targets, start=1):
+        item = items[idx]
+        rev = updated_reviews[idx] or {}
+        feedback_lines: List[str] = []
+        if rev.get("summary"):
+            feedback_lines.append(f"Summary: {rev['summary']}")
+        for finding in rev.get("findings") or []:
+            feedback_lines.append(f"- {finding}")
+        feedback = "\n".join(feedback_lines)
+        if item.get("current_text"):
+            blocks.append(
+                f'<item id="{n}">\n'
+                f'<current_rule>\n{item["current_text"]}\n</current_rule>\n'
+                f'<draft_rule>\n{item["text"]}\n</draft_rule>\n'
+                f'<requested_change>\n{item.get("change") or ""}\n</requested_change>\n'
+                f'<steward_feedback>\n{feedback}\n</steward_feedback>\n'
+                f'</item>'
+            )
+        else:
+            just_block = f'\n<justification>\n{item["justification"]}\n</justification>' if item.get("justification") else ""
+            blocks.append(
+                f'<item id="{n}">\n'
+                f'<proposed_rule>\n{item["text"]}\n</proposed_rule>{just_block}\n'
+                f'<steward_feedback>\n{feedback}\n</steward_feedback>\n'
+                f'</item>'
+            )
+
+    reply = generate(template.replace("{items}", "\n".join(blocks))).replace("\r\n", "\n")
+    drafts = dict(re.findall(r'<rule id="(\d+)">\s*\n(.*?)\n\s*</rule>', reply, re.DOTALL))
+
+    for n, idx in enumerate(targets, start=1):
+        item = items[idx]
+        rev = updated_reviews[idx]
+        assert isinstance(rev, dict)
+        raw_draft = drafts.get(str(n), "").strip()
+        if not raw_draft:
+            rev["incorporated"] = False
+            continue
+        try:
+            if item.get("current_text"):
+                check_rewrite(item["current_text"], raw_draft)
+                cleaned = _clean_text(raw_draft, MAX_RULE_CHARS)
+            else:
+                cleaned = _clean_text(raw_draft, MAX_TEXT_CHARS)
+            if cleaned != final_texts[idx]:
+                final_texts[idx] = cleaned
+                rev["incorporated"] = True
+            else:
+                rev["incorporated"] = False
+        except ImprovementValidationError:
+            rev["incorporated"] = False
+
+    return final_texts, updated_reviews
 
 
 def _append_to_section(text: str, heading: str, block: str) -> str:
@@ -606,15 +689,19 @@ class ImprovementProposalStore:
             if steward_audit is not None and audit_inputs and texts
             else [None] * len(audit_inputs)
         )
+        final_texts, steward_reviews = incorporate_steward_findings(
+            audit_inputs, steward_reviews, generate
+        )
 
-        for prop, review in zip(new_rules, steward_reviews[:len(new_rules)]):
+        split = len(new_rules)
+        for prop, final_text, review in zip(new_rules, final_texts[:split], steward_reviews[:split]):
             self.stage_rule(
-                prop["rule_id"], prop["text"], prop["action"], prop["justification"],
+                prop["rule_id"], final_text, prop["action"], prop["justification"],
                 turn_id=turn_id, steward_review=review,
             )
-        for item, text, review in zip(items, drafts, steward_reviews[len(new_rules):]):
+        for item, final_text, review in zip(items, final_texts[split:], steward_reviews[split:]):
             self.stage_rule(
-                item["rule_id"], text, "MODIFY", item["justification"], turn_id=turn_id,
+                item["rule_id"], final_text, "MODIFY", item["justification"], turn_id=turn_id,
                 current_text=item["current_text"], change=item["change"], steward_review=review,
             )
 
