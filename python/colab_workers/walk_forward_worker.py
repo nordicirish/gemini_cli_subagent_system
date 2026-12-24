@@ -2,8 +2,10 @@
 Google Colab MCP Worker #2: Walk-Forward Strategy & Rule Parameter Backtester.
 
 Evaluates `rules.md` parameter grids across multi-year split/dividend-adjusted OHLCV
-histories (`auto_adjust=True`) using strict chronological train/test walk-forward splits
-(zero lookahead leak) and broker-calibrated round-trip transaction friction hurdles.
+histories (`auto_adjust=False` using provider `Adj Close` as the primary adjusted close
+series, with a discontinuity-verified `Stock Splits` fallback when `Adj Close` is absent)
+using strict chronological train/test walk-forward splits (zero lookahead leak) and
+broker-calibrated round-trip transaction friction hurdles.
 Produces a strictly read-only Schema v2.0 Protocol 06 Evidence Pack (`backtest_evidence`)
 for Human Owner inspection — never mutates `rules.md`.
 
@@ -22,9 +24,10 @@ Methodology invariants:
   (daily sample `ddof=1` scale, empirical cross-sectional trial Sharpe dispersion floored
   at `1/sqrt(T-1)`, conservative upper-bound trial count `M = grid_size`) and paired
   moving-block bootstrap (`block_size=5`, `ddof=1`, one-sided H0: cand_SR <= base_SR).
-  Proposals require `oos_observations >= 30`, `bootstrap_p_value <= 0.05`, and
-  `deflated_sharpe_prob >= 0.95` (corresponding to one-sided alpha = 0.05) on BOTH the
-  stitched walk-forward OOS series and the untouched modal holdout (when present).
+  Proposals fail closed unless BOTH stitched walk-forward OOS and an independent untouched
+  modal holdout (`evaluation_scope == "untouched_final_holdout_oos"`, consistent
+  `holdout_bars == oos_observations >= 30`) are present and pass `oos_observations >= 30`,
+  `bootstrap_p_value <= 0.05`, and `deflated_sharpe_prob >= 0.95` (one-sided alpha = 0.05).
 """
 
 from __future__ import annotations
@@ -151,25 +154,55 @@ def _default_us_friction_pct() -> float:
 
 
 def _adjusted_close_series(df: pd.DataFrame) -> pd.Series:
-    """Return a split/dividend-consistent close series.
+    """Return a split/dividend-consistent close series without double-adjusting splits.
 
-    Prefers `Adj Close` when present and positive; otherwise adjusts `Close` backwards by
-    cumulative `Stock Splits` when non-zero split ratios are present; otherwise returns `Close`.
+    Provider-boundary normalisation contract:
+    1. Prefer provider-supplied `Adj Close` whenever it is present, strictly positive, and
+       covers at least as many valid bars as `Close` (handles both splits and dividends).
+    2. When `Adj Close` is unavailable, do NOT assume `Close` is unadjusted simply because
+       `Adj Close` is absent (for example, `yfinance.download(..., auto_adjust=True)` omits
+       `Adj Close` while still returning a non-zero `Stock Splits` column alongside already
+       split-adjusted `Close`).
+    3. If `df.attrs.get("auto_adjust") is True`, return `Close` as already adjusted.
+    4. Otherwise, when `Stock Splits` has a non-unit split ratio `s > 0` at bar `k > 0`,
+       apply backward split division ONLY when `Close` exhibits the unadjusted split jump at
+       bar `k`: `|log((prev_close / close[k]) / s)| < |log(prev_close / close[k])|`.
+       Already-adjusted closes (where `prev_close / close[k] ~= 1.0`) are never adjusted twice.
     """
+    close = pd.to_numeric(df["Close"], errors="coerce").astype(float)
     if "Adj Close" in df.columns:
         adj = pd.to_numeric(df["Adj Close"], errors="coerce").astype(float)
-        if adj.notna().sum() >= 25 and (adj.dropna() > 0).all():
+        adj_valid = adj.dropna()
+        if len(adj_valid) > 0 and len(adj_valid) >= int(close.notna().sum()) and (adj_valid > 0.0).all():
             return adj
-    close = pd.to_numeric(df["Close"], errors="coerce").astype(float)
-    if "Stock Splits" in df.columns:
+
+    if df.attrs.get("auto_adjust") is True:
+        return close
+
+    if "Stock Splits" in df.columns and len(close) > 1:
         splits = pd.to_numeric(df["Stock Splits"], errors="coerce").reindex(close.index).fillna(0.0).astype(float)
-        split_ratios = np.where((splits > 0.0) & np.isfinite(splits), splits, 1.0)
-        if np.any(split_ratios != 1.0):
-            # Cumulative future splits strictly after each bar t divide pre-split unadjusted closes.
-            rev_cum = np.cumprod(split_ratios[::-1])[::-1]
-            future_factor = np.ones_like(rev_cum)
-            future_factor[:-1] = rev_cum[1:]
-            return pd.Series(close.values / future_factor, index=close.index, dtype=float)
+        raw_ratios = np.where((splits > 0.0) & np.isfinite(splits), splits, 1.0)
+        if np.any(raw_ratios != 1.0):
+            close_vals = close.to_numpy(dtype=float)
+            effective_ratios = np.ones(len(close_vals), dtype=float)
+            last_valid_px: Optional[float] = None
+            for k in range(len(close_vals)):
+                cur_px = close_vals[k]
+                cur_valid = math.isfinite(cur_px) and cur_px > 0.0
+                split_val = float(raw_ratios[k])
+                if k > 0 and split_val != 1.0 and cur_valid and last_valid_px is not None:
+                    obs_ratio = last_valid_px / cur_px
+                    # Symmetric in log-ratio space for both forward (s > 1) and reverse (0 < s < 1) splits.
+                    if abs(math.log(obs_ratio / split_val)) < abs(math.log(obs_ratio)):
+                        effective_ratios[k] = split_val
+                if cur_valid:
+                    last_valid_px = cur_px
+            if np.any(effective_ratios != 1.0):
+                # Cumulative future unadjusted splits strictly after each bar t divide pre-split closes.
+                rev_cum = np.cumprod(effective_ratios[::-1])[::-1]
+                future_factor = np.ones_like(rev_cum)
+                future_factor[:-1] = rev_cum[1:]
+                return pd.Series(close_vals / future_factor, index=close.index, dtype=float)
     return close
 
 
@@ -422,6 +455,29 @@ _PARAM_RULE_MAP: Dict[str, str] = {
 }
 
 
+REQUIRED_MODAL_EVALUATION_SCOPE = "untouched_final_holdout_oos"
+
+
+def _parse_strict_nonneg_int(val: Any) -> Optional[int]:
+    """Return strict non-negative integer, rejecting None, bool, float, str, and negative values."""
+    if isinstance(val, bool) or not isinstance(val, int):
+        return None
+    if val < 0:
+        return None
+    return val
+
+
+def _extract_finite_metric(metrics: Any, key: str) -> Optional[float]:
+    """Extract a finite numeric metric from a metrics dict, rejecting bools and missing/non-numeric values."""
+    if not isinstance(metrics, dict) or key not in metrics:
+        return None
+    val = metrics.get(key)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
 def evaluate_proposal_gate(
     baseline_metrics: Dict[str, Any],
     candidate_metrics: Dict[str, Any],
@@ -437,71 +493,111 @@ def evaluate_proposal_gate(
 ) -> Dict[str, Any]:
     """Fail-closed statistical and economic gate for walk-forward rule-delta proposals.
 
-    Proposals are eligible ONLY when:
+    Proposals are eligible ONLY when ALL of the following hold:
     1. Stitched OOS candidate Sharpe exceeds baseline Sharpe without worsening MaxDD > 1.0pp.
     2. Fold stability >= 0.5.
-    3. Validated statistical evidence is present and passes `oos_observations >= 30`,
-       `bootstrap_p_value <= 0.05` (one-sided alpha=0.05), and `deflated_sharpe_prob >= 0.95`.
-    4. When `modal_evaluation` is supplied, the fixed `modal_params` evaluated independently on
-       the untouched chronological holdout ALSO passes Sharpe, MaxDD, and statistical gates.
+    3. Stitched OOS statistical validation is present with mandatory integer
+       `oos_observations >= 30`, `bootstrap_p_value <= 0.05` (one-sided alpha=0.05), and
+       `deflated_sharpe_prob >= 0.95`.
+    4. Independent `modal_evaluation` is present with
+       `evaluation_scope == "untouched_final_holdout_oos"`, valid baseline and modal metrics
+       passing Sharpe and MaxDD criteria, positive `holdout_bars >= 30`, complete holdout
+       statistical validation with mandatory `oos_observations >= 30`, `deflated_sharpe_prob >= 0.95`,
+       `bootstrap_p_value <= 0.05`, and exact sample consistency (`holdout_bars == oos_observations`).
     """
     reasons: List[str] = []
-    b_sharpe = float((baseline_metrics or {}).get("sharpe_ratio") or 0.0)
-    c_sharpe = float((candidate_metrics or {}).get("sharpe_ratio") or 0.0)
-    b_dd = float((baseline_metrics or {}).get("max_drawdown_pct") or 0.0)
-    c_dd = float((candidate_metrics or {}).get("max_drawdown_pct") or 0.0)
-    stab = float(stability_score or 0.0)
+    b_sharpe = _extract_finite_metric(baseline_metrics, "sharpe_ratio")
+    c_sharpe = _extract_finite_metric(candidate_metrics, "sharpe_ratio")
+    b_dd = _extract_finite_metric(baseline_metrics, "max_drawdown_pct")
+    c_dd = _extract_finite_metric(candidate_metrics, "max_drawdown_pct")
 
-    if not (c_sharpe > b_sharpe):
-        reasons.append("stitched_oos_sharpe_not_improved")
-    if c_dd < (b_dd - max_dd_worsening_pct):
-        reasons.append("stitched_oos_drawdown_worsened")
-    if stab < min_stability:
+    if None in (b_sharpe, c_sharpe, b_dd, c_dd):
+        reasons.append("stitched_oos_invalid_metrics")
+    else:
+        assert b_sharpe is not None and c_sharpe is not None and b_dd is not None and c_dd is not None
+        if not (c_sharpe > b_sharpe):
+            reasons.append("stitched_oos_sharpe_not_improved")
+        if c_dd < (b_dd - max_dd_worsening_pct):
+            reasons.append("stitched_oos_drawdown_worsened")
+
+    if isinstance(stability_score, bool) or not isinstance(stability_score, (int, float)) or not math.isfinite(float(stability_score)):
+        reasons.append("stability_invalid")
+    elif float(stability_score) < min_stability:
         reasons.append("stability_below_threshold")
 
-    def _check_stat_block(sv: Any, prefix: str) -> None:
+    def _check_stat_block(sv: Any, prefix: str) -> Optional[int]:
         if not isinstance(sv, dict):
             reasons.append(f"{prefix}_missing_statistical_validation")
-            return
-        oos_obs = sv.get("oos_observations")
-        if oos_obs is not None:
-            try:
-                if int(oos_obs) < min_oos_observations:
-                    reasons.append(f"{prefix}_insufficient_oos_observations")
-            except (TypeError, ValueError):
+            return None
+
+        parsed_obs: Optional[int] = None
+        if "oos_observations" not in sv or sv.get("oos_observations") is None:
+            reasons.append(f"{prefix}_missing_oos_observations")
+        else:
+            parsed_obs = _parse_strict_nonneg_int(sv.get("oos_observations"))
+            if parsed_obs is None:
                 reasons.append(f"{prefix}_invalid_oos_observations")
-        dsr = sv.get("deflated_sharpe_prob")
-        boot_p = sv.get("bootstrap_p_value")
-        try:
-            dsr_f = float(dsr)
-            boot_f = float(boot_p)
-            if not (math.isfinite(dsr_f) and math.isfinite(boot_f)):
-                raise ValueError("non-finite")
-        except (TypeError, ValueError):
+            elif parsed_obs < min_oos_observations:
+                reasons.append(f"{prefix}_insufficient_oos_observations")
+
+        dsr_raw = sv.get("deflated_sharpe_prob")
+        boot_raw = sv.get("bootstrap_p_value")
+        if (
+            isinstance(dsr_raw, bool)
+            or isinstance(boot_raw, bool)
+            or not isinstance(dsr_raw, (int, float))
+            or not isinstance(boot_raw, (int, float))
+        ):
             reasons.append(f"{prefix}_invalid_statistical_validation")
-            return
+            return parsed_obs
+        dsr_f = float(dsr_raw)
+        boot_f = float(boot_raw)
+        if not (math.isfinite(dsr_f) and math.isfinite(boot_f) and 0.0 <= dsr_f <= 1.0 and 0.0 <= boot_f <= 1.0):
+            reasons.append(f"{prefix}_invalid_statistical_validation")
+            return parsed_obs
         if dsr_f < min_dsr_prob:
             reasons.append(f"{prefix}_dsr_below_0.95")
         if boot_f > max_bootstrap_p:
             reasons.append(f"{prefix}_bootstrap_p_above_0.05")
+        return parsed_obs
 
     _check_stat_block(statistical_validation, "stitched")
 
-    if modal_evaluation is not None:
-        if not isinstance(modal_evaluation, dict):
-            reasons.append("modal_evaluation_invalid")
+    if modal_evaluation is None:
+        reasons.append("modal_evaluation_missing")
+    elif not isinstance(modal_evaluation, dict):
+        reasons.append("modal_evaluation_invalid")
+    else:
+        scope_val = modal_evaluation.get("evaluation_scope")
+        if not isinstance(scope_val, str) or scope_val.strip() != REQUIRED_MODAL_EVALUATION_SCOPE:
+            reasons.append("modal_holdout_invalid_scope")
+
+        parsed_bars: Optional[int] = None
+        if "holdout_bars" not in modal_evaluation or modal_evaluation.get("holdout_bars") is None:
+            reasons.append("modal_holdout_missing_bars")
         else:
-            mb = modal_evaluation.get("baseline_metrics") or {}
-            mm = modal_evaluation.get("modal_metrics") or {}
-            mb_sr = float(mb.get("sharpe_ratio") or 0.0)
-            mm_sr = float(mm.get("sharpe_ratio") or 0.0)
-            mb_dd = float(mb.get("max_drawdown_pct") or 0.0)
-            mm_dd = float(mm.get("max_drawdown_pct") or 0.0)
+            parsed_bars = _parse_strict_nonneg_int(modal_evaluation.get("holdout_bars"))
+            if parsed_bars is None:
+                reasons.append("modal_holdout_invalid_bars")
+            elif parsed_bars < min_oos_observations:
+                reasons.append("modal_holdout_insufficient_bars")
+
+        mb_sr = _extract_finite_metric(modal_evaluation.get("baseline_metrics"), "sharpe_ratio")
+        mm_sr = _extract_finite_metric(modal_evaluation.get("modal_metrics"), "sharpe_ratio")
+        mb_dd = _extract_finite_metric(modal_evaluation.get("baseline_metrics"), "max_drawdown_pct")
+        mm_dd = _extract_finite_metric(modal_evaluation.get("modal_metrics"), "max_drawdown_pct")
+        if None in (mb_sr, mm_sr, mb_dd, mm_dd):
+            reasons.append("modal_holdout_invalid_metrics")
+        else:
+            assert mb_sr is not None and mm_sr is not None and mb_dd is not None and mm_dd is not None
             if not (mm_sr > mb_sr):
                 reasons.append("modal_holdout_sharpe_not_improved")
             if mm_dd < (mb_dd - max_dd_worsening_pct):
                 reasons.append("modal_holdout_drawdown_worsened")
-            _check_stat_block(modal_evaluation.get("statistical_validation"), "modal_holdout")
+
+        modal_oos_obs = _check_stat_block(modal_evaluation.get("statistical_validation"), "modal_holdout")
+        if parsed_bars is not None and modal_oos_obs is not None and parsed_bars != modal_oos_obs:
+            reasons.append("modal_holdout_observation_count_mismatch")
 
     return {
         "eligible": len(reasons) == 0,
@@ -513,6 +609,8 @@ def evaluate_proposal_gate(
             "min_oos_observations": min_oos_observations,
             "min_stability": min_stability,
             "max_dd_worsening_pct": max_dd_worsening_pct,
+            "require_modal_evaluation": True,
+            "required_modal_scope": REQUIRED_MODAL_EVALUATION_SCOPE,
         },
     }
 
@@ -840,8 +938,9 @@ def run_walk_forward_sweep(
             "proposal_gate": gate,
             "methodology": {
                 "candidate_evaluation_scope": "stitched_rolling_adaptive_oos",
+                "modal_evaluation_scope": "unavailable",
                 "oos_trade_attribution_rule": "entry_idx_strictly_within_oos_slice",
-                "price_adjustment": "split_and_dividend_adjusted",
+                "price_adjustment": "adj_close_primary_with_verified_split_fallback",
             },
         }
 
@@ -950,9 +1049,9 @@ def run_walk_forward_sweep(
             prefer_gpu=prefer_gpu,
         )
         modal_evaluation = {
-            "evaluation_scope": "untouched_final_holdout_oos",
+            "evaluation_scope": REQUIRED_MODAL_EVALUATION_SCOPE,
             "modal_params": dict(modal_params),
-            "holdout_bars": int(holdout_end - holdout_start),
+            "holdout_bars": int(holdout_sv["oos_observations"]),
             "baseline_oos_trades": len(hb_tr),
             "modal_oos_trades": len(hm_tr),
             "baseline_metrics": hb_metrics,
@@ -1013,7 +1112,7 @@ def run_walk_forward_sweep(
             "oos_trade_attribution_rule": "entry_idx_strictly_within_oos_slice",
             "baseline_oos_trades": len(baseline_trades),
             "candidate_oos_trades": len(candidate_trades),
-            "price_adjustment": "split_and_dividend_adjusted",
+            "price_adjustment": "adj_close_primary_with_verified_split_fallback",
         },
     }
 
@@ -1033,21 +1132,23 @@ def _yfinance_walk_forward_fetcher(symbols: Sequence[str], lookback_years: int =
                 group_by="ticker",
                 progress=False,
                 threads=True,
-                auto_adjust=True,
+                auto_adjust=False,
             )
         except Exception:
             continue
         if data is None or data.empty:
             continue
-        if len(chunk) == 1:
-            out[chunk[0]] = data
-        elif isinstance(data.columns, pd.MultiIndex):
+        if isinstance(data.columns, pd.MultiIndex):
             top_cols = set(data.columns.get_level_values(0))
             for sym in chunk:
                 if sym in top_cols:
                     sub = data[sym].dropna(how="all")
                     if not sub.empty:
                         out[sym] = sub
+        elif len(chunk) == 1:
+            sub = data.dropna(how="all")
+            if not sub.empty:
+                out[chunk[0]] = sub
     return out
 
 

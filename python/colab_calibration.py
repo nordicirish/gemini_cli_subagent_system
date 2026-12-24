@@ -933,10 +933,11 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
             "modal_metrics": _validate_evidence_metrics_block(
                 me.get("modal_metrics"), "modal_evaluation.modal_metrics"
             ),
-            "statistical_validation": _validate_statistical_validation_block(
-                me.get("statistical_validation"), "backtest_evidence.modal_evaluation.statistical_validation"
-            ),
         }
+        if "statistical_validation" in me and me["statistical_validation"] is not None:
+            clean_modal["statistical_validation"] = _validate_statistical_validation_block(
+                me["statistical_validation"], "backtest_evidence.modal_evaluation.statistical_validation"
+            )
         for tc_k in ("baseline_oos_trades", "modal_oos_trades"):
             if tc_k in me and me[tc_k] is not None:
                 if not _is_valid_int(me[tc_k], 0, 100_000):
