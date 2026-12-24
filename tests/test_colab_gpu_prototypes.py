@@ -157,11 +157,17 @@ class TestWalkForwardGpuPrototype(unittest.TestCase):
         sv = validated["statistical_validation"]
         self.assertEqual(sv["grid_size"], len(walk_forward_worker.DEFAULT_PARAM_GRID))
         self.assertEqual(sv["bootstrap_trials"], 300)
+        self.assertGreater(sv["oos_observations"], 0)
+        self.assertEqual(sv["block_size"], 5)
+        self.assertEqual(sv["sharpe_scale"], "daily_sample_ddof1")
         self.assertGreaterEqual(sv["deflated_sharpe_prob"], 0.0)
         self.assertLessEqual(sv["deflated_sharpe_prob"], 1.0)
         self.assertGreaterEqual(sv["bootstrap_p_value"], 0.0)
         self.assertLessEqual(sv["bootstrap_p_value"], 1.0)
         self.assertLessEqual(sv["bootstrap_sharpe_ci95"][0], sv["bootstrap_sharpe_ci95"][1])
+        self.assertLessEqual(sv["bootstrap_delta_sharpe_ci95"][0], sv["bootstrap_delta_sharpe_ci95"][1])
+        self.assertIn("modal_evaluation", validated)
+        self.assertIn("proposal_gate", validated)
 
     def test_walk_forward_expanded_grid_and_t4_accelerator_config(self):
         self.assertEqual(len(walk_forward_worker.GPU_EXPANDED_PARAM_GRID), 180)
@@ -192,6 +198,22 @@ class TestWalkForwardGpuPrototype(unittest.TestCase):
         )
         self.assertGreater(res["deflated_sharpe_prob"], 0.90)
         self.assertLess(res["bootstrap_p_value"], 0.05)
+        self.assertGreater(res["bootstrap_delta_sharpe_ci95"][0], 0.0)
+        self.assertEqual(res["oos_observations"], 200)
+
+        # Pure zero-alpha noise fails the statistical gate
+        noise = base + rng.normal(0.0, 0.002, size=200)
+        res_noise = walk_forward_worker.compute_deflated_sharpe_and_bootstrap(
+            base,
+            noise,
+            n_trials_tested=24,
+            bootstrap_trials=400,
+            prefer_gpu=False,
+            seed=42,
+            trial_daily_sharpes=np.linspace(-0.08, 0.08, 24),
+        )
+        self.assertLess(res_noise["deflated_sharpe_prob"], 0.95)
+        self.assertGreater(res_noise["bootstrap_p_value"], 0.05)
 
 
 class TestColabSessionAutoScheduler(unittest.TestCase):
@@ -200,8 +222,9 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
         from zoneinfo import ZoneInfo
 
         ny = ZoneInfo("America/New_York")
+        fake_hmm_svc = type("FakeSvc", (), {"get_ssot": lambda self: {"mutable_state": {"portfolio_snapshot": [], "watched_tickers": []}}})()
         with tempfile.TemporaryDirectory() as td:
-            mgr = colab_jobs.ColabJobManager(cache_dir=td)
+            mgr = colab_jobs.ColabJobManager(cache_dir=td, service_provider=lambda: fake_hmm_svc)
             init_st = mgr.get_schedule_status()
             self.assertFalse(init_st["enabled"])
             self.assertEqual(init_st["slots_et"], ["09:45", "12:30", "15:15"])
@@ -241,6 +264,7 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
 
     def test_sec_nlp_defaults_to_l4_deeper_ai_review_with_t4_opt_out(self):
         self.assertEqual(colab_jobs.JOB_SPEC["sec_nlp"]["default_accelerator"], "L4")
+        fake_svc = type("FakeSvc", (), {"get_ssot": lambda self: {"mutable_state": {"portfolio_snapshot": [], "watched_tickers": []}}})()
         with tempfile.TemporaryDirectory() as td:
             mgr = colab_jobs.ColabJobManager(
                 cache_dir=td,
@@ -250,10 +274,21 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
                     (),
                     {"execute_python_script_sync": lambda self, *a, **kw: {"ok": False, "error": "stop"}},
                 )(),
+                service_provider=lambda: fake_svc,
             )
             rec_default = mgr.submit_job("sec_nlp", daemon=False)
             self.assertEqual(rec_default["accelerator"], "L4")
-            rec_fast = mgr.submit_job("sec_nlp", options={"use_llm": False}, daemon=False)
+            mgr_fast = colab_jobs.ColabJobManager(
+                cache_dir=td,
+                config_loader=lambda: colab_jobs.ColabMCPConfig(mode="stdio"),
+                client_factory=lambda cfg: type(
+                    "FakeClient",
+                    (),
+                    {"execute_python_script_sync": lambda self, *a, **kw: {"ok": False, "error": "stop"}},
+                )(),
+                service_provider=lambda: fake_svc,
+            )
+            rec_fast = mgr_fast.submit_job("sec_nlp", options={"use_llm": False}, daemon=False)
             self.assertEqual(rec_fast["accelerator"], "T4")
 
     def test_deep_research_auto_injection_news_digest_and_review_backtest_evidence(self):
@@ -304,7 +339,7 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
         self.assertEqual(ev["positions"][0]["news_digest"]["earnings_call_tone"], "confident")
         self.assertNotIn("UNRELATED", json.dumps(ev))
 
-        # Review Engine evidence automatically embeds cached GPU walk-forward backtest
+        # Review Engine evidence automatically embeds cached GPU walk-forward backtest + methodology/gate
         wf_art = {
             "generated_at_utc": "2026-12-22T23:00:00Z",
             "folds": 6,
@@ -312,14 +347,31 @@ class TestColabSessionAutoScheduler(unittest.TestCase):
             "friction_hurdle_pct": 0.85,
             "baseline_metrics": {"sharpe_ratio": 0.5},
             "candidate_metrics": {"sharpe_ratio": 1.1},
+            "modal_evaluation": {
+                "evaluation_scope": "untouched_final_holdout_oos",
+                "holdout_bars": 60,
+                "baseline_metrics": {"sharpe_ratio": 0.4},
+                "modal_metrics": {"sharpe_ratio": 0.9},
+            },
+            "methodology": {"oos_trade_attribution_rule": "entry_idx_strictly_within_oos_slice"},
+            "proposal_gate": {"eligible": False, "reasons": ["stitched_oos: deflated_sharpe_prob 0.72 < 0.95"]},
             "stability_score": 0.83,
             "statistical_validation": {"grid_size": 180, "deflated_sharpe_prob": 0.72, "bootstrap_p_value": 0.04},
             "proposed_rule_deltas": [],
         }
-        with patch.object(web_server, "load_colab_artifact", side_effect=lambda t: wf_art if t == "backtest_evidence" else None):
+        fake_rev_svc = type("FakeRevSvc", (), {"get_decision_log": lambda self: [], "get_trade_lessons": lambda self: []})()
+        with (
+            patch.object(web_server, "get_persistence_service", return_value=fake_rev_svc),
+            patch.object(web_server, "load_colab_artifact", side_effect=lambda t: wf_art if t == "backtest_evidence" else None),
+        ):
             rev_ev = web_server._build_review_evidence(limit=5)
         self.assertTrue(rev_ev["gpu_walk_forward_backtest"]["loaded"])
         self.assertEqual(rev_ev["gpu_walk_forward_backtest"]["statistical_validation"]["grid_size"], 180)
+        self.assertEqual(rev_ev["gpu_walk_forward_backtest"]["modal_evaluation"]["evaluation_scope"], "untouched_final_holdout_oos")
+        self.assertFalse(rev_ev["gpu_walk_forward_backtest"]["proposal_gate"]["eligible"])
+        self.assertIn("reconciliation", rev_ev["data_quality"])
+        self.assertIn("pending_decisions", rev_ev["data_quality"])
+        self.assertIn("excluded_decisions", rev_ev["data_quality"])
 
 
 class TestRegimeHmmWorkerAndIntegration(unittest.TestCase):
@@ -376,8 +428,9 @@ class TestRegimeHmmWorkerAndIntegration(unittest.TestCase):
         read_tool = next(t for t in mcp_readonly_server.TOOLS if t["name"] == "read_colab_quant_signals")
         self.assertIn("regime_hmm", read_tool["inputSchema"]["properties"]["artifact_type"]["enum"])
 
+        fake_hmm_svc = type("FakeSvc", (), {"get_ssot": lambda self: {"mutable_state": {"portfolio_snapshot": [], "watched_tickers": []}}})()
         with tempfile.TemporaryDirectory() as td:
-            mgr = colab_jobs.ColabJobManager(cache_dir=td)
+            mgr = colab_jobs.ColabJobManager(cache_dir=td, service_provider=lambda: fake_hmm_svc)
             inputs = mgr._build_job_inputs("regime_hmm", {}, service=None)
             self.assertEqual(inputs["symbols"], [])
             self.assertNotIn("portfolio_weights_pct", inputs)

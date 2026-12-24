@@ -912,6 +912,236 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(r_sec.status_code, 200)
         self.assertEqual(r_sec.json()["ticker"], "UMAC")
 
+    def test_directional_returns_and_defensive_adverse_excursion_do_not_cancel(self):
+        """A favourable BUY (+10%) and favourable TRIM (-10%) cancel in raw asset return (0%)
+        but reinforce in directional recommendation return (+10%), and defensive upside rally is
+        recorded as negative directional_mae_pct while legacy raw fields remain unchanged."""
+        idx = pd.bdate_range("2026-11-02", periods=6, tz="America/New_York")
+        up_df = pd.DataFrame(
+            {
+                "High": [10.0, 10.4, 10.8, 11.2, 11.1, 11.0],
+                "Low": [10.0, 9.7, 9.8, 10.2, 10.5, 10.8],
+                "Close": [10.0, 10.2, 10.4, 10.6, 10.8, 11.0],
+            },
+            index=idx,
+        )
+        dn_df = pd.DataFrame(
+            {
+                "High": [10.0, 10.6, 10.2, 9.8, 9.5, 9.2],  # +6% upside rally is adverse for TRIM
+                "Low": [10.0, 9.8, 9.4, 9.1, 8.8, 8.9],     # -12% downside drop is favourable for TRIM
+                "Close": [10.0, 9.9, 9.6, 9.4, 9.2, 9.0],
+            },
+            index=idx,
+        )
+        flat_spy = pd.DataFrame({"Close": [100.0] * 6}, index=idx)
+        log = _scored([
+            {"session_id": "d1", "date": "2026-11-02", "ticker": "AAA", "action": "BUY", "price": 10.0},
+            {"session_id": "d2", "date": "2026-11-02", "ticker": "BBB", "action": "TRIM", "price": 10.0},
+        ])
+        res = backtest_decision_log(
+            log,
+            history_provider={"AAA": up_df, "BBB": dn_df, "SPY": flat_spy}.get,
+            friction_pct=1.0,
+        )
+        self.assertEqual(res["evaluated_count"], 2)
+        self.assertAlmostEqual(res["hit_rate_pct"], 100.0, places=1)
+        # Raw asset returns cancel to 0.0%, while directional recommendation metrics reinforce at +10.0%.
+        self.assertAlmostEqual(res["avg_ret_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(res["avg_vs_spy_5d_pct"], 0.0, places=2)
+        self.assertAlmostEqual(res["avg_gross_directional_ret_5d_pct"], 10.0, places=2)
+        self.assertAlmostEqual(res["avg_directional_vs_spy_5d_pct"], 10.0, places=2)
+        # Net directional: BUY (+10 - 1.0 = +9.0), TRIM (+10 - 0.5 = +9.5) -> avg +9.25%.
+        self.assertAlmostEqual(res["avg_net_directional_ret_5d_pct"], 9.25, places=2)
+
+        by_tk = {e["ticker"]: e for e in res["entries"]}
+        self.assertEqual(by_tk["AAA"]["direction"], "POSITIVE")
+        self.assertAlmostEqual(by_tk["AAA"]["directional_mfe_pct"], 12.0, places=2)
+        self.assertAlmostEqual(by_tk["AAA"]["directional_mae_pct"], -3.0, places=2)
+        self.assertEqual(by_tk["BBB"]["direction"], "DEFENSIVE")
+        self.assertAlmostEqual(by_tk["BBB"]["directional_mfe_pct"], 12.0, places=2)
+        self.assertAlmostEqual(by_tk["BBB"]["directional_mae_pct"], -6.0, places=2)
+        # Legacy raw excursion fields stay untouched in meaning.
+        self.assertAlmostEqual(by_tk["BBB"]["max_favorable_pct"], 6.0, places=2)
+        self.assertAlmostEqual(by_tk["BBB"]["max_adverse_pct"], -12.0, places=2)
+        self.assertEqual(res["by_action"]["TRIM"]["direction"], "DEFENSIVE")
+        self.assertAlmostEqual(res["by_action"]["TRIM"]["avg_directional_mae_pct"], -6.0, places=2)
+
+    def test_reconciliation_tracks_missing_invalid_pending_conflicts_and_limit(self):
+        idx = pd.bdate_range("2026-11-02", periods=8, tz="America/New_York")
+        umac = pd.DataFrame({"Close": [10.0, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7]}, index=idx)
+        spy = pd.DataFrame({"Close": [100.0] * 8}, index=idx)
+        log = _scored([
+            # Evaluated #1 (older, will be unexamined when max_entries=1!)
+            {"session_id": "s1", "ticker": "UMAC", "action": "BUY", "date": "2026-11-02", "price": 10.0},
+            # Duplicate of s1 on same date/ticker/action
+            {"session_id": "s1b", "ticker": "UMAC", "action": "BUY", "date": "2026-11-02", "price": 10.0},
+            # Conflicting session (2 rows dropped)
+            {"session_id": "conf", "ticker": "UMAC", "action": "HOLD", "timestamp": "2026-11-03T15:00:00Z"},
+            {"session_id": "conf", "ticker": "UMAC", "action": "TRIM", "timestamp": "2026-11-03T15:00:00Z"},
+            # Excluded: missing ticker
+            {"session_id": "notk", "ticker": "", "action": "BUY", "date": "2026-11-03"},
+            # Excluded: invalid timestamp (-00:00)
+            {"session_id": "badts", "ticker": "UMAC", "action": "BUY", "timestamp": "2026-11-04T15:00:00-00:00"},
+            # Excluded: missing price history (e.g. rate-limited/unavailable)
+            {"session_id": "nohist", "ticker": "NOHIST", "action": "BUY", "date": "2026-11-04"},
+            # Excluded: invalid logged price (negative)
+            {"session_id": "badpx", "ticker": "UMAC", "action": "ADD", "date": "2026-11-04", "price": -5.0},
+            # Pending (not enough forward sessions)
+            {"session_id": "pend", "ticker": "UMAC", "action": "HOLD", "date": "2026-11-10"},
+            # Evaluated #2 (newest, hits max_entries=1)
+            {"session_id": "s2", "ticker": "UMAC", "action": "BUY", "date": "2026-11-04", "price": 10.2},
+        ])
+        res = backtest_decision_log(
+            log,
+            history_provider={"UMAC": umac, "SPY": spy}.get,
+            max_entries=1,
+        )
+        rec = res["reconciliation"]
+        self.assertTrue(rec["reconciled"])
+        self.assertFalse(rec["fully_examined"])
+        self.assertEqual(rec["total_logged"], 10)
+        self.assertEqual(rec["duplicates_removed"], 1)
+        self.assertEqual(rec["conflicting_sessions_excluded"], 1)
+        self.assertEqual(rec["conflicting_rows_excluded"], 2)
+        self.assertEqual(rec["eligible_after_dedupe"], 7)
+        self.assertEqual(rec["evaluated_count"], 1)
+        self.assertEqual(rec["pending_count"], 1)
+        self.assertGreaterEqual(rec["unexamined_due_to_limit"], 1)
+        self.assertEqual(
+            rec["eligible_after_dedupe"],
+            rec["evaluated_count"] + rec["pending_count"] + rec["excluded_total"] + rec["unexamined_due_to_limit"],
+        )
+
+        # With high limit, every single excluded bucket is examined and reconciled with fully_examined=True.
+        res_full = backtest_decision_log(log, history_provider={"UMAC": umac, "SPY": spy}.get, max_entries=25)
+        rec_f = res_full["reconciliation"]
+        self.assertTrue(rec_f["reconciled"])
+        self.assertTrue(rec_f["fully_examined"])
+        self.assertEqual(rec_f["unexamined_due_to_limit"], 0)
+        self.assertEqual(rec_f["evaluated_count"], 2)
+        self.assertEqual(rec_f["pending_count"], 1)
+        self.assertEqual(rec_f["excluded_missing_ticker"], 1)
+        self.assertEqual(rec_f["excluded_invalid_timestamp"], 1)
+        self.assertEqual(rec_f["excluded_missing_history"], 1)
+        self.assertEqual(rec_f["excluded_invalid_price"], 1)
+        self.assertEqual(rec_f["excluded_total"], 4)
+
+    def test_price_adjustment_splits_dividends_and_basis_mismatch_guard(self):
+        """Splits and cash dividends must not create artificial losses when paired with unadjusted
+        logged spot prices, and unexplained basis mismatches must be explicitly rejected."""
+        idx = pd.bdate_range("2026-11-02", periods=6, tz="America/New_York")
+        flat_spy = pd.DataFrame({"Close": [100.0] * 6}, index=idx)
+
+        # 1. DataFrame with Adj Close + 2:1 split on Day 2: unadjusted logged intraday entry=98.0 (vs 100 close)
+        #    normalizes to 49.0 on adjusted basis -> +2.04% true intraday return, 0.0% close-to-close vs SPY.
+        df_adj_split = pd.DataFrame(
+            {
+                "High": [101.0, 101.0, 51.0, 51.0, 51.0, 51.0],
+                "Low": [97.0, 99.0, 49.0, 49.0, 49.0, 49.0],
+                "Close": [100.0, 100.0, 50.0, 50.0, 50.0, 50.0],
+                "Adj Close": [50.0, 50.0, 50.0, 50.0, 50.0, 50.0],
+            },
+            index=idx,
+        )
+        res_split = backtest_decision_log(
+            _scored([{"ticker": "SPLT", "action": "BUY", "date": "2026-11-02", "price": 98.0}]),
+            history_provider={"SPLT": df_adj_split, "SPY": flat_spy}.get,
+        )
+        self.assertEqual(res_split["evaluated_count"], 1)
+        es = res_split["entries"][0]
+        self.assertTrue(es["price_basis_normalized"])
+        self.assertAlmostEqual(es["price_adjustment_factor"], 0.5, places=4)
+        self.assertAlmostEqual(es["entry_price"], 49.0, places=2)
+        self.assertAlmostEqual(es["ret_5d_pct"], 2.04, places=2)
+        self.assertAlmostEqual(es["vs_spy_5d_pct"], 0.0, places=2)
+
+        # 2. auto_adjust=True frame with TWO dividends ($2 pre-split -> $1 split-adj each) and 2:1 split:
+        #    economically flat $100 stock -> adjusted close = 48.0 throughout, unadjusted logged_price = 100.0.
+        df_auto_adj = pd.DataFrame(
+            {
+                "High": [48.5] * 6,
+                "Low": [47.5] * 6,
+                "Close": [48.0] * 6,
+                "Dividends": [0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+                "Stock Splits": [0.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+            },
+            index=idx,
+        )
+        res_div = backtest_decision_log(
+            _scored([{"ticker": "DIVS", "action": "BUY", "date": "2026-11-02", "price": 100.0}]),
+            history_provider={"DIVS": df_auto_adj, "SPY": flat_spy}.get,
+        )
+        self.assertEqual(res_div["evaluated_count"], 1)
+        ed = res_div["entries"][0]
+        self.assertTrue(ed["price_basis_normalized"])
+        self.assertAlmostEqual(ed["entry_price"], 48.0, places=2)
+        self.assertAlmostEqual(ed["ret_5d_pct"], 0.0, places=2)
+
+        # 3. Unexplained basis mismatch (adjusted Close=50 without Adj Close/Splits metadata vs unadjusted 100.0):
+        #    explicitly rejected as excluded_price_basis_mismatch, never creating a phantom -50% crash.
+        df_unexplained = pd.DataFrame(
+            {"High": [51.0] * 6, "Low": [49.0] * 6, "Close": [50.0] * 6},
+            index=idx,
+        )
+        res_mismatch = backtest_decision_log(
+            _scored([{"ticker": "MISM", "action": "BUY", "date": "2026-11-02", "price": 100.0}]),
+            history_provider={"MISM": df_unexplained, "SPY": flat_spy}.get,
+        )
+        self.assertEqual(res_mismatch["evaluated_count"], 0)
+        self.assertEqual(res_mismatch["reconciliation"]["excluded_price_basis_mismatch"], 1)
+        self.assertTrue(res_mismatch["reconciliation"]["reconciled"])
+
+    def test_statistical_uncertainty_effective_n_and_prospective_regime_logging(self):
+        # Overlapping 5-session windows on same ticker reduce effective_independent_count below evaluated_count.
+        idx = pd.bdate_range("2026-11-02", periods=10, tz="America/New_York")
+        umac = pd.DataFrame({"Close": [10.0 + i * 0.2 for i in range(10)]}, index=idx)
+        spy = pd.DataFrame({"Close": [100.0] * 10}, index=idx)
+        log = _scored([
+            {"session_id": "o1", "ticker": "UMAC", "action": "BUY", "date": "2026-11-02", "votes": {"regime": "BULL_QUIET"}},
+            {"session_id": "o2", "ticker": "UMAC", "action": "BUY", "date": "2026-11-03", "votes": {"regime": "BULL_QUIET"}},
+            {"session_id": "o3", "ticker": "UMAC", "action": "BUY", "date": "2026-11-04"},  # legacy row -> UNKNOWN
+        ])
+        res = backtest_decision_log(log, history_provider={"UMAC": umac, "SPY": spy}.get)
+        stats = res["statistical_summary"]
+        self.assertEqual(stats["evaluated_count"], 3)
+        self.assertEqual(stats["effective_independent_count"], 1)
+        self.assertEqual(stats["overlapping_same_ticker_count"], 2)
+        self.assertEqual(stats["distinct_session_dates"], 3)
+        self.assertEqual(len(stats["hit_rate_ci95_pct"]), 2)
+        self.assertTrue(stats["hit_rate_ci95_spans_50"])  # n=3 (100% hit) Wilson 95% CI spans [43.9%, 100.0%]
+        self.assertIn("BULL_QUIET", res["by_regime"])
+        self.assertEqual(res["by_regime"]["BULL_QUIET"]["count"], 2)
+        self.assertIn("UNKNOWN", res["by_regime"])
+        self.assertEqual(res["by_regime"]["UNKNOWN"]["count"], 1)
+
+        # Prospective contemporaneous regime logging in _log_chat_recommendations
+        logged = []
+
+        class FakeSvc:
+            def append_decision_log(self, entry, prepend=False, caller_role=None):
+                logged.append(entry)
+
+        text = "Agreement Score: 0.84\n### 🎯 Actionable Recommendations\n- **[BUY] UMAC** — Add at $10.00."
+        with patch.object(web_server, "get_persistence_service", return_value=FakeSvc()), \
+                patch("fetch_stocks.get_global_state_snapshot", return_value={"tickers": []}):
+            # Verifiable BEAR_VOLATILE with VIX is recorded
+            web_server._log_chat_recommendations(
+                text,
+                "turn-reg-1",
+                {"UMAC"},
+                precomputed_analytics={"regime": {"volatility_state": "BEAR_VOLATILE", "vix": 24.8, "volatility_regime": "ELEVATED"}},
+            )
+            # Unverified fallback NEUTRAL with no VIX and no SPY telemetry is NOT recorded
+            web_server._log_chat_recommendations(
+                text,
+                "turn-reg-2",
+                {"UMAC"},
+                precomputed_analytics={"regime": {"volatility_state": "NEUTRAL", "vix": None}},
+            )
+        self.assertEqual(logged[0]["votes"]["regime"], "BEAR_VOLATILE")
+        self.assertEqual(logged[0]["votes"]["vix_at_eval"], 24.8)
+        self.assertNotIn("regime", logged[1]["votes"])
+
 
 if __name__ == "__main__":
     unittest.main()

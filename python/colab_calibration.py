@@ -31,7 +31,7 @@ except ImportError:
 
 try:
     from colab_workers.quant_scout_worker import infer_sector_for_ticker, is_excluded_non_stock_ticker
-    from colab_workers.walk_forward_worker import rule_deltas_improve_baseline
+    from colab_workers.walk_forward_worker import evaluate_proposal_gate, rule_deltas_improve_baseline
     from colab_workers.sec_nlp_worker import LLM_REVIEW_FLAGS, LLM_SUMMARY_MAX_CHARS
     from colab_workers.news_digest_worker import (
         CATALYST_TYPES as NEWS_CATALYST_TYPES,
@@ -41,7 +41,7 @@ try:
     )
 except ImportError:
     from python.colab_workers.quant_scout_worker import infer_sector_for_ticker, is_excluded_non_stock_ticker
-    from python.colab_workers.walk_forward_worker import rule_deltas_improve_baseline
+    from python.colab_workers.walk_forward_worker import evaluate_proposal_gate, rule_deltas_improve_baseline
     from python.colab_workers.sec_nlp_worker import LLM_REVIEW_FLAGS, LLM_SUMMARY_MAX_CHARS
     from python.colab_workers.news_digest_worker import (
         CATALYST_TYPES as NEWS_CATALYST_TYPES,
@@ -766,6 +766,85 @@ def _validate_evidence_metrics_block(raw: Any, name: str) -> Dict[str, float]:
     return out
 
 
+def _validate_statistical_validation_block(sv: Any, field_prefix: str) -> Dict[str, Any]:
+    if not isinstance(sv, dict):
+        raise ValueError(f"{field_prefix} must be a dictionary.")
+    required_sv = {
+        "device_used",
+        "grid_size",
+        "bootstrap_trials",
+        "deflated_sharpe_prob",
+        "bootstrap_p_value",
+        "bootstrap_sharpe_ci95",
+    }
+    optional_sv = {
+        "oos_observations",
+        "block_size",
+        "sharpe_scale",
+        "trial_count_assumption",
+        "bootstrap_delta_sharpe_ci95",
+    }
+    unknown_sv = set(sv.keys()) - (required_sv | optional_sv)
+    if unknown_sv:
+        raise ValueError(f"Unknown key(s) in {field_prefix}: {sorted(unknown_sv)}")
+    missing_sv = required_sv - set(sv.keys())
+    if missing_sv:
+        raise ValueError(f"Missing required key(s) in {field_prefix}: {sorted(missing_sv)}")
+    dev_str = str(sv.get("device_used") or "").strip()[:64]
+    if not dev_str:
+        raise ValueError(f"{field_prefix}.device_used must be non-empty.")
+    if not _is_valid_int(sv.get("grid_size"), 1, 100_000):
+        raise ValueError(f"{field_prefix}.grid_size must be an integer in [1, 100000].")
+    if not _is_valid_int(sv.get("bootstrap_trials"), 100, 100_000):
+        raise ValueError(f"{field_prefix}.bootstrap_trials must be in [100, 100000].")
+    if not _is_valid_number(sv.get("deflated_sharpe_prob"), 0.0, 1.0):
+        raise ValueError(f"{field_prefix}.deflated_sharpe_prob must be in [0.0, 1.0].")
+    if not _is_valid_number(sv.get("bootstrap_p_value"), 0.0, 1.0):
+        raise ValueError(f"{field_prefix}.bootstrap_p_value must be in [0.0, 1.0].")
+    ci = sv.get("bootstrap_sharpe_ci95")
+    if (
+        not isinstance(ci, list)
+        or len(ci) != 2
+        or not _is_valid_number(ci[0], -10.0, 20.0)
+        or not _is_valid_number(ci[1], -10.0, 20.0)
+        or float(ci[0]) > float(ci[1])
+    ):
+        raise ValueError(f"{field_prefix}.bootstrap_sharpe_ci95 must be [lo, hi] with lo <= hi.")
+    clean_sv: Dict[str, Any] = {
+        "device_used": dev_str,
+        "grid_size": int(sv["grid_size"]),
+        "bootstrap_trials": int(sv["bootstrap_trials"]),
+        "deflated_sharpe_prob": round(float(sv["deflated_sharpe_prob"]), 4),
+        "bootstrap_p_value": round(float(sv["bootstrap_p_value"]), 4),
+        "bootstrap_sharpe_ci95": [round(float(ci[0]), 4), round(float(ci[1]), 4)],
+    }
+    if "oos_observations" in sv and sv["oos_observations"] is not None:
+        if not _is_valid_int(sv["oos_observations"], 0, 50_000):
+            raise ValueError(f"{field_prefix}.oos_observations must be in [0, 50000].")
+        clean_sv["oos_observations"] = int(sv["oos_observations"])
+    if "block_size" in sv and sv["block_size"] is not None:
+        if not _is_valid_int(sv["block_size"], 1, 252):
+            raise ValueError(f"{field_prefix}.block_size must be in [1, 252].")
+        clean_sv["block_size"] = int(sv["block_size"])
+    for sk in ("sharpe_scale", "trial_count_assumption"):
+        if sk in sv and sv[sk] is not None:
+            if not isinstance(sv[sk], str) or not sv[sk].strip():
+                raise ValueError(f"{field_prefix}.{sk} must be a non-empty string.")
+            clean_sv[sk] = sv[sk].strip()[:64]
+    if "bootstrap_delta_sharpe_ci95" in sv and sv["bootstrap_delta_sharpe_ci95"] is not None:
+        dci = sv["bootstrap_delta_sharpe_ci95"]
+        if (
+            not isinstance(dci, list)
+            or len(dci) != 2
+            or not _is_valid_number(dci[0], -30.0, 30.0)
+            or not _is_valid_number(dci[1], -30.0, 30.0)
+            or float(dci[0]) > float(dci[1])
+        ):
+            raise ValueError(f"{field_prefix}.bootstrap_delta_sharpe_ci95 must be [lo, hi] with lo <= hi.")
+        clean_sv["bootstrap_delta_sharpe_ci95"] = [round(float(dci[0]), 4), round(float(dci[1]), 4)]
+    return clean_sv
+
+
 def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
     """Fail-closed validation for Schema v2.0 walk-forward Protocol 06 Evidence Pack (strictly read-only)."""
     extra = frozenset({
@@ -778,6 +857,9 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
         "stability_score",
         "proposed_rule_deltas",
         "statistical_validation",
+        "modal_evaluation",
+        "proposal_gate",
+        "methodology",
     })
     out = _validate_v2_envelope(payload, extra)
     if payload.get("protocol_06_read_only") is not True:
@@ -802,6 +884,92 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
 
     out["baseline_metrics"] = _validate_evidence_metrics_block(payload.get("baseline_metrics"), "baseline_metrics")
     out["candidate_metrics"] = _validate_evidence_metrics_block(payload.get("candidate_metrics"), "candidate_metrics")
+
+    clean_sv: Optional[Dict[str, Any]] = None
+    if "statistical_validation" in payload and payload["statistical_validation"] is not None:
+        clean_sv = _validate_statistical_validation_block(
+            payload["statistical_validation"], "backtest_evidence.statistical_validation"
+        )
+        out["statistical_validation"] = clean_sv
+
+    clean_modal: Optional[Dict[str, Any]] = None
+    if "modal_evaluation" in payload and payload["modal_evaluation"] is not None:
+        me = payload["modal_evaluation"]
+        if not isinstance(me, dict):
+            raise ValueError("backtest_evidence.modal_evaluation must be a dictionary.")
+        allowed_me = {
+            "evaluation_scope",
+            "modal_params",
+            "holdout_bars",
+            "baseline_oos_trades",
+            "modal_oos_trades",
+            "baseline_metrics",
+            "modal_metrics",
+            "statistical_validation",
+        }
+        unknown_me = set(me.keys()) - allowed_me
+        if unknown_me:
+            raise ValueError(f"Unknown key(s) in backtest_evidence.modal_evaluation: {sorted(unknown_me)}")
+        scope_str = str(me.get("evaluation_scope") or "").strip()[:64]
+        if not scope_str:
+            raise ValueError("backtest_evidence.modal_evaluation.evaluation_scope must be non-empty.")
+        raw_mp = me.get("modal_params")
+        if not isinstance(raw_mp, dict):
+            raise ValueError("backtest_evidence.modal_evaluation.modal_params must be a dictionary.")
+        clean_mp: Dict[str, float] = {}
+        for mk, mv in raw_mp.items():
+            if not isinstance(mk, str) or not mk.strip() or not _is_valid_number(mv, -1000.0, 1000.0):
+                raise ValueError(f"Invalid modal_params entry {mk!r}={mv!r}.")
+            clean_mp[mk.strip()[:64]] = round(float(mv), 4)
+        if not _is_valid_int(me.get("holdout_bars"), 0, 50_000):
+            raise ValueError("backtest_evidence.modal_evaluation.holdout_bars must be in [0, 50000].")
+        clean_modal = {
+            "evaluation_scope": scope_str,
+            "modal_params": clean_mp,
+            "holdout_bars": int(me["holdout_bars"]),
+            "baseline_metrics": _validate_evidence_metrics_block(
+                me.get("baseline_metrics"), "modal_evaluation.baseline_metrics"
+            ),
+            "modal_metrics": _validate_evidence_metrics_block(
+                me.get("modal_metrics"), "modal_evaluation.modal_metrics"
+            ),
+            "statistical_validation": _validate_statistical_validation_block(
+                me.get("statistical_validation"), "backtest_evidence.modal_evaluation.statistical_validation"
+            ),
+        }
+        for tc_k in ("baseline_oos_trades", "modal_oos_trades"):
+            if tc_k in me and me[tc_k] is not None:
+                if not _is_valid_int(me[tc_k], 0, 100_000):
+                    raise ValueError(f"backtest_evidence.modal_evaluation.{tc_k} must be in [0, 100000].")
+                clean_modal[tc_k] = int(me[tc_k])
+        out["modal_evaluation"] = clean_modal
+
+    if "methodology" in payload and payload["methodology"] is not None:
+        meth = payload["methodology"]
+        if not isinstance(meth, dict):
+            raise ValueError("backtest_evidence.methodology must be a dictionary.")
+        allowed_meth = {
+            "candidate_evaluation_scope",
+            "modal_evaluation_scope",
+            "oos_trade_attribution_rule",
+            "baseline_oos_trades",
+            "candidate_oos_trades",
+            "price_adjustment",
+        }
+        unknown_m = set(meth.keys()) - allowed_meth
+        if unknown_m:
+            raise ValueError(f"Unknown key(s) in backtest_evidence.methodology: {sorted(unknown_m)}")
+        clean_meth: Dict[str, Any] = {}
+        for mk, mv in meth.items():
+            if mk in ("baseline_oos_trades", "candidate_oos_trades"):
+                if not _is_valid_int(mv, 0, 100_000):
+                    raise ValueError(f"backtest_evidence.methodology.{mk} must be an integer in [0, 100000].")
+                clean_meth[mk] = int(mv)
+            else:
+                if not isinstance(mv, str) or not mv.strip():
+                    raise ValueError(f"backtest_evidence.methodology.{mk} must be a non-empty string.")
+                clean_meth[mk] = mv.strip()[:80]
+        out["methodology"] = clean_meth
 
     raw_deltas = payload.get("proposed_rule_deltas")
     if not isinstance(raw_deltas, list) or len(raw_deltas) > 25:
@@ -832,57 +1000,17 @@ def validate_backtest_evidence_artifact(payload: Any) -> Dict[str, Any]:
             "proposed_value": d["proposed_value"] if not isinstance(d["proposed_value"], str) else d["proposed_value"].strip()[:64],
             "rationale": rationale[:300],
         })
-    out["proposed_rule_deltas"] = (
-        cleaned_deltas
-        if rule_deltas_improve_baseline(out["baseline_metrics"], out["candidate_metrics"], out["stability_score"])
-        else []
+
+    # Recompute the canonical fail-closed proposal gate here so imported artifacts can NEVER bypass it.
+    computed_gate = evaluate_proposal_gate(
+        out["baseline_metrics"],
+        out["candidate_metrics"],
+        out["stability_score"],
+        statistical_validation=clean_sv,
+        modal_evaluation=clean_modal,
     )
-    if "statistical_validation" in payload and payload["statistical_validation"] is not None:
-        sv = payload["statistical_validation"]
-        if not isinstance(sv, dict):
-            raise ValueError("backtest_evidence.statistical_validation must be a dictionary.")
-        allowed_sv = {
-            "device_used",
-            "grid_size",
-            "bootstrap_trials",
-            "deflated_sharpe_prob",
-            "bootstrap_p_value",
-            "bootstrap_sharpe_ci95",
-        }
-        unknown_sv = set(sv.keys()) - allowed_sv
-        if unknown_sv:
-            raise ValueError(f"Unknown key(s) in backtest_evidence.statistical_validation: {sorted(unknown_sv)}")
-        missing_sv = allowed_sv - set(sv.keys())
-        if missing_sv:
-            raise ValueError(f"Missing required key(s) in backtest_evidence.statistical_validation: {sorted(missing_sv)}")
-        dev_str = str(sv.get("device_used") or "").strip()[:64]
-        if not dev_str:
-            raise ValueError("backtest_evidence.statistical_validation.device_used must be non-empty.")
-        if not _is_valid_int(sv.get("grid_size"), 1, 100_000):
-            raise ValueError("backtest_evidence.statistical_validation.grid_size must be an integer in [1, 100000].")
-        if not _is_valid_int(sv.get("bootstrap_trials"), 100, 100_000):
-            raise ValueError("backtest_evidence.statistical_validation.bootstrap_trials must be in [100, 100000].")
-        if not _is_valid_number(sv.get("deflated_sharpe_prob"), 0.0, 1.0):
-            raise ValueError("backtest_evidence.statistical_validation.deflated_sharpe_prob must be in [0.0, 1.0].")
-        if not _is_valid_number(sv.get("bootstrap_p_value"), 0.0, 1.0):
-            raise ValueError("backtest_evidence.statistical_validation.bootstrap_p_value must be in [0.0, 1.0].")
-        ci = sv.get("bootstrap_sharpe_ci95")
-        if (
-            not isinstance(ci, list)
-            or len(ci) != 2
-            or not _is_valid_number(ci[0], -10.0, 20.0)
-            or not _is_valid_number(ci[1], -10.0, 20.0)
-            or float(ci[0]) > float(ci[1])
-        ):
-            raise ValueError("backtest_evidence.statistical_validation.bootstrap_sharpe_ci95 must be [lo, hi] with lo <= hi.")
-        out["statistical_validation"] = {
-            "device_used": dev_str,
-            "grid_size": int(sv["grid_size"]),
-            "bootstrap_trials": int(sv["bootstrap_trials"]),
-            "deflated_sharpe_prob": round(float(sv["deflated_sharpe_prob"]), 4),
-            "bootstrap_p_value": round(float(sv["bootstrap_p_value"]), 4),
-            "bootstrap_sharpe_ci95": [round(float(ci[0]), 4), round(float(ci[1]), 4)],
-        }
+    out["proposal_gate"] = computed_gate
+    out["proposed_rule_deltas"] = cleaned_deltas if computed_gate["eligible"] else []
     return out
 
 

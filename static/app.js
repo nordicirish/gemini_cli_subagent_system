@@ -4673,14 +4673,59 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         : '<div class="empty-msg">No watchlist telemetry yet</div>';
 
     const bt = backtest && typeof backtest === 'object' ? backtest : null;
-    const btHtml = bt
-        ? `<div class="quant-backtest-grid">
-                <div><span>Logged</span><strong>${Number(bt.total_logged || 0)}</strong></div>
-                <div><span>Eval</span><strong>${Number(bt.evaluated_count || 0)}</strong></div>
-                <div><span>Hit%</span><strong>${bt.hit_rate_pct != null ? `${Number(bt.hit_rate_pct).toFixed(1)}%` : '—'}</strong></div>
-                <div><span>5D Avg</span><strong>${bt.avg_ret_5d_pct != null ? `${Number(bt.avg_ret_5d_pct) > 0 ? '+' : ''}${Number(bt.avg_ret_5d_pct).toFixed(2)}%` : '—'}</strong></div>
-           </div>`
-        : '<div class="empty-msg">Backtest awaiting logged trades</div>';
+    const _fmtSignedPct = (v) => (v != null && Number.isFinite(Number(v)) ? `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(2)}%` : '—');
+    let btHtml = '<div class="empty-msg">Backtest awaiting logged trades</div>';
+    if (bt) {
+        const evalCnt = Number(bt.evaluated_count || 0);
+        const loggedCnt = Number(bt.total_logged || 0);
+        const pendCnt = Number(bt.pending_count || 0);
+        const recon = bt.reconciliation && typeof bt.reconciliation === 'object' ? bt.reconciliation : {};
+        const exclCnt = Number(recon.excluded_total ?? bt.excluded_count ?? 0);
+        const unexamCnt = Number(recon.unexamined_due_to_limit ?? bt.unexamined_due_to_limit ?? 0);
+        const stats = bt.statistical_summary && typeof bt.statistical_summary === 'object' ? bt.statistical_summary : {};
+        const fm = bt.friction_model && typeof bt.friction_model === 'object' ? bt.friction_model : {};
+
+        const metaParts = [];
+        if (bt.eval_date_start && bt.eval_date_end) {
+            metaParts.push(`${_escAlertHtml(bt.eval_date_start)} → ${_escAlertHtml(bt.eval_date_end)}`);
+        }
+        metaParts.push(`Pending ${pendCnt} · Excl ${exclCnt}${unexamCnt ? ` · Unexam ${unexamCnt}` : ''}`);
+        if (Array.isArray(stats.hit_rate_ci95_pct) && stats.hit_rate_ci95_pct.length === 2) {
+            const ciTxt = `95% CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%`;
+            const qual = stats.hit_rate_ci95_spans_50 ? ' (spans 50%, small-sample)' : '';
+            const neff = stats.effective_independent_count != null ? ` · Neff=${Number(stats.effective_independent_count)}` : '';
+            metaParts.push(`${ciTxt}${qual}${neff}`);
+        }
+
+        const basisParts = [
+            `Raw 5D asset ${_fmtSignedPct(bt.avg_ret_5d_pct)}`,
+            `Gross Dir 5D ${_fmtSignedPct(bt.avg_gross_directional_ret_5d_pct)}`,
+        ];
+        if (fm.us_round_trip_pct != null && Number.isFinite(Number(fm.us_round_trip_pct))) {
+            const floorTxt = fm.excludes_min_fee_floor === false ? 'incl. min-fee floor' : 'excl. min-fee floor';
+            basisParts.push(`Friction ${Number(fm.us_round_trip_pct).toFixed(2)}% RT (${floorTxt})`);
+        }
+
+        const byActEntries = bt.by_action && typeof bt.by_action === 'object' ? Object.entries(bt.by_action) : [];
+        const byActHtml = byActEntries.length
+            ? `<div class="empty-msg">${byActEntries.map(([act, st]) => {
+                const cnt = Number((st && st.count) || 0);
+                const hr = st && st.hit_rate_pct != null ? `${Number(st.hit_rate_pct).toFixed(0)}%` : '—';
+                const nd = _fmtSignedPct(st ? st.avg_net_directional_ret_5d_pct : null);
+                return `${_escAlertHtml(act)} (n=${cnt}): ${hr} hit, Net Dir ${nd}`;
+            }).join(' · ')}</div>`
+            : '';
+
+        btHtml = `<div class="quant-backtest-grid">
+                <div><span>Eval / Logged</span><strong>${evalCnt} / ${loggedCnt}</strong></div>
+                <div><span>Hit% vs SPY</span><strong>${bt.hit_rate_pct != null ? `${Number(bt.hit_rate_pct).toFixed(1)}%` : '—'}</strong></div>
+                <div><span>Dir 5D vs SPY</span><strong>${_fmtSignedPct(bt.avg_directional_vs_spy_5d_pct)}</strong></div>
+                <div><span>Net Dir 5D</span><strong>${_fmtSignedPct(bt.avg_net_directional_ret_5d_pct)}</strong></div>
+           </div>
+           <div class="empty-msg">${metaParts.join(' · ')}</div>
+           <div class="empty-msg">${basisParts.join(' · ')}</div>
+           ${byActHtml}`;
+    }
 
     const risk = data.portfolio_risk && typeof data.portfolio_risk === 'object' ? data.portfolio_risk : null;
     let riskHtml = `<div class="empty-msg">${_escAlertHtml((risk && risk.reason) || 'Portfolio risk not loaded yet')}</div>`;
@@ -6210,10 +6255,18 @@ function renderWalkForwardCard(fullPayload) {
     const base = fullPayload.baseline_metrics;
     const cand = fullPayload.candidate_metrics;
     const sv = fullPayload.statistical_validation || {};
+    const modalEval = fullPayload.modal_evaluation && typeof fullPayload.modal_evaluation === 'object'
+        ? fullPayload.modal_evaluation
+        : null;
+    const gate = fullPayload.proposal_gate && typeof fullPayload.proposal_gate === 'object'
+        ? fullPayload.proposal_gate
+        : null;
     if (metaEl) {
+        const holdoutDays = modalEval ? (modalEval.holdout_bars || modalEval.oos_observations) : null;
         const parts = [
             fullPayload.universe_count ? `${fullPayload.universe_count} tickers` : '',
-            fullPayload.folds ? `${fullPayload.folds} OOS folds` : '',
+            fullPayload.folds ? `${fullPayload.folds} stitched OOS folds` : '',
+            holdoutDays ? `untouched modal holdout ${holdoutDays}d` : '',
             sv.grid_size ? `${sv.grid_size} combos` : '',
             sv.device_used ? String(sv.device_used) : '',
         ].filter(Boolean);
@@ -6223,11 +6276,20 @@ function renderWalkForwardCard(fullPayload) {
     const ci = Array.isArray(sv.bootstrap_sharpe_ci95) && sv.bootstrap_sharpe_ci95.length === 2
         ? `[${Number(sv.bootstrap_sharpe_ci95[0]).toFixed(2)}, ${Number(sv.bootstrap_sharpe_ci95[1]).toFixed(2)}]`
         : '—';
+    const dsrObsTxt = Number.isFinite(Number(sv.oos_observations)) ? ` (n=${Number(sv.oos_observations)})` : '';
+    const deltas = Array.isArray(fullPayload.proposed_rule_deltas) ? fullPayload.proposed_rule_deltas : [];
+    const gateLabel = gate
+        ? (gate.eligible ? 'ELIGIBLE' : 'SUPPRESSED')
+        : (deltas.length > 0 ? 'ELIGIBLE' : 'SUPPRESSED');
     const kpis = [
-        ['OOS Sharpe', `${Number(base.sharpe_ratio || 0).toFixed(2)} → ${Number(cand.sharpe_ratio || 0).toFixed(2)}`],
+        ['Stitched OOS Sharpe', `${Number(base.sharpe_ratio || 0).toFixed(2)} → ${Number(cand.sharpe_ratio || 0).toFixed(2)}`],
+        ...(modalEval && modalEval.baseline_metrics && modalEval.modal_metrics
+            ? [['Modal Holdout Sharpe', `${Number(modalEval.baseline_metrics.sharpe_ratio || 0).toFixed(2)} → ${Number(modalEval.modal_metrics.sharpe_ratio || 0).toFixed(2)}`]]
+            : []),
         ['Stability', `${(Number(fullPayload.stability_score || 0) * 100).toFixed(0)}%`],
-        ['Deflated Sharpe', Number.isFinite(Number(sv.deflated_sharpe_prob)) ? `${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%` : '—'],
+        ['Deflated Sharpe', Number.isFinite(Number(sv.deflated_sharpe_prob)) ? `${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%${dsrObsTxt}` : '—'],
         ['Bootstrap p / CI', Number.isFinite(Number(sv.bootstrap_p_value)) ? `p=${Number(sv.bootstrap_p_value).toFixed(2)} · ${ci}` : '—'],
+        ['Proposal Gate', gateLabel],
     ];
     kpis.forEach(([label, val]) => {
         const box = document.createElement('div');
@@ -6244,12 +6306,26 @@ function renderWalkForwardCard(fullPayload) {
     });
     tbody.textContent = '';
     const metricRows = [
-        ['Sharpe Ratio', base.sharpe_ratio, cand.sharpe_ratio, ''],
-        ['Sortino Ratio', base.sortino_ratio, cand.sortino_ratio, ''],
-        ['Max Drawdown', base.max_drawdown_pct, cand.max_drawdown_pct, '%'],
-        ['Hit Rate', base.hit_rate_pct, cand.hit_rate_pct, '%'],
-        ['Profit Factor', base.profit_factor, cand.profit_factor, ''],
+        ['Sharpe Ratio (Stitched OOS)', base.sharpe_ratio, cand.sharpe_ratio, ''],
+        ['Sortino Ratio (Stitched OOS)', base.sortino_ratio, cand.sortino_ratio, ''],
+        ['Max Drawdown (Stitched OOS)', base.max_drawdown_pct, cand.max_drawdown_pct, '%'],
+        ['Hit Rate (Stitched OOS)', base.hit_rate_pct, cand.hit_rate_pct, '%'],
+        ['Profit Factor (Stitched OOS)', base.profit_factor, cand.profit_factor, ''],
     ];
+    if (modalEval && modalEval.baseline_metrics && modalEval.modal_metrics) {
+        metricRows.push([
+            'Modal Holdout Sharpe (Untouched)',
+            modalEval.baseline_metrics.sharpe_ratio,
+            modalEval.modal_metrics.sharpe_ratio,
+            '',
+        ]);
+        metricRows.push([
+            'Modal Holdout Max DD (Untouched)',
+            modalEval.baseline_metrics.max_drawdown_pct,
+            modalEval.modal_metrics.max_drawdown_pct,
+            '%',
+        ]);
+    }
     metricRows.forEach(([name, bVal, cVal, unit]) => {
         const tr = document.createElement('tr');
         const bNum = Number(bVal || 0);
@@ -6264,10 +6340,12 @@ function renderWalkForwardCard(fullPayload) {
         tbody.appendChild(tr);
     });
     deltasEl.textContent = '';
-    const deltas = Array.isArray(fullPayload.proposed_rule_deltas) ? fullPayload.proposed_rule_deltas : [];
     if (deltas.length === 0) {
         const note = document.createElement('div');
-        note.textContent = 'Proposed rule tweaks: None — candidate parameters did not simultaneously clear OOS Sharpe, drawdown, and stability (>= 50%) gates.';
+        const reasons = gate && Array.isArray(gate.reasons) && gate.reasons.length
+            ? gate.reasons.join('; ')
+            : 'candidate parameters did not clear economic, stability, and statistical validation gates';
+        note.textContent = `Proposed rule tweaks: None (Proposal Gate: ${gateLabel} — ${reasons}).`;
         deltasEl.appendChild(note);
     } else {
         deltas.forEach((d) => {
@@ -6311,7 +6389,13 @@ function renderWalkForwardMeta(statusObj, fullPayload = null) {
         const pTxt = Number.isFinite(Number(sv.bootstrap_p_value))
             ? ` · p=${Number(sv.bootstrap_p_value).toFixed(2)}`
             : '';
-        el.textContent = `Strategy backtest (T4): Sharpe ${bSr} → ${cSr}${gridTxt}${dsrTxt}${pTxt}`;
+        const modalEval = effPayload.modal_evaluation;
+        const modalTxt = modalEval && modalEval.modal_metrics
+            ? ` · Modal Holdout ${Number(modalEval.modal_metrics.sharpe_ratio || 0).toFixed(2)}`
+            : '';
+        const gate = effPayload.proposal_gate;
+        const gateTxt = gate ? ` · Gate ${gate.eligible ? 'ELIGIBLE' : 'SUPPRESSED'}` : '';
+        el.textContent = `Strategy backtest (T4): Stitched Sharpe ${bSr} → ${cSr}${modalTxt}${gridTxt}${dsrTxt}${pTxt}${gateTxt}`;
         el.className = 'colab-digest-meta is-fresh';
         return;
     }

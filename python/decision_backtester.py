@@ -51,7 +51,12 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "spot_pair_provenance_policy": "both_valid_and_current_or_delayed_with_aware_observation_times",
     "max_spot_pair_skew_seconds": MAX_SPOT_PAIR_SKEW_SECONDS,
     "realized_return_basis": "entry_price_to_5d_close_gross_with_nordea_pct_friction_net_estimate",
+    "price_adjustment_policy": "adjusted_total_return_with_logged_spot_normalization_and_mismatch_guard",
+    "directional_excursion_policy": "defensive_actions_invert_mfe_mae_so_upside_is_adverse",
 }
+_PRICE_BASIS_MISMATCH_UPPER_RATIO = 1.45
+_PRICE_BASIS_MISMATCH_LOWER_RATIO = 0.68
+_WILSON_Z_95 = 1.959963984540054
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
 _OPENING_ORDER_ACTIONS = {"BUY", "ADD", "EXECUTE", "ACCUMULATE"}
@@ -157,7 +162,7 @@ def _default_history_provider(ticker: str) -> Any:
 
     try:
         import yfinance as yf
-        df = yf.Ticker(sym).history(period="6mo", auto_adjust=False)
+        df = yf.Ticker(sym).history(period="6mo", auto_adjust=True)
         if df is not None and not getattr(df, "empty", True):
             with _HIST_CACHE_LOCK:
                 _BACKTEST_HIST_CACHE[sym] = (now, df)
@@ -412,6 +417,7 @@ def dedupe_decision_entries(
                 "ticker": ticker,
                 "session_id": sess,
                 "actions": actions,
+                "row_count": len(group),
             })
 
     kept: List[Dict[str, Any]] = []
@@ -612,7 +618,7 @@ def _action_friction_pct(
 
 
 def _bar_close_on_date(bars: Optional[Tuple[Any, List[date]]], target: date) -> Optional[float]:
-    """Exact-date closing price from final bars; None when that date is absent or non-positive."""
+    """Exact-date adjusted closing price from final bars; None when absent or non-positive."""
     if bars is None:
         return None
     df, dates = bars
@@ -621,8 +627,193 @@ def _bar_close_on_date(bars: Optional[Tuple[Any, List[date]]], target: date) -> 
     idx = bisect_left(dates, target)
     if idx >= len(dates) or dates[idx] != target:
         return None
-    val = _safe_float(df["Close"].iloc[idx])
+    val = _adjusted_bar_value(df, idx, "Close")
     return val if (val is not None and val > 0) else None
+
+
+def _bar_adj_ratio(df: Any, pos: int) -> float:
+    """Adjustment multiplier turning unadjusted OHLC at `pos` into total-return adjusted basis.
+
+    - If `Adj Close` is present alongside `Close`, returns `Adj Close[pos] / Close[pos]`.
+    - Otherwise assumes `Close` is already adjusted (e.g. `yfinance` `auto_adjust=True`) and
+      reconstructs the backward split + dividend factor applied to unadjusted prices recorded at
+      `pos` by actions occurring strictly after `pos` (`k > pos`).
+    """
+    if "Adj Close" in df.columns and "Close" in df.columns:
+        raw_c = _safe_float(df["Close"].iloc[pos])
+        adj_c = _safe_float(df["Adj Close"].iloc[pos])
+        if raw_c and raw_c > 0 and adj_c and adj_c > 0:
+            return adj_c / raw_c
+        return 1.0
+
+    has_splits = "Stock Splits" in df.columns
+    has_divs = "Dividends" in df.columns
+    if not has_splits and not has_divs:
+        return 1.0
+
+    n_rows = len(df)
+    cum_split = 1.0
+    cum_div = 1.0
+    for k in range(n_rows - 1, pos, -1):
+        if has_splits:
+            sp = _safe_float(df["Stock Splits"].iloc[k])
+            if sp is not None and sp > 0:
+                cum_split *= sp
+        if has_divs and k > 0:
+            div = _safe_float(df["Dividends"].iloc[k])
+            if div is not None and div > 0:
+                prev_adj_close = _safe_float(df["Close"].iloc[k - 1])
+                if prev_adj_close is not None and prev_adj_close > 0 and cum_div > 0:
+                    pre_later_div_close = prev_adj_close / cum_div
+                    div_ratio = pre_later_div_close / (pre_later_div_close + div)
+                    if 0.0 < div_ratio <= 1.0:
+                        cum_div *= div_ratio
+    if cum_split <= 0 or not math.isfinite(cum_split):
+        return 1.0
+    return cum_div / cum_split
+
+
+def _adjusted_bar_value(df: Any, pos: int, col: str) -> Optional[float]:
+    """Price at `pos` on a consistent split- and dividend-adjusted basis."""
+    if col == "Close" and "Adj Close" in df.columns:
+        adj_c = _safe_float(df["Adj Close"].iloc[pos])
+        if adj_c is not None and adj_c > 0:
+            return adj_c
+    raw_val = _safe_float(df[col].iloc[pos]) if col in df.columns else None
+    if raw_val is None or raw_val <= 0:
+        return None
+    if "Adj Close" in df.columns:
+        ratio = _bar_adj_ratio(df, pos)
+        return raw_val * ratio
+    return raw_val
+
+
+def _is_price_basis_mismatch(df: Any, anchor_pos: int, normalized_entry_price: float) -> bool:
+    """Detect unexplained corporate-action basis discrepancies on the anchor session."""
+    anchor_close = _adjusted_bar_value(df, anchor_pos, "Close")
+    if anchor_close is None or anchor_close <= 0:
+        return False
+    anchor_high = _adjusted_bar_value(df, anchor_pos, "High") if "High" in df.columns else None
+    anchor_low = _adjusted_bar_value(df, anchor_pos, "Low") if "Low" in df.columns else None
+    ref_hi = max(anchor_close, anchor_high) if anchor_high else anchor_close
+    ref_lo = min(anchor_close, anchor_low) if anchor_low else anchor_close
+    return (
+        normalized_entry_price >= ref_hi * _PRICE_BASIS_MISMATCH_UPPER_RATIO
+        or normalized_entry_price <= ref_lo * _PRICE_BASIS_MISMATCH_LOWER_RATIO
+    )
+
+
+def _wilson_ci95_pct(hits: int, n: int) -> Optional[List[float]]:
+    """Wilson score 95% binomial confidence interval in percentage points."""
+    if n <= 0:
+        return None
+    p = hits / n
+    z = _WILSON_Z_95
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = (p + z2 / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom
+    return [round(max(0.0, (center - half) * 100.0), 1), round(min(100.0, (center + half) * 100.0), 1)]
+
+
+def _percentile(sorted_vals: List[float], q: float) -> Optional[float]:
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return round(sorted_vals[0], 2)
+    pos = (len(sorted_vals) - 1) * q
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return round(sorted_vals[lo], 2)
+    frac = pos - lo
+    return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 2)
+
+
+def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Quantify observation overlap across 5-session same-ticker windows and shared dates."""
+    n = len(evaluated)
+    if n == 0:
+        return {
+            "evaluated_count": 0,
+            "effective_independent_count": 0,
+            "overlapping_same_ticker_count": 0,
+            "distinct_session_dates": 0,
+            "hit_rate_ci95_pct": None,
+            "hit_rate_ci95_spans_50": None,
+            "small_sample_warning": True,
+        }
+    by_ticker: Dict[str, List[Tuple[str, str]]] = {}
+    distinct_dates: set = set()
+    for e in evaluated:
+        tk = str(e.get("ticker") or "")
+        s_date = str(e.get("benchmark_start_date") or e.get("date") or "")
+        e_date = str(e.get("benchmark_end_date") or s_date)
+        if s_date:
+            distinct_dates.add(s_date)
+        by_ticker.setdefault(tk, []).append((s_date, e_date))
+    non_overlapping = 0
+    for windows in by_ticker.values():
+        windows.sort(key=lambda w: (w[0], w[1]))
+        last_end = ""
+        for s_date, e_date in windows:
+            if not last_end or s_date > last_end:
+                non_overlapping += 1
+                last_end = e_date
+    hits = sum(1 for e in evaluated if e.get("hit"))
+    ci95 = _wilson_ci95_pct(hits, n)
+    spans_50 = bool(ci95[0] <= 50.0 <= ci95[1]) if ci95 is not None else None
+    return {
+        "evaluated_count": n,
+        "effective_independent_count": non_overlapping,
+        "overlapping_same_ticker_count": max(0, n - non_overlapping),
+        "distinct_session_dates": len(distinct_dates),
+        "hit_rate_ci95_pct": ci95,
+        "hit_rate_ci95_spans_50": spans_50,
+        "small_sample_warning": bool(spans_50) or non_overlapping < 20,
+    }
+
+
+def _return_distribution_summary(evaluated: List[Dict[str, Any]]) -> Dict[str, Optional[float]]:
+    net_vals = sorted(
+        float(e["net_directional_ret_5d_pct"])
+        for e in evaluated
+        if _safe_float(e.get("net_directional_ret_5d_pct")) is not None
+    )
+    if not net_vals:
+        return {
+            "median_net_directional_5d_pct": None,
+            "p10_net_directional_5d_pct": None,
+            "p90_net_directional_5d_pct": None,
+            "worst_net_directional_5d_pct": None,
+            "best_net_directional_5d_pct": None,
+        }
+    return {
+        "median_net_directional_5d_pct": _percentile(net_vals, 0.50),
+        "p10_net_directional_5d_pct": _percentile(net_vals, 0.10),
+        "p90_net_directional_5d_pct": _percentile(net_vals, 0.90),
+        "worst_net_directional_5d_pct": round(net_vals[0], 2),
+        "best_net_directional_5d_pct": round(net_vals[-1], 2),
+    }
+
+
+def _extract_entry_regime(item: Dict[str, Any], votes: Dict[str, Any]) -> str:
+    """Return contemporaneous decision-time regime if logged, otherwise explicit UNKNOWN."""
+    raw = votes.get("regime") if isinstance(votes, dict) and votes.get("regime") else item.get("regime")
+    if not isinstance(raw, str):
+        return "UNKNOWN"
+    cleaned = raw.strip().upper()
+    return cleaned if cleaned else "UNKNOWN"
+
+
+def _agreement_score_bucket(sa: Optional[float]) -> Optional[str]:
+    if sa is None:
+        return None
+    if sa < 0.60:
+        return "<0.60"
+    if sa < 0.80:
+        return "0.60-0.79"
+    return ">=0.80"
 
 
 def _benchmark_return_pct(bars: Optional[Tuple[Any, List[date]]], start: date, end: date) -> Optional[float]:
@@ -774,16 +965,22 @@ def _evaluate_entry_window(
 
     end_pos = anchor_pos + HOLDING_SESSIONS
     if end_pos >= len(bar_dates):
-        return "pending", None
+        return "pending_incomplete_window", None
 
-    anchor_close = _safe_float(df.iloc[anchor_pos]["Close"])
-    end_close = _safe_float(df.iloc[end_pos]["Close"])
+    anchor_close = _adjusted_bar_value(df, anchor_pos, "Close")
+    end_close = _adjusted_bar_value(df, end_pos, "Close")
     if not anchor_close or anchor_close <= 0 or not end_close or end_close <= 0:
-        return "skip", None
+        return "invalid_price", None
 
-    entry_price = float(logged_price) if has_logged_price else float(anchor_close)
-    if entry_price <= 0:
-        return "skip", None
+    stock_adj_factor = _bar_adj_ratio(df, anchor_pos)
+    if has_logged_price:
+        entry_price = float(logged_price) * stock_adj_factor
+        if entry_price <= 0 or not math.isfinite(entry_price):
+            return "invalid_price", None
+        if bar_dates[anchor_pos] == decision_date and _is_price_basis_mismatch(df, anchor_pos, entry_price):
+            return "price_basis_mismatch", None
+    else:
+        entry_price = float(anchor_close)
 
     benchmark_start_date = bar_dates[anchor_pos]
     benchmark_end_date = bar_dates[end_pos]
@@ -795,41 +992,84 @@ def _evaluate_entry_window(
     if pair_ok:
         spy_end_close = _bar_close_on_date(spy_bars, benchmark_end_date)
         if spy_end_close is None:
-            return "pending", None
-        spy_entry_ref = float(logged_spy_price)
-        spy_ret_5d = ((spy_end_close - spy_entry_ref) / spy_entry_ref) * 100.0
-        benchmark_entry_price = entry_price
-        benchmark_alignment = "logged_spot_pair"
-    else:
+            return "pending_missing_benchmark", None
+        spy_adj_factor = 1.0
+        spy_anchor_idx = None
+        if spy_bars is not None:
+            spy_df, spy_dates = spy_bars
+            s_idx = bisect_left(spy_dates, benchmark_start_date)
+            if s_idx < len(spy_dates) and spy_dates[s_idx] == benchmark_start_date:
+                spy_anchor_idx = s_idx
+                spy_adj_factor = _bar_adj_ratio(spy_df, s_idx)
+        spy_entry_ref = float(logged_spy_price) * spy_adj_factor
+        if (
+            spy_bars is not None
+            and spy_anchor_idx is not None
+            and _is_price_basis_mismatch(spy_bars[0], spy_anchor_idx, spy_entry_ref)
+        ):
+            pair_ok = False
+            spot_pair_status = "spy_price_basis_mismatch"
+        else:
+            spy_ret_5d = ((spy_end_close - spy_entry_ref) / spy_entry_ref) * 100.0
+            benchmark_entry_price = entry_price
+            benchmark_alignment = "logged_spot_pair"
+
+    if not pair_ok:
         spy_start_close = _bar_close_on_date(spy_bars, benchmark_start_date)
         spy_end_close = _bar_close_on_date(spy_bars, benchmark_end_date)
         if spy_start_close is None or spy_end_close is None:
-            return "pending", None
+            return "pending_missing_benchmark", None
         spy_entry_ref = spy_start_close
         spy_ret_5d = ((spy_end_close - spy_start_close) / spy_start_close) * 100.0
         benchmark_entry_price = float(anchor_close)
         benchmark_alignment = "close_to_close_exact_dates"
 
-    fwd = df.iloc[anchor_pos + 1 : end_pos + 1]
-    closes = [float(x) for x in fwd["Close"].tolist()]
-    highs = [_safe_float(x) for x in fwd["High"].tolist()] if "High" in fwd.columns else closes
-    lows = [_safe_float(x) for x in fwd["Low"].tolist()] if "Low" in fwd.columns else closes
-    valid_highs = [h for h in highs if h is not None] or closes
-    valid_lows = [lo for lo in lows if lo is not None] or closes
+    fwd_positions = range(anchor_pos + 1, end_pos + 1)
+    closes = [v for v in (_adjusted_bar_value(df, p, "Close") for p in fwd_positions) if v is not None]
+    if len(closes) < HOLDING_SESSIONS:
+        return "invalid_price", None
+    valid_highs = (
+        [v for v in (_adjusted_bar_value(df, p, "High") for p in fwd_positions) if v is not None]
+        if "High" in df.columns
+        else closes
+    ) or closes
+    valid_lows = (
+        [v for v in (_adjusted_bar_value(df, p, "Low") for p in fwd_positions) if v is not None]
+        if "Low" in df.columns
+        else closes
+    ) or closes
 
-    ret_1d = round(((closes[0] - entry_price) / entry_price) * 100.0, 2)
+    ret_1d_raw = ((closes[0] - entry_price) / entry_price) * 100.0
+    ret_1d = round(ret_1d_raw, 2)
     ret_3d = round(((closes[2] - entry_price) / entry_price) * 100.0, 2)
     ret_5d_raw = ((closes[-1] - entry_price) / entry_price) * 100.0
     ret_5d = round(ret_5d_raw, 2)
-    mfe = round(((max(valid_highs) - entry_price) / entry_price) * 100.0, 2)
-    mae = round(((min(valid_lows) - entry_price) / entry_price) * 100.0, 2)
+
+    # Legacy raw upside/downside excursions (preserved for backward compatibility).
+    raw_up_pct = ((max(valid_highs) - entry_price) / entry_price) * 100.0
+    raw_dn_pct = ((min(valid_lows) - entry_price) / entry_price) * 100.0
+    mfe = round(raw_up_pct, 2)
+    mae = round(raw_dn_pct, 2)
+
+    is_defensive = action in DEFENSIVE_ACTIONS
+    direction = "DEFENSIVE" if is_defensive else "POSITIVE"
+    # Directional excursions: positive = favourable to recommendation, negative = adverse against call.
+    if is_defensive:
+        directional_mfe = round(-raw_dn_pct, 2)
+        directional_mae = round(-raw_up_pct, 2)
+    else:
+        directional_mfe = mfe
+        directional_mae = mae
 
     benchmark_stock_ret_5d_raw = ((end_close - benchmark_entry_price) / benchmark_entry_price) * 100.0
     benchmark_stock_ret_5d = round(benchmark_stock_ret_5d_raw, 2)
-    vs_spy_5d = round(benchmark_stock_ret_5d_raw - spy_ret_5d, 2)
-    hit = vs_spy_5d < 0.0 if action in DEFENSIVE_ACTIONS else vs_spy_5d > 0.0
+    vs_spy_5d_raw = benchmark_stock_ret_5d_raw - spy_ret_5d
+    vs_spy_5d = round(vs_spy_5d_raw, 2)
+    directional_vs_spy_5d = round(-vs_spy_5d_raw if is_defensive else vs_spy_5d_raw, 2)
+    hit = vs_spy_5d < 0.0 if is_defensive else vs_spy_5d > 0.0
 
-    gross_directional_5d = -ret_5d_raw if action in DEFENSIVE_ACTIONS else ret_5d_raw
+    gross_directional_1d = -ret_1d_raw if is_defensive else ret_1d_raw
+    gross_directional_5d = -ret_5d_raw if is_defensive else ret_5d_raw
     applied_friction_pct, min_fee_applied, notional_used = _action_friction_pct(
         action, round_trip_friction_pct, friction_model=friction_model, row_notional_eur=row_notional_eur
     )
@@ -838,8 +1078,11 @@ def _evaluate_entry_window(
     net_profitable = net_directional_5d_raw > 0.0
 
     return "ok", {
+        "direction": direction,
         "entry_price": round(entry_price, 4),
         "entry_price_source": "logged_price" if has_logged_price else "session_close",
+        "price_basis_normalized": bool(has_logged_price and abs(stock_adj_factor - 1.0) > 1e-6),
+        "price_adjustment_factor": round(stock_adj_factor, 6),
         "benchmark_alignment": benchmark_alignment,
         "spot_pair_status": spot_pair_status,
         "spot_pair_skew_seconds": spot_pair_skew,
@@ -850,15 +1093,20 @@ def _evaluate_entry_window(
         "ret_1d_pct": ret_1d,
         "ret_3d_pct": ret_3d,
         "ret_5d_pct": ret_5d,
+        "gross_directional_ret_1d_pct": round(gross_directional_1d, 2),
+        "gross_directional_ret_5d_pct": round(gross_directional_5d, 2),
         "benchmark_stock_ret_5d_pct": benchmark_stock_ret_5d,
         "spy_ret_5d_pct": round(spy_ret_5d, 2),
         "vs_spy_5d_pct": vs_spy_5d,
+        "directional_vs_spy_5d_pct": directional_vs_spy_5d,
         "estimated_friction_pct": round(applied_friction_pct, 2),
         "min_fee_floor_applied": min_fee_applied,
         "notional_eur_used": round(notional_used, 2) if notional_used is not None else None,
         "net_directional_ret_5d_pct": round(net_directional_5d_raw, 2),
         "max_favorable_pct": mfe,
         "max_adverse_pct": mae,
+        "directional_mfe_pct": directional_mfe,
+        "directional_mae_pct": directional_mae,
         "hit": hit,
         "realized_favorable": realized_favorable,
         "net_profitable": net_profitable,
@@ -917,30 +1165,60 @@ def backtest_decision_log(
 
     evaluated: List[Dict[str, Any]] = []
     by_action: Dict[str, Dict[str, Any]] = {}
+    by_regime: Dict[str, Dict[str, Any]] = {}
+    sa_buckets: Dict[str, Dict[str, Any]] = {
+        b: {"count": 0, "hits": 0, "sum_dir_vs_spy_pct": 0.0, "sum_net_dir_pct": 0.0}
+        for b in ("<0.60", "0.60-0.79", ">=0.80")
+    }
     pending = 0
+    pending_incomplete_window = 0
+    pending_missing_benchmark = 0
+    excluded_missing_ticker = 0
+    excluded_invalid_timestamp = 0
+    excluded_missing_history = 0
+    excluded_invalid_price = 0
+    excluded_price_basis_mismatch = 0
+    unexamined_due_to_limit = 0
     limit = max(1, int(max_entries or 25))
+    spy_bars_checked = False
 
     # Newest first, so decisions still waiting for their sessions do not use up the limit.
-    for item in reversed(entries_list):
+    ordered_newest_first = list(reversed(entries_list))
+    for idx, item in enumerate(ordered_newest_first):
         if len(evaluated) >= limit:
+            unexamined_due_to_limit = len(ordered_newest_first) - idx
             break
         ticker = _extract_ticker_from_entry(item)
         if not ticker:
+            excluded_missing_ticker += 1
+            continue
+        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
+        if target_dt is None:
+            excluded_invalid_timestamp += 1
             continue
         bars = final_bars(ticker)
         if bars is None:
+            excluded_missing_history += 1
             continue
         df, bar_dates = bars
-
-        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
-        if target_dt is None:
-            continue
         decision_date = target_dt.date()
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
-        logged_price = _safe_float(
-            item.get("price") or item.get("price_at_eval") or item.get("entry_price") or votes.get("price")
+        raw_price_candidates = (
+            item.get("price"),
+            item.get("price_at_eval"),
+            item.get("entry_price"),
+            votes.get("price"),
         )
+        explicit_price_raw = next((v for v in raw_price_candidates if v is not None and v != ""), None)
+        if explicit_price_raw is not None:
+            logged_price = _safe_float(explicit_price_raw)
+            if logged_price is None or logged_price <= 0:
+                excluded_invalid_price += 1
+                continue
+        else:
+            logged_price = None
+
         logged_spy_price = _safe_float(
             item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
         )
@@ -948,6 +1226,7 @@ def backtest_decision_log(
             votes.get("notional_eur") if "notional_eur" in votes else item.get("notional_eur")
         ) or default_notional_dec
         action = _extract_action_from_entry(item)
+        spy_bars_checked = True
         status, metrics = _evaluate_entry_window(
             df,
             bar_dates,
@@ -961,45 +1240,154 @@ def backtest_decision_log(
             friction_model=friction_model,
             row_notional_eur=row_notional,
         )
-        if status == "pending":
+        if status in ("pending", "pending_incomplete_window", "pending_missing_benchmark"):
             pending += 1
+            if status == "pending_missing_benchmark":
+                pending_missing_benchmark += 1
+            else:
+                pending_incomplete_window += 1
+            continue
+        if status == "price_basis_mismatch":
+            excluded_price_basis_mismatch += 1
             continue
         if status != "ok" or metrics is None:
+            excluded_invalid_price += 1
             continue
 
+        regime = _extract_entry_regime(item, votes)
+        sa_score = round(_entry_agreement_score(item), 4)
         row_res = {
             "date": target_dt.date().isoformat() if target_dt is not None else str(item.get("date") or ""),
             "ticker": ticker,
             "action": action,
-            "agreement_score_sa": round(_entry_agreement_score(item), 4),
+            "regime": regime,
+            "agreement_score_sa": sa_score,
             **metrics,
         }
         evaluated.append(row_res)
 
         bucket = by_action.setdefault(
             action,
-            {"count": 0, "hits": 0, "sum_5d_pct": 0.0, "sum_net_5d_pct": 0.0, "sum_vs_spy_pct": 0.0, "sum_mae_pct": 0.0},
+            {
+                "direction": metrics["direction"],
+                "count": 0,
+                "hits": 0,
+                "sum_5d_pct": 0.0,
+                "sum_gross_dir_5d_pct": 0.0,
+                "sum_net_5d_pct": 0.0,
+                "sum_vs_spy_pct": 0.0,
+                "sum_dir_vs_spy_pct": 0.0,
+                "sum_mae_pct": 0.0,
+                "sum_dir_mfe_pct": 0.0,
+                "sum_dir_mae_pct": 0.0,
+            },
         )
         bucket["count"] += 1
         if metrics["hit"]:
             bucket["hits"] += 1
         bucket["sum_5d_pct"] += metrics["ret_5d_pct"]
+        bucket["sum_gross_dir_5d_pct"] += metrics["gross_directional_ret_5d_pct"]
         bucket["sum_net_5d_pct"] += metrics["net_directional_ret_5d_pct"]
         bucket["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
+        bucket["sum_dir_vs_spy_pct"] += metrics["directional_vs_spy_5d_pct"]
         bucket["sum_mae_pct"] += metrics["max_adverse_pct"]
+        bucket["sum_dir_mfe_pct"] += metrics["directional_mfe_pct"]
+        bucket["sum_dir_mae_pct"] += metrics["directional_mae_pct"]
+
+        rb = by_regime.setdefault(
+            regime,
+            {"count": 0, "hits": 0, "sum_gross_dir_5d_pct": 0.0, "sum_net_5d_pct": 0.0, "sum_dir_vs_spy_pct": 0.0},
+        )
+        rb["count"] += 1
+        if metrics["hit"]:
+            rb["hits"] += 1
+        rb["sum_gross_dir_5d_pct"] += metrics["gross_directional_ret_5d_pct"]
+        rb["sum_net_5d_pct"] += metrics["net_directional_ret_5d_pct"]
+        rb["sum_dir_vs_spy_pct"] += metrics["directional_vs_spy_5d_pct"]
+
+        sa_key = _agreement_score_bucket(sa_score)
+        if sa_key is not None:
+            sb = sa_buckets[sa_key]
+            sb["count"] += 1
+            if metrics["hit"]:
+                sb["hits"] += 1
+            sb["sum_dir_vs_spy_pct"] += metrics["directional_vs_spy_5d_pct"]
+            sb["sum_net_dir_pct"] += metrics["net_directional_ret_5d_pct"]
 
     evaluated.reverse()  # back to oldest first
     n = len(evaluated)
     by_action_summary = {
         act: {
+            "direction": b["direction"],
             "count": b["count"],
             "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
+            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
             "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+            "avg_gross_directional_ret_5d_pct": round(b["sum_gross_dir_5d_pct"] / b["count"], 2),
             "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
             "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
+            "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2),
             "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
+            "avg_directional_mfe_pct": round(b["sum_dir_mfe_pct"] / b["count"], 2),
+            "avg_directional_mae_pct": round(b["sum_dir_mae_pct"] / b["count"], 2),
         }
         for act, b in by_action.items()
+    }
+    by_regime_summary = {
+        reg: {
+            "count": b["count"],
+            "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
+            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+            "avg_gross_directional_ret_5d_pct": round(b["sum_gross_dir_5d_pct"] / b["count"], 2),
+            "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
+            "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2),
+        }
+        for reg, b in by_regime.items()
+    }
+    agreement_calibration = {
+        bk: {
+            "count": b["count"],
+            "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1) if b["count"] else None,
+            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+            "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2) if b["count"] else None,
+            "avg_net_directional_ret_5d_pct": round(b["sum_net_dir_pct"] / b["count"], 2) if b["count"] else None,
+        }
+        for bk, b in sa_buckets.items()
+    }
+
+    conflicting_rows_excluded = sum(int(c.get("row_count") or 0) for c in conflicting_sessions)
+    eligible_after_dedupe = len(entries_list)
+    excluded_total = (
+        excluded_missing_ticker
+        + excluded_invalid_timestamp
+        + excluded_missing_history
+        + excluded_invalid_price
+        + excluded_price_basis_mismatch
+    )
+    reconciliation = {
+        "total_logged": total_logged,
+        "duplicates_removed": duplicates_removed,
+        "conflicting_sessions_excluded": len(conflicting_sessions),
+        "conflicting_rows_excluded": conflicting_rows_excluded,
+        "eligible_after_dedupe": eligible_after_dedupe,
+        "evaluated_count": n,
+        "pending_count": pending,
+        "pending_incomplete_window": pending_incomplete_window,
+        "pending_missing_benchmark": pending_missing_benchmark,
+        "excluded_total": excluded_total,
+        "excluded_missing_ticker": excluded_missing_ticker,
+        "excluded_invalid_timestamp": excluded_invalid_timestamp,
+        "excluded_missing_history": excluded_missing_history,
+        "excluded_invalid_price": excluded_invalid_price,
+        "excluded_price_basis_mismatch": excluded_price_basis_mismatch,
+        "unexamined_due_to_limit": unexamined_due_to_limit,
+        "evaluation_limit": limit,
+        "fully_examined": unexamined_due_to_limit == 0,
+        "benchmark_history_available": (bars_by_symbol.get(BENCHMARK_TICKER) is not None) if spy_bars_checked else None,
+        "reconciled": (
+            total_logged == duplicates_removed + conflicting_rows_excluded + eligible_after_dedupe
+            and eligible_after_dedupe == n + pending + excluded_total + unexamined_due_to_limit
+        ),
     }
 
     return {
@@ -1009,17 +1397,31 @@ def backtest_decision_log(
         "conflicts_excluded": sum(1 for _ in conflicting_sessions),
         "evaluated_count": n,
         "pending_count": pending,
+        "excluded_count": excluded_total,
+        "unexamined_due_to_limit": unexamined_due_to_limit,
+        "eval_date_start": min(e["date"] for e in evaluated) if n else None,
+        "eval_date_end": max(e["date"] for e in evaluated) if n else None,
         "hit_rate_pct": round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None,
         "net_profitable_rate_pct": round((sum(1 for e in evaluated if e["net_profitable"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_gross_directional_ret_1d_pct": round(sum(e["gross_directional_ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_gross_directional_ret_5d_pct": round(sum(e["gross_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_net_directional_ret_5d_pct": round(sum(e["net_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_vs_spy_5d_pct": round(sum(e["directional_vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_mfe_pct": round(sum(e["directional_mfe_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_mae_pct": round(sum(e["directional_mae_pct"] for e in evaluated) / n, 2) if n else None,
+        "statistical_summary": _effective_independent_stats(evaluated),
+        "return_distribution": _return_distribution_summary(evaluated),
+        "reconciliation": reconciliation,
         "friction_model": friction_model,
         "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_action": by_action_summary,
+        "by_regime": by_regime_summary,
+        "agreement_score_calibration": agreement_calibration,
         "entries": evaluated,
     }
 
@@ -1112,9 +1514,11 @@ def backtest_alert_log(
     kept: List[Dict[str, Any]] = []
     seen: set = set()
     duplicates_removed = 0
+    excluded_missing_ticker = 0
     for e in alert_entries:
         ticker = _extract_ticker_from_entry(e)
         if not ticker:
+            excluded_missing_ticker += 1
             continue
         dt = _parse_entry_datetime_ny(_entry_timestamp(e))
         rule_key = _alert_rule_group_key(e)
@@ -1136,29 +1540,50 @@ def backtest_alert_log(
     evaluated: List[Dict[str, Any]] = []
     by_rule: Dict[str, Dict[str, Any]] = {}
     pending = 0
+    pending_incomplete_window = 0
+    pending_missing_benchmark = 0
+    excluded_invalid_timestamp = 0
+    excluded_missing_history = 0
+    excluded_invalid_price = 0
+    excluded_price_basis_mismatch = 0
+    unexamined_due_to_limit = 0
+    spy_bars_checked = False
     limit = max(1, int(max_entries or 50))
 
-    for item in reversed(kept):
+    ordered_kept = list(reversed(kept))
+    for idx, item in enumerate(ordered_kept):
         if len(evaluated) >= limit:
+            unexamined_due_to_limit = len(ordered_kept) - idx
             break
         ticker = _extract_ticker_from_entry(item)
         if not ticker:
+            excluded_missing_ticker += 1
+            continue
+        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
+        if target_dt is None:
+            excluded_invalid_timestamp += 1
             continue
         bars = final_bars(ticker)
         if bars is None:
+            excluded_missing_history += 1
             continue
         df, bar_dates = bars
-
-        target_dt = _parse_entry_datetime_ny(_entry_timestamp(item))
-        if target_dt is None:
-            continue
         decision_date = target_dt.date()
 
         votes = item.get("votes") if isinstance(item.get("votes"), dict) else {}
         is_rot_alert = str(votes.get("alert_source") or "").strip().lower() == "sector_rotation"
-        logged_price = None if is_rot_alert else _safe_float(
-            item.get("price") or item.get("entry_price") or votes.get("price")
-        )
+        if is_rot_alert:
+            logged_price = None
+        else:
+            raw_price_candidates = (item.get("price"), item.get("entry_price"), votes.get("price"))
+            explicit_price_raw = next((v for v in raw_price_candidates if v is not None and v != ""), None)
+            if explicit_price_raw is not None:
+                logged_price = _safe_float(explicit_price_raw)
+                if logged_price is None or logged_price <= 0:
+                    excluded_invalid_price += 1
+                    continue
+            else:
+                logged_price = None
         logged_spy_price = None if is_rot_alert else _safe_float(
             item.get("spy_price") or item.get("benchmark_price") or votes.get("spy_price") or votes.get("benchmark_price")
         )
@@ -1166,6 +1591,7 @@ def backtest_alert_log(
             votes.get("notional_eur") if "notional_eur" in votes else item.get("notional_eur")
         ) or default_notional_dec
         action = _extract_action_from_entry(item)
+        spy_bars_checked = True
         status, metrics = _evaluate_entry_window(
             df,
             bar_dates,
@@ -1179,10 +1605,18 @@ def backtest_alert_log(
             friction_model=friction_model,
             row_notional_eur=row_notional,
         )
-        if status == "pending":
+        if status in ("pending", "pending_incomplete_window", "pending_missing_benchmark"):
             pending += 1
+            if status == "pending_missing_benchmark":
+                pending_missing_benchmark += 1
+            else:
+                pending_incomplete_window += 1
+            continue
+        if status == "price_basis_mismatch":
+            excluded_price_basis_mismatch += 1
             continue
         if status != "ok" or metrics is None:
+            excluded_invalid_price += 1
             continue
 
         rule_key = _alert_rule_group_key(item)
@@ -1208,10 +1642,14 @@ def backtest_alert_log(
                 "false_alarms": 0,
                 "sum_1d_pct": 0.0,
                 "sum_5d_pct": 0.0,
+                "sum_gross_dir_5d_pct": 0.0,
                 "sum_net_5d_pct": 0.0,
                 "sum_vs_spy_pct": 0.0,
+                "sum_dir_vs_spy_pct": 0.0,
                 "sum_mae_pct": 0.0,
                 "sum_mfe_pct": 0.0,
+                "sum_dir_mae_pct": 0.0,
+                "sum_dir_mfe_pct": 0.0,
             },
         )
         b["count"] += 1
@@ -1221,10 +1659,14 @@ def backtest_alert_log(
             b["false_alarms"] += 1
         b["sum_1d_pct"] += metrics["ret_1d_pct"]
         b["sum_5d_pct"] += metrics["ret_5d_pct"]
+        b["sum_gross_dir_5d_pct"] += metrics["gross_directional_ret_5d_pct"]
         b["sum_net_5d_pct"] += metrics["net_directional_ret_5d_pct"]
         b["sum_vs_spy_pct"] += metrics["vs_spy_5d_pct"]
+        b["sum_dir_vs_spy_pct"] += metrics["directional_vs_spy_5d_pct"]
         b["sum_mae_pct"] += metrics["max_adverse_pct"]
         b["sum_mfe_pct"] += metrics["max_favorable_pct"]
+        b["sum_dir_mae_pct"] += metrics["directional_mae_pct"]
+        b["sum_dir_mfe_pct"] += metrics["directional_mfe_pct"]
 
     evaluated.reverse()
     n = len(evaluated)
@@ -1239,32 +1681,78 @@ def backtest_alert_log(
                 "false_alarm_rate_pct": round((b["false_alarms"] / b["count"]) * 100.0, 1),
                 "avg_ret_1d_pct": round(b["sum_1d_pct"] / b["count"], 2),
                 "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
+                "avg_gross_directional_ret_5d_pct": round(b["sum_gross_dir_5d_pct"] / b["count"], 2),
                 "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
                 "avg_vs_spy_5d_pct": round(b["sum_vs_spy_pct"] / b["count"], 2),
+                "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2),
                 "avg_mae_pct": round(b["sum_mae_pct"] / b["count"], 2),
                 "avg_mfe_pct": round(b["sum_mfe_pct"] / b["count"], 2),
+                "avg_directional_mae_pct": round(b["sum_dir_mae_pct"] / b["count"], 2),
+                "avg_directional_mfe_pct": round(b["sum_dir_mfe_pct"] / b["count"], 2),
             },
         )
         for rk, b in by_rule.items()
     ]
     by_rule_items.sort(key=lambda kv: (-kv[1]["false_alarm_rate_pct"], -kv[1]["count"], kv[0]))
     hit_rate = round((sum(1 for e in evaluated if e["hit"]) / n) * 100.0, 1) if n else None
+    excluded_total = (
+        excluded_missing_ticker
+        + excluded_invalid_timestamp
+        + excluded_missing_history
+        + excluded_invalid_price
+        + excluded_price_basis_mismatch
+    )
+    alert_reconciliation = {
+        "total_logged": len(alert_entries),
+        "duplicates_removed": duplicates_removed,
+        "eligible_after_dedupe": len(kept),
+        "evaluated_count": n,
+        "pending_count": pending,
+        "pending_incomplete_window": pending_incomplete_window,
+        "pending_missing_benchmark": pending_missing_benchmark,
+        "excluded_total": excluded_total,
+        "excluded_missing_ticker": excluded_missing_ticker,
+        "excluded_invalid_timestamp": excluded_invalid_timestamp,
+        "excluded_missing_history": excluded_missing_history,
+        "excluded_invalid_price": excluded_invalid_price,
+        "excluded_price_basis_mismatch": excluded_price_basis_mismatch,
+        "unexamined_due_to_limit": unexamined_due_to_limit,
+        "evaluation_limit": limit,
+        "fully_examined": unexamined_due_to_limit == 0,
+        "benchmark_history_available": (bars_by_symbol.get(BENCHMARK_TICKER) is not None) if spy_bars_checked else None,
+        "reconciled": (
+            len(alert_entries) == duplicates_removed + excluded_missing_ticker + len(kept)
+            and len(kept) == n + pending + (excluded_total - excluded_missing_ticker) + unexamined_due_to_limit
+        ),
+    }
 
     return {
         "total_logged": len(alert_entries),
         "duplicates_removed": duplicates_removed,
         "evaluated_count": n,
         "pending_count": pending,
+        "excluded_count": excluded_total,
+        "unexamined_due_to_limit": unexamined_due_to_limit,
+        "eval_date_start": min(e["date"] for e in evaluated) if n else None,
+        "eval_date_end": max(e["date"] for e in evaluated) if n else None,
         "hit_rate_pct": hit_rate,
         "false_alarm_rate_pct": round(100.0 - hit_rate, 1) if hit_rate is not None else None,
         "net_profitable_rate_pct": round((sum(1 for e in evaluated if e["net_profitable"]) / n) * 100.0, 1) if n else None,
         "avg_ret_1d_pct": round(sum(e["ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_ret_5d_pct": round(sum(e["ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_gross_directional_ret_1d_pct": round(sum(e["gross_directional_ret_1d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_gross_directional_ret_5d_pct": round(sum(e["gross_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_net_directional_ret_5d_pct": round(sum(e["net_directional_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_benchmark_stock_ret_5d_pct": round(sum(e["benchmark_stock_ret_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_vs_spy_5d_pct": round(sum(e["vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_vs_spy_5d_pct": round(sum(e["directional_vs_spy_5d_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mae_pct": round(sum(e["max_adverse_pct"] for e in evaluated) / n, 2) if n else None,
         "avg_mfe_pct": round(sum(e["max_favorable_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_mfe_pct": round(sum(e["directional_mfe_pct"] for e in evaluated) / n, 2) if n else None,
+        "avg_directional_mae_pct": round(sum(e["directional_mae_pct"] for e in evaluated) / n, 2) if n else None,
+        "statistical_summary": _effective_independent_stats(evaluated),
+        "return_distribution": _return_distribution_summary(evaluated),
+        "reconciliation": alert_reconciliation,
         "friction_model": friction_model,
         "evaluation_methodology": dict(_EVALUATION_METHODOLOGY),
         "by_rule": dict(by_rule_items),

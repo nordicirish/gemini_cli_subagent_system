@@ -837,16 +837,56 @@ def _live_spot_prices() -> Dict[str, float]:
     return {sym: obs["price"] for sym, obs in _live_spot_observations().items()}
 
 
+_VALID_LOG_REGIME_STATES = frozenset({"BULL_QUIET", "BULL_VOLATILE", "BEAR_QUIET", "BEAR_VOLATILE", "NEUTRAL"})
+
+
+def _extract_contemporaneous_regime(
+    precomputed_analytics: Optional[Dict[str, Any]],
+    spy_obs: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Extract verifiable decision-time regime metadata without inventing defaults when telemetry is absent."""
+    if not isinstance(precomputed_analytics, collections.abc.Mapping):
+        return {}
+    reg = precomputed_analytics.get("regime")
+    if not isinstance(reg, collections.abc.Mapping):
+        return {}
+    vol_state = str(reg.get("volatility_state") or "").strip().upper()
+    if vol_state not in _VALID_LOG_REGIME_STATES:
+        return {}
+    raw_vix = reg.get("vix")
+    vix_val = None
+    if raw_vix is not None and not isinstance(raw_vix, bool):
+        try:
+            vf = float(raw_vix)
+            if math.isfinite(vf) and vf > 0:
+                vix_val = round(vf, 2)
+        except (TypeError, ValueError):
+            vix_val = None
+    # NEUTRAL is the analytics fallback when neither VIX nor SPY telemetry is usable;
+    # only record NEUTRAL when contemporaneous macro telemetry (VIX or actionable SPY) verified it.
+    if vol_state == "NEUTRAL" and vix_val is None and spy_obs is None:
+        return {}
+    meta: Dict[str, Any] = {"regime": vol_state}
+    if vix_val is not None:
+        meta["vix_at_eval"] = vix_val
+    vol_regime = str(reg.get("volatility_regime") or "").strip().upper()
+    if vol_regime:
+        meta["volatility_regime"] = vol_regime
+    return meta
+
+
 def _log_chat_recommendations(
     response_text: str,
     turn_id: str,
     known_tickers: Optional[set],
     raw_payload_json: Optional[str] = None,
+    precomputed_analytics: Optional[Dict[str, Any]] = None,
 ) -> int:
     """Appends one decision_log row per `[ACTION] TICKER ... $price` recommendation in a Council reply.
 
     Amendment A-4: a reply without an agreement score (S_A) is not logged, and each ticker gets one
-    row per reply (its first action).
+    row per reply (its first action). Contemporaneous decision-time regime metadata is recorded only
+    when verifiable in `precomputed_analytics`; legacy rows without it remain explicitly UNKNOWN.
     """
     conflicts: List[Dict[str, Any]] = []
     try:
@@ -877,6 +917,7 @@ def _log_chat_recommendations(
     ts = _dt.now(_tz.utc).isoformat()
     obs_by_ticker = _live_spot_observations()
     spy_obs = obs_by_ticker.get("SPY")
+    regime_meta = _extract_contemporaneous_regime(precomputed_analytics, spy_obs=spy_obs)
     logged = 0
     try:
         service = get_persistence_service()
@@ -890,6 +931,8 @@ def _log_chat_recommendations(
                 "agreement_score_sa": agreement_sa,
                 "agreement_score_basis": extract_agreement_basis(raw_payload_json),
             }
+            if regime_meta:
+                votes.update(regime_meta)
             if stock_obs is not None:
                 votes["price_validity"] = stock_obs["price_validity"]
                 votes["price_freshness"] = stock_obs["freshness"]
@@ -1801,7 +1844,13 @@ def chat_endpoint(req: ChatRequest):
 
             # Record each per-ticker recommendation as its own scorable decision_log row
             # (the payload path stores one SESSION-level blob the backtester cannot evaluate).
-            _log_chat_recommendations(full_response_original, turn_id, known_tickers, raw_payload_json=raw_payload_json)
+            _log_chat_recommendations(
+                full_response_original,
+                turn_id,
+                known_tickers,
+                raw_payload_json=raw_payload_json,
+                precomputed_analytics=precomputed_analytics,
+            )
 
             # Reconcile active mandate alerts & auto-arm key-level triggers (never from halted/vetoed turns)
             if payload_result is None or payload_result.get("state") != "skipped":
@@ -3243,18 +3292,32 @@ def _build_review_evidence(limit: int = 25) -> Dict[str, Any]:
                 "friction_hurdle_pct": bt_art.get("friction_hurdle_pct"),
                 "baseline_metrics": bt_art.get("baseline_metrics"),
                 "candidate_metrics": bt_art.get("candidate_metrics"),
+                "modal_evaluation": bt_art.get("modal_evaluation"),
+                "methodology": bt_art.get("methodology"),
+                "proposal_gate": bt_art.get("proposal_gate"),
                 "stability_score": bt_art.get("stability_score"),
                 "statistical_validation": bt_art.get("statistical_validation"),
                 "proposed_rule_deltas": bt_art.get("proposed_rule_deltas") or [],
             }
     except Exception:
         pass
+    bt_recon = bt.get("reconciliation") if isinstance(bt.get("reconciliation"), dict) else {}
+    bt_stats = bt.get("statistical_summary") if isinstance(bt.get("statistical_summary"), dict) else {}
     return {
         "data_quality": {
             "decision_log_rows": len(raw_log),
             "session_level_rows_not_scorable": session_rows,
             "per_ticker_decisions": bt.get("total_logged", 0),
             "scored_against_price_history": bt.get("evaluated_count", 0),
+            "pending_decisions": bt.get("pending_count", 0),
+            "excluded_decisions": bt_recon.get("excluded_total", bt.get("excluded_count", 0)),
+            "unexamined_due_to_limit": bt_recon.get("unexamined_due_to_limit", bt.get("unexamined_due_to_limit", 0)),
+            "eval_date_start": bt.get("eval_date_start"),
+            "eval_date_end": bt.get("eval_date_end"),
+            "effective_independent_count": bt_stats.get("effective_independent_count", 0),
+            "hit_rate_ci95_pct": bt_stats.get("hit_rate_ci95_pct"),
+            "hit_rate_ci95_spans_50": bt_stats.get("hit_rate_ci95_spans_50"),
+            "reconciliation": bt_recon,
             "logged_alert_events": alert_bt.get("total_logged", 0),
             "scored_alert_events": alert_bt.get("evaluated_count", 0),
         },
@@ -3436,10 +3499,24 @@ def _execute_review_turn(turn_id: str) -> Dict[str, Any]:
                 turn_id,
                 rot_perf=(evidence.get("sector_rotation_tuning") or {}).get("alert_performance"),
             )
+            extra_parts = []
+            if dq.get("pending_decisions"):
+                extra_parts.append(f"{dq['pending_decisions']} pending")
+            if dq.get("excluded_decisions"):
+                extra_parts.append(f"{dq['excluded_decisions']} excluded")
+            if dq.get("unexamined_due_to_limit"):
+                extra_parts.append(f"{dq['unexamined_due_to_limit']} unexamined (limit)")
+            if dq.get("eval_date_start") and dq.get("eval_date_end"):
+                extra_parts.append(f"window {dq['eval_date_start']}..{dq['eval_date_end']}")
+            ci95 = dq.get("hit_rate_ci95_pct")
+            if isinstance(ci95, list) and len(ci95) == 2:
+                qual = " (spans 50%, inconclusive)" if dq.get("hit_rate_ci95_spans_50") else ""
+                extra_parts.append(f"95% CI [{ci95[0]}%, {ci95[1]}%]{qual}")
+            extra_suffix = f" · {'; '.join(extra_parts)}" if extra_parts else ""
             evidence_line = (
                 f"> 🧾 **Evidence base:** {dq['scored_against_price_history']} decision(s) scored against price history, "
                 f"from {dq['per_ticker_decisions']} per-ticker decision(s) in {dq['decision_log_rows']} log rows "
-                f"({dq['session_level_rows_not_scorable']} session-level transcripts cannot be scored)."
+                f"({dq['session_level_rows_not_scorable']} session-level transcripts cannot be scored){extra_suffix}."
             )
             usage_lock = getattr(framework, "_usage_lock", None)
             if usage_lock is not None:

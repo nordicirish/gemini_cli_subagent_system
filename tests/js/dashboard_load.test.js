@@ -234,8 +234,34 @@ const API = {
     '/api/analytics/backtest': {
         total_logged: 8,
         evaluated_count: 5,
+        pending_count: 2,
+        excluded_count: 1,
+        unexamined_due_to_limit: 0,
+        eval_date_start: '2026-11-02',
+        eval_date_end: '2026-11-18',
         hit_rate_pct: 60.0,
         avg_ret_5d_pct: 2.45,
+        avg_gross_directional_ret_5d_pct: 3.10,
+        avg_directional_vs_spy_5d_pct: 1.85,
+        avg_net_directional_ret_5d_pct: 2.15,
+        statistical_summary: {
+            evaluated_count: 5,
+            effective_independent_count: 3,
+            hit_rate_ci95_pct: [23.1, 88.2],
+            hit_rate_ci95_spans_50: true,
+        },
+        reconciliation: {
+            excluded_total: 1,
+            unexamined_due_to_limit: 0,
+        },
+        friction_model: {
+            us_round_trip_pct: 1.13,
+            excludes_min_fee_floor: true,
+        },
+        by_action: {
+            BUY: { count: 3, hit_rate_pct: 66.7, avg_net_directional_ret_5d_pct: 2.80 },
+            TRIM: { count: 2, hit_rate_pct: 50.0, avg_net_directional_ret_5d_pct: 1.18 },
+        },
     },
     '/api/analytics/bond_stress': {
         available: true,
@@ -453,6 +479,23 @@ const API = {
             stability_score: 0.83,
             baseline_metrics: { sharpe_ratio: 1.18, sortino_ratio: 1.5, max_drawdown_pct: -14.0, hit_rate_pct: 53.0, profit_factor: 1.4 },
             candidate_metrics: { sharpe_ratio: 1.44, sortino_ratio: 1.9, max_drawdown_pct: -10.2, hit_rate_pct: 58.0, profit_factor: 1.75 },
+            modal_evaluation: {
+                evaluation_scope: 'untouched_final_holdout_oos',
+                holdout_bars: 65,
+                baseline_metrics: { sharpe_ratio: 0.95, sortino_ratio: 1.2, max_drawdown_pct: -9.5, hit_rate_pct: 51.0, profit_factor: 1.3 },
+                modal_metrics: { sharpe_ratio: 1.22, sortino_ratio: 1.6, max_drawdown_pct: -8.1, hit_rate_pct: 56.0, profit_factor: 1.55 },
+            },
+            proposal_gate: {
+                eligible: true,
+                reasons: [],
+            },
+            statistical_validation: {
+                grid_size: 180,
+                oos_observations: 180,
+                deflated_sharpe_prob: 0.96,
+                bootstrap_p_value: 0.02,
+                bootstrap_sharpe_ci95: [1.05, 1.85],
+            },
             proposed_rule_deltas: [
                 {
                     rule_id: 'ENH_104',
@@ -988,6 +1031,14 @@ async function main() {
         assert(quantPanel.textContent.includes('VIX >= 20 new-risk long veto') && !quantPanel.textContent.includes('ENH_72'), 'global veto should show its reason without the rule ID');
         assert(quantPanel.textContent.includes('NVDA') && quantPanel.textContent.includes('2sh'), 'NVDA trim sizing missing from quant panel');
         assert(quantPanel.textContent.includes('60.0%'), 'backtest hit rate missing from quant panel');
+        assert(!quantPanel.textContent.includes('5D Avg'), 'unqualified 5D Avg label must not appear in quant panel');
+        assert(quantPanel.textContent.includes('Dir 5D vs SPY') && quantPanel.textContent.includes('+1.85%'), 'directional vs SPY return missing from quant panel');
+        assert(quantPanel.textContent.includes('Net Dir 5D') && quantPanel.textContent.includes('+2.15%'), 'net directional return missing from quant panel');
+        assert(quantPanel.textContent.includes('Raw 5D asset +2.45%'), 'raw vs directional distinction missing from quant panel');
+        assert(quantPanel.textContent.includes('Pending 2') && quantPanel.textContent.includes('Excl 1'), 'pending/excluded counts missing from quant panel');
+        assert(quantPanel.textContent.includes('95% CI 23.1%') && quantPanel.textContent.includes('Neff=3'), 'statistical uncertainty missing from quant panel');
+        assert(quantPanel.textContent.includes('excl. min-fee floor'), 'friction min-fee-floor note missing from quant panel');
+        assert(quantPanel.textContent.includes('BUY (n=3)') && quantPanel.textContent.includes('TRIM (n=2)'), 'action-level breakdown missing from quant panel');
         const riskText = window.document.getElementById('quant-portfolio-risk').textContent;
         assert(riskText.includes('40% of value · 70% of risk') && riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
 
@@ -3739,7 +3790,10 @@ async function main() {
             const cards = window.document.querySelectorAll('#research-content article.colab-card');
             assert.strictEqual(cards.length, 7, `Expected 7 organized Research cards, got ${cards.length}`);
             assert(wfCard && !wfCard.hidden, '#colab-walk-forward-card should reveal after clicking View Results');
-            assert(wfTbody && wfTbody.textContent.includes('Sharpe Ratio'), `Missing OOS metrics table in backtest card: ${wfTbody && wfTbody.textContent}`);
+            assert(wfTbody && wfTbody.textContent.includes('Sharpe Ratio (Stitched OOS)'), `Missing stitched OOS metrics table in backtest card: ${wfTbody && wfTbody.textContent}`);
+            assert(wfTbody && wfTbody.textContent.includes('Modal Holdout Sharpe (Untouched)'), `Missing untouched modal holdout row in backtest card: ${wfTbody && wfTbody.textContent}`);
+            const wfKpis = window.document.getElementById('colab-wf-kpis');
+            assert(wfKpis && wfKpis.textContent.includes('Proposal Gate') && wfKpis.textContent.includes('Modal Holdout Sharpe'), `Missing Proposal Gate / Modal Holdout KPIs: ${wfKpis && wfKpis.textContent}`);
             assert(hmmCard && !hmmCard.hidden, '#colab-regime-hmm-card should be visible when regime_hmm artifact is loaded');
             assert(hmmBars && hmmBars.querySelectorAll('.colab-hmm-bar-item').length === 4, 'Expected 4 HMM state probability bars');
             assert(briefList && briefList.textContent.includes('HMM Regime Early Warning'), `Expected HMM early warning in Today brief: ${briefList && briefList.textContent}`);

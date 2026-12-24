@@ -1,11 +1,30 @@
 """
 Google Colab MCP Worker #2: Walk-Forward Strategy & Rule Parameter Backtester.
 
-Evaluates `rules.md` parameter grids across multi-year OHLCV histories using
-strict chronological train/test walk-forward splits (zero lookahead leak) and
-exact round-trip transaction friction hurdles (`0.85%` US / `0.25%` OMXH).
-Produces a strictly read-only Schema v2.0 Protocol 06 Evidence Pack
-(`backtest_evidence`) for Human Owner inspection — never mutates `rules.md`.
+Evaluates `rules.md` parameter grids across multi-year split/dividend-adjusted OHLCV
+histories (`auto_adjust=True`) using strict chronological train/test walk-forward splits
+(zero lookahead leak) and broker-calibrated round-trip transaction friction hurdles.
+Produces a strictly read-only Schema v2.0 Protocol 06 Evidence Pack (`backtest_evidence`)
+for Human Owner inspection — never mutates `rules.md`.
+
+Methodology invariants:
+- OOS trade attribution: causal simulation runs over `[0:end_idx]` for indicator warm-up
+  and position-state continuity, while OOS trade metrics (`hit_rate_pct`, `profit_factor`)
+  attribute ONLY trades whose entry execution falls strictly inside `[start_idx:end_idx]`.
+  Trades opened in-sample (`entry_idx < start_idx`) are excluded from OOS trade stats
+  (their mark-to-market OOS daily returns remain in the OOS daily return series).
+- Stitched adaptive walk-forward (`candidate_metrics`) vs. fixed modal parameter evaluation
+  (`modal_evaluation`): `modal_params` are selected strictly from the selection folds
+  (`0 .. selection_folds - 1`) and evaluated independently on the untouched final
+  chronological holdout fold so stitched fold-varying returns are never misrepresented as
+  fixed-parameter OOS evidence.
+- Statistical validation & proposal gate: Bailey-Lopez de Prado Deflated Sharpe Ratio
+  (daily sample `ddof=1` scale, empirical cross-sectional trial Sharpe dispersion floored
+  at `1/sqrt(T-1)`, conservative upper-bound trial count `M = grid_size`) and paired
+  moving-block bootstrap (`block_size=5`, `ddof=1`, one-sided H0: cand_SR <= base_SR).
+  Proposals require `oos_observations >= 30`, `bootstrap_p_value <= 0.05`, and
+  `deflated_sharpe_prob >= 0.95` (corresponding to one-sided alpha = 0.05) on BOTH the
+  stitched walk-forward OOS series and the untouched modal holdout (when present).
 """
 
 from __future__ import annotations
@@ -23,13 +42,27 @@ JSON_START_MARKER = "<<<GEM_COLAB_JSON_START>>>"
 JSON_END_MARKER = "<<<GEM_COLAB_JSON_END>>>"
 
 try:
-    from broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, EUR_OMXH_ROUND_TRIP_PCT
+    from broker_fees import (
+        DEFAULT_US_FRICTION_HURDLE_PCT,
+        EUR_OMXH_ROUND_TRIP_PCT,
+        round_trip_costs as _broker_round_trip_costs,
+    )
 except ImportError:
     try:
-        from python.broker_fees import DEFAULT_US_FRICTION_HURDLE_PCT, EUR_OMXH_ROUND_TRIP_PCT
+        from python.broker_fees import (
+            DEFAULT_US_FRICTION_HURDLE_PCT,
+            EUR_OMXH_ROUND_TRIP_PCT,
+            round_trip_costs as _broker_round_trip_costs,
+        )
     except ImportError:
         DEFAULT_US_FRICTION_HURDLE_PCT = 0.85
         EUR_OMXH_ROUND_TRIP_PCT = 0.25
+        _broker_round_trip_costs = None
+
+STAT_GATE_ALPHA = 0.05
+STAT_GATE_MIN_DSR_PROB = 1.0 - STAT_GATE_ALPHA  # 0.95 (consistent with one-sided alpha=0.05)
+STAT_GATE_MAX_BOOTSTRAP_P = STAT_GATE_ALPHA     # 0.05 (one-sided H0: candidate_SR <= baseline_SR)
+STAT_GATE_MIN_OOS_OBSERVATIONS = 30             # minimum daily OOS bars for Sharpe/block-bootstrap inference
 
 BASELINE_RULE_PARAMS: Dict[str, float] = {
     "trailing_stop_vwap_ext_pct": 2.0,
@@ -105,19 +138,66 @@ def _norm_ppf(p: float) -> float:
     return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
 
 
+def _default_us_friction_pct() -> float:
+    """Resolve the Owner's configured Nordea US round-trip percentage hurdle with safe fallback."""
+    if _broker_round_trip_costs is not None:
+        try:
+            rt = float(_broker_round_trip_costs().get("us_round_trip_pct"))
+            if math.isfinite(rt) and rt >= 0.0:
+                return round(rt, 4)
+        except Exception:
+            pass
+    return float(DEFAULT_US_FRICTION_HURDLE_PCT)
+
+
+def _adjusted_close_series(df: pd.DataFrame) -> pd.Series:
+    """Return a split/dividend-consistent close series.
+
+    Prefers `Adj Close` when present and positive; otherwise adjusts `Close` backwards by
+    cumulative `Stock Splits` when non-zero split ratios are present; otherwise returns `Close`.
+    """
+    if "Adj Close" in df.columns:
+        adj = pd.to_numeric(df["Adj Close"], errors="coerce").astype(float)
+        if adj.notna().sum() >= 25 and (adj.dropna() > 0).all():
+            return adj
+    close = pd.to_numeric(df["Close"], errors="coerce").astype(float)
+    if "Stock Splits" in df.columns:
+        splits = pd.to_numeric(df["Stock Splits"], errors="coerce").reindex(close.index).fillna(0.0).astype(float)
+        split_ratios = np.where((splits > 0.0) & np.isfinite(splits), splits, 1.0)
+        if np.any(split_ratios != 1.0):
+            # Cumulative future splits strictly after each bar t divide pre-split unadjusted closes.
+            rev_cum = np.cumprod(split_ratios[::-1])[::-1]
+            future_factor = np.ones_like(rev_cum)
+            future_factor[:-1] = rev_cum[1:]
+            return pd.Series(close.values / future_factor, index=close.index, dtype=float)
+    return close
+
+
 def compute_deflated_sharpe_and_bootstrap(
     baseline_daily: Sequence[float],
     candidate_daily: Sequence[float],
     *,
     n_trials_tested: int,
+    trial_daily_sharpes: Optional[Sequence[float]] = None,
     bootstrap_trials: Optional[int] = None,
     block_size: int = 5,
     prefer_gpu: bool = True,
     seed: int = 42,
 ) -> Dict[str, Any]:
     """
-    Computes Bailey-Lopez de Prado Deflated Sharpe Ratio (DSR) probability and
-    moving-block bootstrap p-value / 95% Sharpe CI (GPU-accelerated via PyTorch when available).
+    Computes Bailey-Lopez de Prado Deflated Sharpe Ratio (DSR) probability and paired
+    moving-block bootstrap p-value / 95% CIs (GPU-accelerated via PyTorch when available).
+
+    Assumptions & scale:
+    - Daily non-annualized sample Sharpe (`ddof=1`) is used inside DSR; annualized Sharpe
+      values in bootstrap CIs use `sqrt(252)` with `ddof=1`.
+    - `sr_std_trials` uses the empirical cross-sectional std of tested grid daily Sharpes
+      (`trial_daily_sharpes`, `ddof=1`) when >= 2 finite values are supplied, floored at
+      `1 / sqrt(T - 1)` so degenerate identical grids cannot yield `SR_0 = 0`.
+    - Because neighboring 3D grid combinations are correlated, `M = max(2, n_trials_tested)`
+      is a conservative upper bound on the effective number of independent trials (`M_eff <= M`).
+    - Moving-block bootstrap (`block_size=5` trading days) resamples paired `(baseline, candidate)`
+      blocks and computes the one-sided tail probability `P*(SR_cand* - SR_base* <= 0)`.
     """
     torch_mod, device_used = _detect_torch_device(prefer_gpu=prefer_gpu)
     is_cuda = device_used.startswith("cuda")
@@ -140,15 +220,29 @@ def compute_deflated_sharpe_and_bootstrap(
         return {
             "device_used": device_used,
             "grid_size": max(1, int(n_trials_tested)),
+            "oos_observations": n,
             "bootstrap_trials": eff_boot,
+            "block_size": int(block_size),
+            "sharpe_scale": "daily_sample_ddof1",
+            "trial_count_assumption": "conservative_grid_size_upper_bound",
             "deflated_sharpe_prob": 0.0,
             "bootstrap_p_value": 1.0,
             "bootstrap_sharpe_ci95": [0.0, 0.0],
+            "bootstrap_delta_sharpe_ci95": [0.0, 0.0],
         }
 
-    # 1. Bailey-Lopez de Prado Deflated Sharpe Ratio (daily Sharpe scale)
+    # 1. Bailey-Lopez de Prado Deflated Sharpe Ratio (daily sample ddof=1 scale)
     c_mean = float(np.mean(c_arr))
     c_std = float(np.std(c_arr, ddof=1))
+    null_sr_se = 1.0 / math.sqrt(max(1.0, n - 1.0))
+    emp_trial_std = 0.0
+    if trial_daily_sharpes is not None:
+        t_arr = np.asarray(trial_daily_sharpes, dtype=np.float64)
+        t_arr = t_arr[np.isfinite(t_arr)]
+        if len(t_arr) >= 2:
+            emp_trial_std = float(np.std(t_arr, ddof=1))
+    sr_std_trials = max(null_sr_se, emp_trial_std)
+
     if c_std <= 1e-10:
         dsr_prob = 0.0
     else:
@@ -158,8 +252,6 @@ def compute_deflated_sharpe_and_bootstrap(
         kurt = float(np.mean(z ** 4))
         m_trials = max(2, int(n_trials_tested))
         euler_gamma = 0.5772156649
-        # Expected maximum daily Sharpe under null across m_trials independent strategies
-        sr_std_trials = 1.0 / math.sqrt(max(1.0, n - 1.0))
         sr_zero = sr_std_trials * (
             (1.0 - euler_gamma) * _norm_ppf(1.0 - 1.0 / m_trials)
             + euler_gamma * _norm_ppf(1.0 - 1.0 / (m_trials * math.e))
@@ -184,8 +276,8 @@ def compute_deflated_sharpe_and_bootstrap(
         b_t = torch_mod.tensor(b_arr, dtype=torch_mod.float32, device=dev)
         c_samp = c_t[idx]
         b_samp = b_t[idx]
-        c_sr = (c_samp.mean(dim=1) / c_samp.std(dim=1).clamp(min=1e-8)) * math.sqrt(252.0)
-        b_sr = (b_samp.mean(dim=1) / b_samp.std(dim=1).clamp(min=1e-8)) * math.sqrt(252.0)
+        c_sr = (c_samp.mean(dim=1) / c_samp.std(dim=1, unbiased=True).clamp(min=1e-8)) * math.sqrt(252.0)
+        b_sr = (b_samp.mean(dim=1) / b_samp.std(dim=1, unbiased=True).clamp(min=1e-8)) * math.sqrt(252.0)
         c_sr_np = c_sr.cpu().numpy()
         diff_np = (c_sr - b_sr).cpu().numpy()
     else:
@@ -195,8 +287,8 @@ def compute_deflated_sharpe_and_bootstrap(
         idx = (starts[:, :, None] + offsets).reshape(eff_boot, -1)[:, :n]
         c_samp = c_arr[idx]
         b_samp = b_arr[idx]
-        c_std_b = np.maximum(np.std(c_samp, axis=1), 1e-8)
-        b_std_b = np.maximum(np.std(b_samp, axis=1), 1e-8)
+        c_std_b = np.maximum(np.std(c_samp, axis=1, ddof=1), 1e-8)
+        b_std_b = np.maximum(np.std(b_samp, axis=1, ddof=1), 1e-8)
         c_sr_np = (np.mean(c_samp, axis=1) / c_std_b) * math.sqrt(252.0)
         b_sr_np = (np.mean(b_samp, axis=1) / b_std_b) * math.sqrt(252.0)
         diff_np = c_sr_np - b_sr_np
@@ -204,15 +296,25 @@ def compute_deflated_sharpe_and_bootstrap(
     boot_p = float(np.mean(diff_np <= 0.0))
     ci_lo = float(np.quantile(c_sr_np, 0.025))
     ci_hi = float(np.quantile(c_sr_np, 0.975))
+    diff_lo = float(np.quantile(diff_np, 0.025))
+    diff_hi = float(np.quantile(diff_np, 0.975))
     return {
         "device_used": device_used,
         "grid_size": max(1, int(n_trials_tested)),
+        "oos_observations": n,
         "bootstrap_trials": eff_boot,
+        "block_size": blk,
+        "sharpe_scale": "daily_sample_ddof1",
+        "trial_count_assumption": "conservative_grid_size_upper_bound",
         "deflated_sharpe_prob": round(max(0.0, min(1.0, dsr_prob)), 4),
         "bootstrap_p_value": round(max(0.0, min(1.0, boot_p)), 4),
         "bootstrap_sharpe_ci95": [
             round(max(-10.0, min(20.0, ci_lo)), 4),
             round(max(-10.0, min(20.0, ci_hi)), 4),
+        ],
+        "bootstrap_delta_sharpe_ci95": [
+            round(max(-30.0, min(30.0, diff_lo)), 4),
+            round(max(-30.0, min(30.0, diff_hi)), 4),
         ],
     }
 
@@ -224,15 +326,16 @@ def _select_best_params_batched_torch(
     end_idx: int,
     grid: Sequence[Dict[str, float]],
     default_friction_pct: float,
-) -> Dict[str, float]:
+) -> Tuple[Dict[str, float], List[float]]:
     """
     GPU-vectorized in-sample parameter grid selection across `[G_combos, N_symbols]` tensors.
     Evaluates causal signal[t-1] * ret[t] with exact per-market friction strictly on `[25:end_idx]`.
+    Returns `(best_params, daily_trial_sharpes)`.
     """
     dev = torch_mod.device("cuda" if device_str.startswith("cuda") else "cpu")
     syms = [s for s, df in histories.items() if len(df) >= end_idx]
     if not syms or not grid:
-        return dict(BASELINE_RULE_PARAMS)
+        return dict(BASELINE_RULE_PARAMS), []
 
     n_sym = len(syms)
     n_grid = len(grid)
@@ -245,7 +348,7 @@ def _select_best_params_batched_torch(
 
     for i, sym in enumerate(syms):
         sub = histories[sym].iloc[:end_idx]
-        c = pd.to_numeric(sub["Close"], errors="coerce").ffill().fillna(0.0).astype(float)
+        c = _adjusted_close_series(sub).ffill().fillna(0.0).astype(float)
         v = pd.to_numeric(sub["Volume"], errors="coerce").reindex(c.index).fillna(0.0).astype(float)
         ema20 = c.ewm(span=20, adjust=False).mean()
         avg_v = v.rolling(20, min_periods=10).mean().replace(0.0, np.nan)
@@ -307,10 +410,10 @@ def _select_best_params_batched_torch(
         cur_sig = in_pos.to(torch_mod.float32)
 
     means = port_daily.mean(dim=1)
-    stds = port_daily.std(dim=1, unbiased=False)
-    sharpes = torch_mod.where(stds > 1e-8, (means / stds.clamp(min=1e-8)) * math.sqrt(252.0), torch_mod.zeros_like(means))
-    best_idx = int(torch_mod.argmax(sharpes).item())
-    return dict(grid[best_idx])
+    stds = port_daily.std(dim=1, unbiased=True)
+    daily_sharpes = torch_mod.where(stds > 1e-8, means / stds.clamp(min=1e-8), torch_mod.zeros_like(means))
+    best_idx = int(torch_mod.argmax(daily_sharpes).item())
+    return dict(grid[best_idx]), [float(x) for x in daily_sharpes.detach().cpu().numpy().tolist()]
 
 _PARAM_RULE_MAP: Dict[str, str] = {
     "trailing_stop_vwap_ext_pct": "ENH_104",
@@ -319,24 +422,122 @@ _PARAM_RULE_MAP: Dict[str, str] = {
 }
 
 
-def rule_deltas_improve_baseline(
+def evaluate_proposal_gate(
     baseline_metrics: Dict[str, Any],
     candidate_metrics: Dict[str, Any],
     stability_score: float,
+    statistical_validation: Optional[Dict[str, Any]] = None,
+    modal_evaluation: Optional[Dict[str, Any]] = None,
     *,
     max_dd_worsening_pct: float = 1.0,
     min_stability: float = 0.5,
-) -> bool:
-    """Only propose rule tweaks when OOS Sharpe improves, drawdown doesn't worsen materially, and stability >= 0.5."""
+    min_oos_observations: int = STAT_GATE_MIN_OOS_OBSERVATIONS,
+    min_dsr_prob: float = STAT_GATE_MIN_DSR_PROB,
+    max_bootstrap_p: float = STAT_GATE_MAX_BOOTSTRAP_P,
+) -> Dict[str, Any]:
+    """Fail-closed statistical and economic gate for walk-forward rule-delta proposals.
+
+    Proposals are eligible ONLY when:
+    1. Stitched OOS candidate Sharpe exceeds baseline Sharpe without worsening MaxDD > 1.0pp.
+    2. Fold stability >= 0.5.
+    3. Validated statistical evidence is present and passes `oos_observations >= 30`,
+       `bootstrap_p_value <= 0.05` (one-sided alpha=0.05), and `deflated_sharpe_prob >= 0.95`.
+    4. When `modal_evaluation` is supplied, the fixed `modal_params` evaluated independently on
+       the untouched chronological holdout ALSO passes Sharpe, MaxDD, and statistical gates.
+    """
+    reasons: List[str] = []
     b_sharpe = float((baseline_metrics or {}).get("sharpe_ratio") or 0.0)
     c_sharpe = float((candidate_metrics or {}).get("sharpe_ratio") or 0.0)
     b_dd = float((baseline_metrics or {}).get("max_drawdown_pct") or 0.0)
     c_dd = float((candidate_metrics or {}).get("max_drawdown_pct") or 0.0)
-    return (
-        c_sharpe > b_sharpe
-        and c_dd >= (b_dd - max_dd_worsening_pct)
-        and float(stability_score or 0.0) >= min_stability
+    stab = float(stability_score or 0.0)
+
+    if not (c_sharpe > b_sharpe):
+        reasons.append("stitched_oos_sharpe_not_improved")
+    if c_dd < (b_dd - max_dd_worsening_pct):
+        reasons.append("stitched_oos_drawdown_worsened")
+    if stab < min_stability:
+        reasons.append("stability_below_threshold")
+
+    def _check_stat_block(sv: Any, prefix: str) -> None:
+        if not isinstance(sv, dict):
+            reasons.append(f"{prefix}_missing_statistical_validation")
+            return
+        oos_obs = sv.get("oos_observations")
+        if oos_obs is not None:
+            try:
+                if int(oos_obs) < min_oos_observations:
+                    reasons.append(f"{prefix}_insufficient_oos_observations")
+            except (TypeError, ValueError):
+                reasons.append(f"{prefix}_invalid_oos_observations")
+        dsr = sv.get("deflated_sharpe_prob")
+        boot_p = sv.get("bootstrap_p_value")
+        try:
+            dsr_f = float(dsr)
+            boot_f = float(boot_p)
+            if not (math.isfinite(dsr_f) and math.isfinite(boot_f)):
+                raise ValueError("non-finite")
+        except (TypeError, ValueError):
+            reasons.append(f"{prefix}_invalid_statistical_validation")
+            return
+        if dsr_f < min_dsr_prob:
+            reasons.append(f"{prefix}_dsr_below_0.95")
+        if boot_f > max_bootstrap_p:
+            reasons.append(f"{prefix}_bootstrap_p_above_0.05")
+
+    _check_stat_block(statistical_validation, "stitched")
+
+    if modal_evaluation is not None:
+        if not isinstance(modal_evaluation, dict):
+            reasons.append("modal_evaluation_invalid")
+        else:
+            mb = modal_evaluation.get("baseline_metrics") or {}
+            mm = modal_evaluation.get("modal_metrics") or {}
+            mb_sr = float(mb.get("sharpe_ratio") or 0.0)
+            mm_sr = float(mm.get("sharpe_ratio") or 0.0)
+            mb_dd = float(mb.get("max_drawdown_pct") or 0.0)
+            mm_dd = float(mm.get("max_drawdown_pct") or 0.0)
+            if not (mm_sr > mb_sr):
+                reasons.append("modal_holdout_sharpe_not_improved")
+            if mm_dd < (mb_dd - max_dd_worsening_pct):
+                reasons.append("modal_holdout_drawdown_worsened")
+            _check_stat_block(modal_evaluation.get("statistical_validation"), "modal_holdout")
+
+    return {
+        "eligible": len(reasons) == 0,
+        "reasons": reasons,
+        "criteria": {
+            "alpha": STAT_GATE_ALPHA,
+            "min_dsr_prob": min_dsr_prob,
+            "max_bootstrap_p": max_bootstrap_p,
+            "min_oos_observations": min_oos_observations,
+            "min_stability": min_stability,
+            "max_dd_worsening_pct": max_dd_worsening_pct,
+        },
+    }
+
+
+def rule_deltas_improve_baseline(
+    baseline_metrics: Dict[str, Any],
+    candidate_metrics: Dict[str, Any],
+    stability_score: float,
+    statistical_validation: Optional[Dict[str, Any]] = None,
+    modal_evaluation: Optional[Dict[str, Any]] = None,
+    *,
+    max_dd_worsening_pct: float = 1.0,
+    min_stability: float = 0.5,
+) -> bool:
+    """Fail-closed proposal gate requiring economic improvement, stability, and statistical significance."""
+    gate = evaluate_proposal_gate(
+        baseline_metrics,
+        candidate_metrics,
+        stability_score,
+        statistical_validation=statistical_validation,
+        modal_evaluation=modal_evaluation,
+        max_dd_worsening_pct=max_dd_worsening_pct,
+        min_stability=min_stability,
     )
+    return bool(gate["eligible"])
 
 
 def _compute_rsi(close: pd.Series, window: int = 14) -> pd.Series:
@@ -353,7 +554,7 @@ def compute_signal_series(df: pd.DataFrame, params: Dict[str, float]) -> np.ndar
     Causal signal generator: position[t] uses strictly information up to bar t close
     (and is applied to bar t+1 close-to-close return to guarantee zero lookahead).
     """
-    close = pd.to_numeric(df["Close"], errors="coerce").astype(float)
+    close = _adjusted_close_series(df).astype(float)
     volume = pd.to_numeric(df["Volume"], errors="coerce").reindex(close.index).fillna(0.0).astype(float)
     n = len(close)
     if n < 25:
@@ -400,20 +601,21 @@ def compute_signal_series(df: pd.DataFrame, params: Dict[str, float]) -> np.ndar
     return sig
 
 
-def simulate_strategy_returns(
+def simulate_strategy_with_trades(
     df: pd.DataFrame,
     params: Dict[str, float],
     *,
     friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
-) -> Tuple[np.ndarray, List[float]]:
+) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
     """
     Simulate net daily returns with next-bar execution (`signal[t-1] * ret[t]`)
-    and half round-trip friction deducted on each entry/exit edge.
+    and half round-trip friction deducted on each entry/exit edge, returning
+    per-trade records with exact `entry_idx` and `exit_idx` bar indices.
     """
     if df is None or df.empty or "Close" not in df.columns or "Volume" not in df.columns:
         return np.zeros(0, dtype=float), []
 
-    close = pd.to_numeric(df["Close"], errors="coerce").dropna().astype(float)
+    close = _adjusted_close_series(df).dropna().astype(float)
     if len(close) < 25:
         return np.zeros(len(close), dtype=float), []
 
@@ -429,9 +631,10 @@ def simulate_strategy_returns(
 
     half_cost = max(0.0, float(friction_hurdle_pct)) / 200.0
     net_rets = np.zeros(len(close_arr), dtype=float)
-    trade_returns: List[float] = []
+    trade_records: List[Dict[str, Any]] = []
     cur_trade_eq = 1.0
     was_in = False
+    entry_idx = -1
 
     for t in range(1, len(close_arr)):
         prev_p = pos[t - 1]
@@ -444,25 +647,53 @@ def simulate_strategy_returns(
         if cur_p > 0.5 and not was_in:
             cur_trade_eq = 1.0 * (1.0 + step_r)
             was_in = True
+            entry_idx = t
         elif was_in and cur_p > 0.5:
             cur_trade_eq *= (1.0 + step_r)
         elif was_in and cur_p <= 0.5:
             cur_trade_eq *= (1.0 - cost)
-            trade_returns.append(cur_trade_eq - 1.0)
+            trade_records.append({
+                "entry_idx": entry_idx,
+                "exit_idx": t,
+                "closed": True,
+                "return": cur_trade_eq - 1.0,
+            })
             was_in = False
             cur_trade_eq = 1.0
+            entry_idx = -1
 
     if was_in:
-        trade_returns.append(cur_trade_eq - 1.0)
+        trade_records.append({
+            "entry_idx": entry_idx,
+            "exit_idx": len(close_arr) - 1,
+            "closed": False,
+            "return": cur_trade_eq - 1.0,
+        })
 
-    return net_rets, trade_returns
+    return net_rets, trade_records
+
+
+def simulate_strategy_returns(
+    df: pd.DataFrame,
+    params: Dict[str, float],
+    *,
+    friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
+) -> Tuple[np.ndarray, List[float]]:
+    """
+    Simulate net daily returns with next-bar execution (`signal[t-1] * ret[t]`)
+    and half round-trip friction deducted on each entry/exit edge.
+    """
+    net_rets, trade_records = simulate_strategy_with_trades(
+        df, params, friction_hurdle_pct=friction_hurdle_pct
+    )
+    return net_rets, [float(tr["return"]) for tr in trade_records]
 
 
 def compute_performance_metrics(
     daily_returns: Sequence[float],
     trade_returns: Sequence[float],
 ) -> Dict[str, float]:
-    """Compute bounded Schema v2.0 performance summary metrics."""
+    """Compute bounded Schema v2.0 performance summary metrics (sample std ddof=1 for Sharpe)."""
     arr = np.asarray(daily_returns, dtype=float)
     arr = arr[np.isfinite(arr)]
     if len(arr) < 5:
@@ -475,7 +706,7 @@ def compute_performance_metrics(
         }
 
     mean_r = float(np.mean(arr))
-    std_r = float(np.std(arr))
+    std_r = float(np.std(arr, ddof=1))
     sharpe = (mean_r / std_r) * math.sqrt(252.0) if std_r > 1e-8 else 0.0
 
     downside = arr[arr < 0.0]
@@ -496,7 +727,7 @@ def compute_performance_metrics(
         sum_loss = sum(losses)
         profit_factor = (sum_win / sum_loss) if sum_loss > 1e-8 else (10.0 if sum_win > 0 else 1.0)
     else:
-        hit_rate = 50.0 if mean_r > 0 else 0.0
+        hit_rate = 0.0
         profit_factor = 1.0
 
     return {
@@ -515,42 +746,60 @@ def _evaluate_params_across_slice(
     params: Dict[str, float],
     default_friction_pct: float,
 ) -> Tuple[List[float], List[float], Dict[str, float]]:
-    """Run causal simulation over [0:end_idx] then slice strictly [start_idx:end_idx] OOS returns."""
+    """Run causal simulation over [0:end_idx] for warm-up/state continuity, then attribute strictly OOS [start_idx:end_idx].
+
+    OOS trade attribution rule:
+    - Only trades whose entry execution falls strictly within `[start_idx, end_idx)` (`start_idx <= entry_idx < end_idx`)
+      are included in `oos_trades` (for OOS `hit_rate_pct` and `profit_factor`).
+    - Trades opened before `start_idx` (even if closed inside the OOS slice) were entered in-sample and carry
+      in-sample P&L; they are excluded from OOS trade stats while their OOS daily mark-to-market returns remain
+      accurately reflected in `oos_slice = rets[start_idx:end_idx]`.
+    """
     per_sym_rets: List[np.ndarray] = []
-    all_trades: List[float] = []
+    oos_trades: List[float] = []
     for sym, df in histories.items():
         if len(df) < end_idx:
             continue
         sub = df.iloc[:end_idx]
         friction = EUR_OMXH_ROUND_TRIP_PCT if sym.endswith(".HE") else default_friction_pct
-        rets, trades = simulate_strategy_returns(sub, params, friction_hurdle_pct=friction)
+        rets, trade_records = simulate_strategy_with_trades(sub, params, friction_hurdle_pct=friction)
         oos_slice = rets[start_idx:end_idx]
         if len(oos_slice) > 0:
             per_sym_rets.append(oos_slice)
-            # Filter trade attribution approximately via active test fraction when non-empty
-            all_trades.extend(trades)
+            for tr in trade_records:
+                if start_idx <= int(tr["entry_idx"]) < end_idx:
+                    oos_trades.append(float(tr["return"]))
 
     if not per_sym_rets:
         return [], [], compute_performance_metrics([], [])
     min_len = min(len(r) for r in per_sym_rets)
     port_daily = np.mean(np.vstack([r[-min_len:] for r in per_sym_rets]), axis=0)
-    return port_daily.tolist(), all_trades, compute_performance_metrics(port_daily, all_trades)
+    return port_daily.tolist(), oos_trades, compute_performance_metrics(port_daily, oos_trades)
 
 
 def run_walk_forward_sweep(
     price_histories: Dict[str, pd.DataFrame],
     *,
     folds: int = 6,
-    friction_hurdle_pct: float = DEFAULT_US_FRICTION_HURDLE_PCT,
+    friction_hurdle_pct: Optional[float] = None,
     param_grid: Optional[Sequence[Dict[str, float]]] = None,
     prefer_gpu: bool = True,
     gpu_grid: Optional[bool] = None,
     bootstrap_trials: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Execute rolling chronological walk-forward sweep returning Schema v2.0 `backtest_evidence`."""
+    """Execute rolling chronological walk-forward sweep returning Schema v2.0 `backtest_evidence`.
+
+    Chronological separation:
+    - Selection folds `0 .. selection_folds - 1` perform rolling train/test walk-forward selection,
+      producing stitched adaptive OOS returns (`candidate_metrics`) and selecting `modal_params`.
+    - When >= 2 total folds exist, the final untouched chronological fold (`[holdout_start:min_bars]`)
+      independently evaluates fixed `modal_params` vs `BASELINE_RULE_PARAMS` (`modal_evaluation`)
+      so stitched adaptive metrics are never misrepresented as fixed-parameter OOS evidence.
+    """
     torch_mod, device_used = _detect_torch_device(prefer_gpu=prefer_gpu)
     is_cuda = device_used.startswith("cuda")
     use_expanded_grid = bool(gpu_grid) if gpu_grid is not None else is_cuda
+    eff_friction = _default_us_friction_pct() if friction_hurdle_pct is None else float(friction_hurdle_pct)
 
     valid_hist: Dict[str, pd.DataFrame] = {}
     for raw_sym, df in (price_histories or {}).items():
@@ -560,6 +809,20 @@ def run_walk_forward_sweep(
 
     if not valid_hist:
         empty_metrics = compute_performance_metrics([], [])
+        empty_sv = {
+            "device_used": device_used,
+            "grid_size": len(param_grid or (GPU_EXPANDED_PARAM_GRID if use_expanded_grid else DEFAULT_PARAM_GRID)),
+            "oos_observations": 0,
+            "bootstrap_trials": int(bootstrap_trials or (DEFAULT_GPU_BOOTSTRAP_TRIALS if is_cuda else DEFAULT_CPU_BOOTSTRAP_TRIALS)),
+            "block_size": 5,
+            "sharpe_scale": "daily_sample_ddof1",
+            "trial_count_assumption": "conservative_grid_size_upper_bound",
+            "deflated_sharpe_prob": 0.0,
+            "bootstrap_p_value": 1.0,
+            "bootstrap_sharpe_ci95": [0.0, 0.0],
+            "bootstrap_delta_sharpe_ci95": [0.0, 0.0],
+        }
+        gate = evaluate_proposal_gate(empty_metrics, empty_metrics, 0.0, statistical_validation=empty_sv)
         return {
             "schema_version": "2.0",
             "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -568,18 +831,17 @@ def run_walk_forward_sweep(
             "protocol_06_read_only": True,
             "folds": 1,
             "universe_count": 1,
-            "friction_hurdle_pct": round(float(friction_hurdle_pct), 4),
+            "friction_hurdle_pct": round(eff_friction, 4),
             "baseline_metrics": empty_metrics,
             "candidate_metrics": empty_metrics,
             "stability_score": 0.0,
             "proposed_rule_deltas": [],
-            "statistical_validation": {
-                "device_used": device_used,
-                "grid_size": len(param_grid or (GPU_EXPANDED_PARAM_GRID if use_expanded_grid else DEFAULT_PARAM_GRID)),
-                "bootstrap_trials": int(bootstrap_trials or (DEFAULT_GPU_BOOTSTRAP_TRIALS if is_cuda else DEFAULT_CPU_BOOTSTRAP_TRIALS)),
-                "deflated_sharpe_prob": 0.0,
-                "bootstrap_p_value": 1.0,
-                "bootstrap_sharpe_ci95": [0.0, 0.0],
+            "statistical_validation": empty_sv,
+            "proposal_gate": gate,
+            "methodology": {
+                "candidate_evaluation_scope": "stitched_rolling_adaptive_oos",
+                "oos_trade_attribution_rule": "entry_idx_strictly_within_oos_slice",
+                "price_adjustment": "split_and_dividend_adjusted",
             },
         }
 
@@ -587,6 +849,9 @@ def run_walk_forward_sweep(
     eff_folds = max(2, min(int(folds or 6), max(2, (min_bars - 60) // 25)))
     train_init = max(60, min_bars // 2)
     fold_len = max(20, (min_bars - train_init) // eff_folds)
+
+    # Reserve the final chronological fold as an untouched holdout for fixed modal_params evaluation.
+    selection_folds = max(1, eff_folds - 1)
 
     default_grid = GPU_EXPANDED_PARAM_GRID if use_expanded_grid else DEFAULT_PARAM_GRID
     grid = list(param_grid or default_grid)
@@ -598,33 +863,42 @@ def run_walk_forward_sweep(
     candidate_oos_daily: List[float] = []
     candidate_trades: List[float] = []
     chosen_keys: List[Tuple[float, float, float]] = []
+    all_trial_daily_sharpes: List[float] = []
 
-    for f_idx in range(eff_folds):
+    last_selection_test_end = train_init
+    for f_idx in range(selection_folds):
         train_end = train_init + (f_idx * fold_len)
         test_end = min(min_bars, train_end + fold_len)
         if test_end - train_end < 10:
             break
+        last_selection_test_end = test_end
 
         # Baseline evaluation strictly on OOS test fold
-        b_daily, b_tr, _ = _evaluate_params_across_slice(valid_hist, train_end, test_end, BASELINE_RULE_PARAMS, friction_hurdle_pct)
+        b_daily, b_tr, _ = _evaluate_params_across_slice(valid_hist, train_end, test_end, BASELINE_RULE_PARAMS, eff_friction)
         baseline_oos_daily.extend(b_daily)
         baseline_trades.extend(b_tr)
 
         # In-sample parameter selection strictly up to `train_end` (never touches test fold)
         if torch_mod is not None and (is_cuda or len(grid) > 36):
-            best_params = _select_best_params_batched_torch(
-                torch_mod, device_used, valid_hist, train_end, grid, friction_hurdle_pct
+            best_params, fold_trial_sharpes = _select_best_params_batched_torch(
+                torch_mod, device_used, valid_hist, train_end, grid, eff_friction
             )
+            all_trial_daily_sharpes.extend(fold_trial_sharpes)
         else:
             best_params = dict(BASELINE_RULE_PARAMS)
             best_sharpe = -999.0
             for cand in grid:
-                _, _, tr_metrics = _evaluate_params_across_slice(valid_hist, 25, train_end, cand, friction_hurdle_pct)
+                tr_daily, _, tr_metrics = _evaluate_params_across_slice(valid_hist, 25, train_end, cand, eff_friction)
+                arr_tr = np.asarray(tr_daily, dtype=np.float64)
+                arr_tr = arr_tr[np.isfinite(arr_tr)]
+                if len(arr_tr) >= 5:
+                    s_tr = float(np.std(arr_tr, ddof=1))
+                    all_trial_daily_sharpes.append(float(np.mean(arr_tr)) / s_tr if s_tr > 1e-8 else 0.0)
                 if tr_metrics["sharpe_ratio"] > best_sharpe:
                     best_sharpe = tr_metrics["sharpe_ratio"]
                     best_params = dict(cand)
 
-        c_daily, c_tr, _ = _evaluate_params_across_slice(valid_hist, train_end, test_end, best_params, friction_hurdle_pct)
+        c_daily, c_tr, _ = _evaluate_params_across_slice(valid_hist, train_end, test_end, best_params, eff_friction)
         candidate_oos_daily.extend(c_daily)
         candidate_trades.extend(c_tr)
         chosen_keys.append((
@@ -639,6 +913,7 @@ def run_walk_forward_sweep(
         baseline_oos_daily,
         candidate_oos_daily,
         n_trials_tested=len(grid),
+        trial_daily_sharpes=all_trial_daily_sharpes,
         bootstrap_trials=bootstrap_trials,
         prefer_gpu=prefer_gpu,
     )
@@ -655,8 +930,46 @@ def run_walk_forward_sweep(
         stability_score = 0.0
         modal_params = dict(BASELINE_RULE_PARAMS)
 
+    # Independent untouched chronological holdout evaluation of fixed `modal_params`.
+    modal_evaluation: Optional[Dict[str, Any]] = None
+    holdout_start = last_selection_test_end
+    holdout_end = min_bars
+    if holdout_end - holdout_start >= 10:
+        hb_daily, hb_tr, hb_metrics = _evaluate_params_across_slice(
+            valid_hist, holdout_start, holdout_end, BASELINE_RULE_PARAMS, eff_friction
+        )
+        hm_daily, hm_tr, hm_metrics = _evaluate_params_across_slice(
+            valid_hist, holdout_start, holdout_end, modal_params, eff_friction
+        )
+        holdout_sv = compute_deflated_sharpe_and_bootstrap(
+            hb_daily,
+            hm_daily,
+            n_trials_tested=len(grid),
+            trial_daily_sharpes=all_trial_daily_sharpes,
+            bootstrap_trials=bootstrap_trials,
+            prefer_gpu=prefer_gpu,
+        )
+        modal_evaluation = {
+            "evaluation_scope": "untouched_final_holdout_oos",
+            "modal_params": dict(modal_params),
+            "holdout_bars": int(holdout_end - holdout_start),
+            "baseline_oos_trades": len(hb_tr),
+            "modal_oos_trades": len(hm_tr),
+            "baseline_metrics": hb_metrics,
+            "modal_metrics": hm_metrics,
+            "statistical_validation": holdout_sv,
+        }
+
+    proposal_gate = evaluate_proposal_gate(
+        baseline_metrics,
+        candidate_metrics,
+        stability_score,
+        statistical_validation=stat_val,
+        modal_evaluation=modal_evaluation,
+    )
+
     proposed_deltas: List[Dict[str, Any]] = []
-    if rule_deltas_improve_baseline(baseline_metrics, candidate_metrics, stability_score):
+    if proposal_gate["eligible"]:
         for param_name, rule_id in _PARAM_RULE_MAP.items():
             cur_v = BASELINE_RULE_PARAMS[param_name]
             prop_v = modal_params[param_name]
@@ -667,9 +980,10 @@ def run_walk_forward_sweep(
                     "current_value": cur_v,
                     "proposed_value": prop_v,
                     "rationale": (
-                        f"Selected across {eff_folds} OOS folds (grid={len(grid)}, stability {stability_score:.2f}, "
-                        f"DSR {stat_val['deflated_sharpe_prob']:.2f}, boot p={stat_val['bootstrap_p_value']:.2f}; "
-                        f"Sharpe {baseline_metrics['sharpe_ratio']:.2f} -> {candidate_metrics['sharpe_ratio']:.2f})."
+                        f"Cleared stitched OOS & untouched modal holdout gates ({len(chosen_keys)} selection folds, "
+                        f"grid={len(grid)}, stability {stability_score:.2f}, DSR {stat_val['deflated_sharpe_prob']:.2f}, "
+                        f"boot p={stat_val['bootstrap_p_value']:.2f}; Sharpe {baseline_metrics['sharpe_ratio']:.2f} -> "
+                        f"{candidate_metrics['sharpe_ratio']:.2f})."
                     )[:300],
                 })
 
@@ -679,17 +993,28 @@ def run_walk_forward_sweep(
         "source": "google_colab_mcp",
         "notes": (
             f"Read-only Protocol 06 walk-forward evidence across {len(valid_hist)} ticker(s), "
-            f"{max(1, len(chosen_keys))} chronological OOS fold(s), {len(grid)} grid combos ({device_used})."
+            f"{max(1, len(chosen_keys))} chronological selection fold(s) + untouched modal holdout, "
+            f"{len(grid)} grid combos ({device_used})."
         ),
         "protocol_06_read_only": True,
-        "folds": max(1, min(100, len(chosen_keys) or 1)),
+        "folds": max(1, min(100, len(chosen_keys) + (1 if modal_evaluation is not None else 0))),
         "universe_count": max(1, min(2000, len(valid_hist))),
-        "friction_hurdle_pct": round(max(0.0, min(10.0, float(friction_hurdle_pct))), 4),
+        "friction_hurdle_pct": round(max(0.0, min(10.0, eff_friction)), 4),
         "baseline_metrics": baseline_metrics,
         "candidate_metrics": candidate_metrics,
         "stability_score": stability_score,
         "proposed_rule_deltas": proposed_deltas[:25],
         "statistical_validation": stat_val,
+        "modal_evaluation": modal_evaluation,
+        "proposal_gate": proposal_gate,
+        "methodology": {
+            "candidate_evaluation_scope": "stitched_rolling_adaptive_oos",
+            "modal_evaluation_scope": "untouched_final_holdout_oos" if modal_evaluation is not None else "unavailable",
+            "oos_trade_attribution_rule": "entry_idx_strictly_within_oos_slice",
+            "baseline_oos_trades": len(baseline_trades),
+            "candidate_oos_trades": len(candidate_trades),
+            "price_adjustment": "split_and_dividend_adjusted",
+        },
     }
 
 
@@ -708,7 +1033,7 @@ def _yfinance_walk_forward_fetcher(symbols: Sequence[str], lookback_years: int =
                 group_by="ticker",
                 progress=False,
                 threads=True,
-                auto_adjust=False,
+                auto_adjust=True,
             )
         except Exception:
             continue
@@ -754,7 +1079,7 @@ def run_walk_forward_job(
     return run_walk_forward_sweep(
         histories,
         folds=6,
-        friction_hurdle_pct=DEFAULT_US_FRICTION_HURDLE_PCT,
+        friction_hurdle_pct=_default_us_friction_pct(),
         gpu_grid=bool(gpu_grid_opt) if gpu_grid_opt is not None else None,
         bootstrap_trials=int(boot_opt) if boot_opt is not None else None,
     )
