@@ -56,6 +56,7 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "directional_excursion_policy": "defensive_actions_invert_mfe_mae_so_upside_is_adverse",
     "recommendation_scoring_scope": "all_valid_non_alert_council_recommendations_regardless_of_sa",
     "agreement_score_interpretation": "consensus_strength_not_probability_of_success",
+    "uncertainty_methodology": "disjoint_market_window_cluster_kish_effective_n_t_wilson_95_requires_ge_2_clusters",
 }
 MARKET_EVIDENCE_SCHEMA_VERSION = "1.0"
 MAX_MARKET_EVIDENCE_BYTES = 4096
@@ -1192,16 +1193,57 @@ def _is_price_basis_mismatch(df: Any, anchor_pos: int, normalized_entry_price: f
     )
 
 
-def _wilson_ci95_pct(hits: int, n: int) -> Optional[List[float]]:
-    """Wilson score 95% binomial confidence interval in percentage points."""
-    if n <= 0:
+_T_CRIT_975_TABLE: Dict[int, float] = {
+    1: 12.706205, 2: 4.302653, 3: 3.182446, 4: 2.776445, 5: 2.570582,
+    6: 2.446912, 7: 2.364624, 8: 2.306004, 9: 2.262157, 10: 2.228139,
+    11: 2.200985, 12: 2.178813, 13: 2.160369, 14: 2.144787, 15: 2.131450,
+    16: 2.119905, 17: 2.109816, 18: 2.100922, 19: 2.093024, 20: 2.085963,
+    21: 2.079614, 22: 2.073873, 23: 2.068658, 24: 2.063899, 25: 2.059539,
+    26: 2.055529, 27: 2.051831, 28: 2.048407, 29: 2.045230, 30: 2.042272,
+}
+
+
+def _t_crit_975(df: int) -> Optional[float]:
+    """Two-sided 95% Student-t critical value t_{0.975, df} (exact table <=30, Cornish-Fisher >30)."""
+    if df < 1:
         return None
-    p = hits / n
+    if df in _T_CRIT_975_TABLE:
+        return _T_CRIT_975_TABLE[df]
     z = _WILSON_Z_95
-    z2 = z * z
-    denom = 1.0 + z2 / n
-    center = (p + z2 / (2.0 * n)) / denom
-    half = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom
+    z3 = z ** 3
+    z5 = z3 * z * z
+    z7 = z5 * z * z
+    return (
+        z
+        + (z3 + z) / (4.0 * df)
+        + (5.0 * z5 + 16.0 * z3 + 3.0 * z) / (96.0 * (df ** 2))
+        + (3.0 * z7 + 19.0 * z5 + 17.0 * z3 - 15.0 * z) / (384.0 * (df ** 3))
+    )
+
+
+def _cluster_wilson_ci95_pct(
+    p_hat: float,
+    effective_n: float,
+    cluster_count: int,
+) -> Optional[List[float]]:
+    """Dependence-aware 95% Wilson score interval using conservative Kish cluster effective N and t_{0.975, G-1}.
+
+    Requires at least 2 strictly non-overlapping market-window clusters (df = G - 1 >= 1).
+    Under arbitrary within-cluster correlation (including rho = 1 across tickers sharing an
+    overlapping 5-session market window), Var(p_hat) <= p(1-p) / n_eff_Kish where
+    n_eff_Kish = n^2 / sum(m_g^2) <= G. Using t_{0.975, G-1} reflects finite cluster degrees of
+    freedom without collapsing at boundary hit rates (0% or 100%).
+    """
+    if cluster_count < 2 or effective_n <= 0.0 or not math.isfinite(p_hat) or not math.isfinite(effective_n):
+        return None
+    t_crit = _t_crit_975(cluster_count - 1)
+    if t_crit is None:
+        return None
+    p = max(0.0, min(1.0, float(p_hat)))
+    t2 = t_crit * t_crit
+    denom = 1.0 + (t2 / effective_n)
+    center = (p + t2 / (2.0 * effective_n)) / denom
+    half = (t_crit * math.sqrt((p * (1.0 - p) + t2 / (4.0 * effective_n)) / effective_n)) / denom
     return [round(max(0.0, (center - half) * 100.0), 1), round(min(100.0, (center + half) * 100.0), 1)]
 
 
@@ -1219,47 +1261,136 @@ def _percentile(sorted_vals: List[float], q: float) -> Optional[float]:
     return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 2)
 
 
+def _max_non_overlapping_interval_count(intervals: List[Tuple[str, str]]) -> int:
+    """Order-independent maximum cardinality of mutually disjoint closed intervals (earliest-finish greedy)."""
+    if not intervals:
+        return 0
+    ordered = sorted(intervals, key=lambda w: (w[1], w[0]))
+    count = 0
+    last_end = ""
+    for s_date, e_date in ordered:
+        if not last_end or s_date > last_end:
+            count += 1
+            last_end = e_date
+    return count
+
+
+def _disjoint_market_window_cluster_sizes(intervals: List[Tuple[str, str]]) -> List[int]:
+    """Partition closed `[start_date, end_date]` windows into strictly non-overlapping connected components.
+
+    Two observations fall in the same cluster if their 5-session market evaluation windows intersect
+    (directly or transitively), regardless of ticker. Sorting by `(start_date, end_date)` yields a
+    canonical, order-independent partition with zero shared market sessions between distinct clusters.
+    """
+    if not intervals:
+        return []
+    ordered = sorted(intervals, key=lambda w: (w[0], w[1]))
+    sizes: List[int] = []
+    cur_end = ordered[0][1]
+    cur_size = 1
+    for s_date, e_date in ordered[1:]:
+        if s_date <= cur_end:
+            cur_size += 1
+            if e_date > cur_end:
+                cur_end = e_date
+        else:
+            sizes.append(cur_size)
+            cur_end = e_date
+            cur_size = 1
+    sizes.append(cur_size)
+    return sizes
+
+
 def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Quantify observation overlap across 5-session same-ticker windows and shared dates."""
+    """Quantify cross-ticker and same-ticker market-window overlap and dependence-aware uncertainty.
+
+    - Partitions all evaluated recommendations across all tickers into strictly non-overlapping
+      market-window clusters (`overlapping_window_clusters = G`).
+    - Computes the conservative Kish unequal-cluster effective sample size
+      `effective_independent_count = n^2 / sum(m_g^2) <= G`, assuming up to 100% correlation
+      within overlapping market windows and independence only across disjoint clusters.
+    - Reports a cluster-adjusted Student-t Wilson 95% CI only when `G >= 2` (df = G - 1 >= 1);
+      otherwise marks `hit_rate_ci95_pct` as `None` with an explicit unavailability reason.
+    - Strictly deterministic and independent of input row order.
+    """
     n = len(evaluated)
     if n == 0:
         return {
             "evaluated_count": 0,
-            "effective_independent_count": 0,
-            "overlapping_same_ticker_count": 0,
+            "distinct_decision_dates": 0,
             "distinct_session_dates": 0,
+            "overlapping_window_clusters": 0,
+            "max_non_overlapping_windows": 0,
+            "overlapping_window_count": 0,
+            "overlapping_same_ticker_count": 0,
+            "overlapping_cross_ticker_count": 0,
+            "effective_independent_count": 0,
+            "ci_method": "unavailable",
             "hit_rate_ci95_pct": None,
             "hit_rate_ci95_spans_50": None,
+            "hit_rate_ci95_unavailable_reason": "no_evaluated_observations",
             "small_sample_warning": True,
         }
+
+    all_intervals: List[Tuple[str, str]] = []
     by_ticker: Dict[str, List[Tuple[str, str]]] = {}
-    distinct_dates: set = set()
+    distinct_decision_dates: set = set()
+    distinct_session_dates: set = set()
+    hits = 0
+
     for e in evaluated:
-        tk = str(e.get("ticker") or "")
-        s_date = str(e.get("benchmark_start_date") or e.get("date") or "")
-        e_date = str(e.get("benchmark_end_date") or s_date)
+        tk = str(e.get("ticker") or "").strip().upper()
+        d_date = str(e.get("date") or "").strip()
+        s_date = str(e.get("benchmark_start_date") or d_date).strip()
+        e_date = str(e.get("benchmark_end_date") or s_date).strip()
+        if s_date and e_date and e_date < s_date:
+            s_date, e_date = e_date, s_date
+        if d_date:
+            distinct_decision_dates.add(d_date)
         if s_date:
-            distinct_dates.add(s_date)
-        by_ticker.setdefault(tk, []).append((s_date, e_date))
-    non_overlapping = 0
-    for windows in by_ticker.values():
-        windows.sort(key=lambda w: (w[0], w[1]))
-        last_end = ""
-        for s_date, e_date in windows:
-            if not last_end or s_date > last_end:
-                non_overlapping += 1
-                last_end = e_date
-    hits = sum(1 for e in evaluated if e.get("hit"))
-    ci95 = _wilson_ci95_pct(hits, n)
-    spans_50 = bool(ci95[0] <= 50.0 <= ci95[1]) if ci95 is not None else None
+            distinct_session_dates.add(s_date)
+        interval = (s_date, e_date)
+        all_intervals.append(interval)
+        by_ticker.setdefault(tk, []).append(interval)
+        if e.get("hit"):
+            hits += 1
+
+    cluster_sizes = _disjoint_market_window_cluster_sizes(all_intervals)
+    cluster_count = len(cluster_sizes)
+    max_non_overlap = _max_non_overlapping_interval_count(all_intervals)
+    same_ticker_non_overlap = sum(_max_non_overlapping_interval_count(ws) for ws in by_ticker.values())
+
+    sum_sq = sum(m * m for m in cluster_sizes)
+    kish_effective_n = (float(n * n) / float(sum_sq)) if sum_sq > 0 else 0.0
+    eff_rounded = round(kish_effective_n, 2)
+    effective_n_out: Any = int(round(eff_rounded)) if abs(eff_rounded - round(eff_rounded)) < 1e-9 else eff_rounded
+
+    if cluster_count >= 2:
+        ci95 = _cluster_wilson_ci95_pct(hits / n, kish_effective_n, cluster_count)
+        spans_50: Optional[bool] = bool(ci95[0] <= 50.0 <= ci95[1]) if ci95 is not None else None
+        ci_method = "cluster_kish_wilson_t_95" if ci95 is not None else "unavailable"
+        unavailable_reason: Optional[str] = None if ci95 is not None else "unable_to_compute_cluster_ci"
+    else:
+        ci95 = None
+        spans_50 = None
+        ci_method = "unavailable"
+        unavailable_reason = "fewer_than_2_non_overlapping_market_window_clusters"
+
     return {
         "evaluated_count": n,
-        "effective_independent_count": non_overlapping,
-        "overlapping_same_ticker_count": max(0, n - non_overlapping),
-        "distinct_session_dates": len(distinct_dates),
+        "distinct_decision_dates": len(distinct_decision_dates),
+        "distinct_session_dates": len(distinct_session_dates),
+        "overlapping_window_clusters": cluster_count,
+        "max_non_overlapping_windows": max_non_overlap,
+        "overlapping_window_count": max(0, n - cluster_count),
+        "overlapping_same_ticker_count": max(0, n - same_ticker_non_overlap),
+        "overlapping_cross_ticker_count": max(0, same_ticker_non_overlap - cluster_count),
+        "effective_independent_count": effective_n_out,
+        "ci_method": ci_method,
         "hit_rate_ci95_pct": ci95,
         "hit_rate_ci95_spans_50": spans_50,
-        "small_sample_warning": bool(spans_50) or non_overlapping < 20,
+        "hit_rate_ci95_unavailable_reason": unavailable_reason,
+        "small_sample_warning": (ci95 is None) or bool(spans_50) or (kish_effective_n < 20.0),
     }
 
 
@@ -1703,7 +1834,7 @@ def backtest_decision_log(
     by_action: Dict[str, Dict[str, Any]] = {}
     by_regime: Dict[str, Dict[str, Any]] = {}
     sa_buckets: Dict[str, Dict[str, Any]] = {
-        b: {"count": 0, "hits": 0, "sum_dir_vs_spy_pct": 0.0, "sum_net_dir_pct": 0.0}
+        b: {"count": 0, "hits": 0, "sum_dir_vs_spy_pct": 0.0, "sum_net_dir_pct": 0.0, "entries": []}
         for b in ("<0.60", "0.60-0.79", ">=0.80")
     }
     evaluated_with_valid_sa = 0
@@ -1833,9 +1964,11 @@ def backtest_decision_log(
                 "sum_mae_pct": 0.0,
                 "sum_dir_mfe_pct": 0.0,
                 "sum_dir_mae_pct": 0.0,
+                "entries": [],
             },
         )
         bucket["count"] += 1
+        bucket["entries"].append(row_res)
         if metrics["hit"]:
             bucket["hits"] += 1
         bucket["sum_5d_pct"] += metrics["ret_5d_pct"]
@@ -1849,9 +1982,10 @@ def backtest_decision_log(
 
         rb = by_regime.setdefault(
             regime,
-            {"count": 0, "hits": 0, "sum_gross_dir_5d_pct": 0.0, "sum_net_5d_pct": 0.0, "sum_dir_vs_spy_pct": 0.0},
+            {"count": 0, "hits": 0, "sum_gross_dir_5d_pct": 0.0, "sum_net_5d_pct": 0.0, "sum_dir_vs_spy_pct": 0.0, "entries": []},
         )
         rb["count"] += 1
+        rb["entries"].append(row_res)
         if metrics["hit"]:
             rb["hits"] += 1
         rb["sum_gross_dir_5d_pct"] += metrics["gross_directional_ret_5d_pct"]
@@ -1862,6 +1996,7 @@ def backtest_decision_log(
         if sa_key is not None:
             sb = sa_buckets[sa_key]
             sb["count"] += 1
+            sb["entries"].append(row_res)
             if metrics["hit"]:
                 sb["hits"] += 1
             sb["sum_dir_vs_spy_pct"] += metrics["directional_vs_spy_5d_pct"]
@@ -1869,12 +2004,23 @@ def backtest_decision_log(
 
     evaluated.reverse()  # back to oldest first
     n = len(evaluated)
+
+    def _subgroup_uncertainty(entries_sub: List[Dict[str, Any]]) -> Dict[str, Any]:
+        st = _effective_independent_stats(entries_sub)
+        return {
+            "effective_independent_count": st["effective_independent_count"],
+            "overlapping_window_clusters": st["overlapping_window_clusters"],
+            "hit_rate_ci95_pct": st["hit_rate_ci95_pct"],
+            "hit_rate_ci95_spans_50": st["hit_rate_ci95_spans_50"],
+            "hit_rate_ci95_unavailable_reason": st["hit_rate_ci95_unavailable_reason"],
+        }
+
     by_action_summary = {
         act: {
             "direction": b["direction"],
             "count": b["count"],
             "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
-            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+            **_subgroup_uncertainty(b["entries"]),
             "avg_ret_5d_pct": round(b["sum_5d_pct"] / b["count"], 2),
             "avg_gross_directional_ret_5d_pct": round(b["sum_gross_dir_5d_pct"] / b["count"], 2),
             "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
@@ -1890,7 +2036,7 @@ def backtest_decision_log(
         reg: {
             "count": b["count"],
             "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1),
-            "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+            **_subgroup_uncertainty(b["entries"]),
             "avg_gross_directional_ret_5d_pct": round(b["sum_gross_dir_5d_pct"] / b["count"], 2),
             "avg_net_directional_ret_5d_pct": round(b["sum_net_5d_pct"] / b["count"], 2),
             "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2),
@@ -1911,7 +2057,7 @@ def backtest_decision_log(
             bk: {
                 "count": b["count"],
                 "hit_rate_pct": round((b["hits"] / b["count"]) * 100.0, 1) if b["count"] else None,
-                "hit_rate_ci95_pct": _wilson_ci95_pct(b["hits"], b["count"]),
+                **_subgroup_uncertainty(b["entries"]),
                 "avg_directional_vs_spy_5d_pct": round(b["sum_dir_vs_spy_pct"] / b["count"], 2) if b["count"] else None,
                 "avg_net_directional_ret_5d_pct": round(b["sum_net_dir_pct"] / b["count"], 2) if b["count"] else None,
             }

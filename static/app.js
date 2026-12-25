@@ -4698,11 +4698,14 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             : 'No logged recommendations';
         metaParts.push(scopeLabel);
         metaParts.push(`Pending ${pendCnt} · Excl ${exclCnt}${unexamCnt ? ` · Unexam ${unexamCnt}` : ''}`);
+        const neff = stats.effective_independent_count != null ? ` · Neff=${Number(stats.effective_independent_count)}` : '';
+        const clustersTxt = stats.overlapping_window_clusters != null ? ` (${Number(stats.overlapping_window_clusters)} non-overlapping cluster${Number(stats.overlapping_window_clusters) === 1 ? '' : 's'})` : '';
         if (Array.isArray(stats.hit_rate_ci95_pct) && stats.hit_rate_ci95_pct.length === 2) {
-            const ciTxt = `95% CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%`;
+            const ciTxt = `Cluster 95% CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%`;
             const qual = stats.hit_rate_ci95_spans_50 ? ' (spans 50%, small-sample)' : '';
-            const neff = stats.effective_independent_count != null ? ` · Neff=${Number(stats.effective_independent_count)}` : '';
-            metaParts.push(`${ciTxt}${qual}${neff}`);
+            metaParts.push(`${ciTxt}${qual}${neff}${clustersTxt}`);
+        } else if (evalCnt > 0) {
+            metaParts.push(`95% CI unavailable (insufficient non-overlapping market windows)${neff}${clustersTxt}`);
         }
 
         const coverageParts = [];

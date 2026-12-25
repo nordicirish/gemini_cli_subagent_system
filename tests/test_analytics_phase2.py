@@ -1199,10 +1199,19 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         stats = res["statistical_summary"]
         self.assertEqual(stats["evaluated_count"], 3)
         self.assertEqual(stats["effective_independent_count"], 1)
+        self.assertEqual(stats["overlapping_window_clusters"], 1)
         self.assertEqual(stats["overlapping_same_ticker_count"], 2)
         self.assertEqual(stats["distinct_session_dates"], 3)
-        self.assertEqual(len(stats["hit_rate_ci95_pct"]), 2)
-        self.assertTrue(stats["hit_rate_ci95_spans_50"])  # n=3 (100% hit) Wilson 95% CI spans [43.9%, 100.0%]
+        self.assertEqual(stats["distinct_decision_dates"], 3)
+        # Only 1 non-overlapping market-window cluster exists -> dependence-aware 95% CI is unavailable.
+        self.assertIsNone(stats["hit_rate_ci95_pct"])
+        self.assertIsNone(stats["hit_rate_ci95_spans_50"])
+        self.assertEqual(stats["ci_method"], "unavailable")
+        self.assertEqual(
+            stats["hit_rate_ci95_unavailable_reason"],
+            "fewer_than_2_non_overlapping_market_window_clusters",
+        )
+        self.assertTrue(stats["small_sample_warning"])
         self.assertIn("BULL_QUIET", res["by_regime"])
         self.assertEqual(res["by_regime"]["BULL_QUIET"]["count"], 2)
         self.assertIn("UNKNOWN", res["by_regime"])
@@ -1735,6 +1744,161 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         # 7. Depth bound (> 6) preserved: nested S_A beyond depth 6 is ignored
         deep = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"agreement_score_sa": 0.88}}}}}}}}
         self.assertEqual(extract_agreement_score_with_status(json.dumps(deep), ""), (None, "MISSING"))
+
+    def test_dependence_aware_independence_clustering_and_ci_across_tickers_and_orderings(self):
+        """Overlapping 5-session windows across different tickers or shared dates must collapse into
+        disjoint market-window clusters, produce order-independent stats, refuse to manufacture CIs
+        from <2 non-overlapping clusters, and avoid naive full-row-count Wilson overprecision."""
+        from decision_backtester import _effective_independent_stats
+
+        # 30 business days of deterministic bars (2026-10-01 .. 2026-11-11)
+        idx = pd.bdate_range("2026-10-01", periods=30, tz="America/New_York")
+        win_df = pd.DataFrame({"Close": [10.0 + i * 0.25 for i in range(30)]}, index=idx)
+        lose_df = pd.DataFrame({"Close": [20.0 - i * 0.25 for i in range(30)]}, index=idx)
+        flat_spy = pd.DataFrame({"Close": [100.0] * 30}, index=idx)
+
+        def _provider_map(winners=(), losers=()):
+            m = {"SPY": flat_spy}
+            for s in winners:
+                m[s] = win_df
+            for s in losers:
+                m[s] = lose_df
+            return m.get
+
+        # 1. Multiple tickers on the SAME decision date & identical forward window -> 1 cluster, CI unavailable!
+        same_day_syms = [f"TK{i}" for i in range(10)]
+        same_day_log = [
+            {"session_id": f"sd-{i}", "ticker": sym, "action": "BUY", "date": "2026-10-01"}
+            for i, sym in enumerate(same_day_syms)
+        ]
+        res_same_day = backtest_decision_log(same_day_log, history_provider=_provider_map(winners=same_day_syms))
+        st_sd = res_same_day["statistical_summary"]
+        self.assertEqual(res_same_day["hit_rate_pct"], 100.0)
+        self.assertEqual(st_sd["evaluated_count"], 10)
+        self.assertEqual(st_sd["distinct_decision_dates"], 1)
+        self.assertEqual(st_sd["overlapping_window_clusters"], 1)
+        self.assertEqual(st_sd["max_non_overlapping_windows"], 1)
+        self.assertEqual(st_sd["overlapping_same_ticker_count"], 0)
+        self.assertEqual(st_sd["overlapping_cross_ticker_count"], 9)
+        self.assertEqual(st_sd["effective_independent_count"], 1)
+        self.assertEqual(st_sd["ci_method"], "unavailable")
+        self.assertIsNone(st_sd["hit_rate_ci95_pct"])
+        self.assertIsNone(st_sd["hit_rate_ci95_spans_50"])
+        self.assertEqual(st_sd["hit_rate_ci95_unavailable_reason"], "fewer_than_2_non_overlapping_market_window_clusters")
+        self.assertTrue(st_sd["small_sample_warning"])
+        # Action & regime subgroups must also NOT manufacture a naive full-row Wilson CI from 1 cluster.
+        self.assertIsNone(res_same_day["by_action"]["BUY"]["hit_rate_ci95_pct"])
+        self.assertEqual(res_same_day["by_action"]["BUY"]["overlapping_window_clusters"], 1)
+
+        # 2. Different tickers with overlapping 5-session windows (Oct 1..8 and Oct 5..12) -> 1 cluster!
+        cross_overlap_log = [
+            {"session_id": "co-1", "ticker": "AAA", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "co-2", "ticker": "BBB", "action": "BUY", "date": "2026-10-05"},
+        ]
+        res_co = backtest_decision_log(cross_overlap_log, history_provider=_provider_map(winners=("AAA", "BBB")))
+        st_co = res_co["statistical_summary"]
+        self.assertEqual(st_co["evaluated_count"], 2)
+        self.assertEqual(st_co["distinct_decision_dates"], 2)
+        self.assertEqual(st_co["overlapping_window_clusters"], 1)
+        self.assertEqual(st_co["overlapping_cross_ticker_count"], 1)
+        self.assertEqual(st_co["effective_independent_count"], 1)
+        self.assertIsNone(st_co["hit_rate_ci95_pct"])
+        self.assertTrue(st_co["small_sample_warning"])
+
+        # 3. Strictly non-overlapping 5-session windows across tickers (Oct 1..8, Oct 9..16, Oct 19..26) -> 3 clusters!
+        disjoint_log = [
+            {"session_id": "nj-1", "ticker": "AAA", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "nj-2", "ticker": "BBB", "action": "BUY", "date": "2026-10-09"},
+            {"session_id": "nj-3", "ticker": "CCC", "action": "BUY", "date": "2026-10-19"},
+        ]
+        res_nj = backtest_decision_log(disjoint_log, history_provider=_provider_map(winners=("AAA", "BBB"), losers=("CCC",)))
+        st_nj = res_nj["statistical_summary"]
+        self.assertEqual(st_nj["evaluated_count"], 3)
+        self.assertEqual(st_nj["distinct_decision_dates"], 3)
+        self.assertEqual(st_nj["overlapping_window_clusters"], 3)
+        self.assertEqual(st_nj["max_non_overlapping_windows"], 3)
+        self.assertEqual(st_nj["overlapping_window_count"], 0)
+        self.assertEqual(st_nj["overlapping_same_ticker_count"], 0)
+        self.assertEqual(st_nj["overlapping_cross_ticker_count"], 0)
+        self.assertEqual(st_nj["effective_independent_count"], 3)
+        self.assertEqual(st_nj["ci_method"], "cluster_kish_wilson_t_95")
+        self.assertIsNotNone(st_nj["hit_rate_ci95_pct"])
+        self.assertIsNone(st_nj["hit_rate_ci95_unavailable_reason"])
+        self.assertTrue(st_nj["hit_rate_ci95_spans_50"])
+        self.assertTrue(st_nj["small_sample_warning"])
+
+        # 4. Mixed unequal cluster population (4 on Oct 1 + 2 overlapping Oct 9/12 + 1 disjoint Oct 22)
+        #    cluster sizes [4, 2, 1] -> Kish Neff = 7^2 / (16 + 4 + 1) = 49 / 21 = 2.33
+        mixed_log = [
+            {"session_id": "m1", "ticker": "AAA", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "m2", "ticker": "BBB", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "m3", "ticker": "CCC", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "m4", "ticker": "DDD", "action": "BUY", "date": "2026-10-01"},
+            {"session_id": "m5", "ticker": "AAA", "action": "BUY", "date": "2026-10-09"},
+            {"session_id": "m6", "ticker": "EEE", "action": "BUY", "date": "2026-10-12"},
+            {"session_id": "m7", "ticker": "FFF", "action": "BUY", "date": "2026-10-22"},
+        ]
+        mixed_prov = _provider_map(winners=("AAA", "BBB", "CCC", "DDD", "EEE"), losers=("FFF",))
+        res_mixed = backtest_decision_log(mixed_log, history_provider=mixed_prov)
+        res_mixed_rev = backtest_decision_log(list(reversed(mixed_log)), history_provider=mixed_prov)
+        st_m = res_mixed["statistical_summary"]
+        self.assertEqual(st_m["evaluated_count"], 7)
+        self.assertEqual(st_m["distinct_decision_dates"], 4)
+        self.assertEqual(st_m["overlapping_window_clusters"], 3)
+        self.assertAlmostEqual(st_m["effective_independent_count"], 2.33, places=2)
+        # Reversed input ordering produces bit-for-bit identical statistical_summary (also tested directly on _effective_independent_stats)
+        self.assertEqual(st_m, res_mixed_rev["statistical_summary"])
+        self.assertEqual(
+            _effective_independent_stats(res_mixed["entries"]),
+            _effective_independent_stats(list(reversed(res_mixed["entries"]))),
+        )
+
+        # 5. Small samples (empty and single observation) cannot justify a dependence-aware CI
+        st_empty = _effective_independent_stats([])
+        self.assertIsNone(st_empty["hit_rate_ci95_pct"])
+        self.assertEqual(st_empty["hit_rate_ci95_unavailable_reason"], "no_evaluated_observations")
+        self.assertTrue(st_empty["small_sample_warning"])
+        st_one = _effective_independent_stats(res_nj["entries"][:1])
+        self.assertEqual(st_one["overlapping_window_clusters"], 1)
+        self.assertIsNone(st_one["hit_rate_ci95_pct"])
+        self.assertTrue(st_one["small_sample_warning"])
+
+        # 6. Overstated-precision demonstration: 20 correlated tickers across ONLY 2 disjoint weeks (18/20 = 90% hit).
+        #    Naive full-row-count Wilson (n=20, z=1.96) gives [69.9%, 97.2%] (falsely excludes 50%!).
+        #    Cluster-adjusted CI recognises G=2, Neff=2 (df=1) and honestly spans 50% with wide uncertainty.
+        w1_syms = [f"W1T{i}" for i in range(10)]
+        w2_syms = [f"W2T{i}" for i in range(10)]
+        two_week_log = [
+            {"session_id": f"w1-{i}", "ticker": sym, "action": "BUY", "date": "2026-10-01"}
+            for i, sym in enumerate(w1_syms)
+        ] + [
+            {"session_id": f"w2-{i}", "ticker": sym, "action": "BUY", "date": "2026-10-12"}
+            for i, sym in enumerate(w2_syms)
+        ]
+        # 9 winners + 1 loser in Week 1, 9 winners + 1 loser in Week 2 -> 18/20 = 90.0%
+        winners_18 = w1_syms[:9] + w2_syms[:9]
+        losers_2 = [w1_syms[9], w2_syms[9]]
+        res_2w = backtest_decision_log(
+            two_week_log,
+            history_provider=_provider_map(winners=winners_18, losers=losers_2),
+            max_entries=25,
+        )
+        st_2w = res_2w["statistical_summary"]
+        self.assertEqual(res_2w["hit_rate_pct"], 90.0)
+        self.assertEqual(st_2w["evaluated_count"], 20)
+        self.assertEqual(st_2w["overlapping_window_clusters"], 2)
+        self.assertEqual(st_2w["effective_independent_count"], 2)
+        self.assertIsNotNone(st_2w["hit_rate_ci95_pct"])
+        # Confirm naive full-row Wilson would have overstated precision (>50% lower bound), whereas cluster CI spans 50%
+        z = 1.959963984540054
+        p_hat = 18.0 / 20.0
+        naive_denom = 1.0 + (z * z) / 20.0
+        naive_lo = ((p_hat + (z * z) / 40.0 - z * ((p_hat * (1.0 - p_hat) + (z * z) / 80.0) / 20.0) ** 0.5) / naive_denom) * 100.0
+        self.assertGreater(naive_lo, 65.0)
+        self.assertLess(st_2w["hit_rate_ci95_pct"][0], 50.0)
+        self.assertGreater(st_2w["hit_rate_ci95_pct"][1], 90.0)
+        self.assertTrue(st_2w["hit_rate_ci95_spans_50"])
+        self.assertTrue(st_2w["small_sample_warning"])
 
 
 if __name__ == "__main__":
