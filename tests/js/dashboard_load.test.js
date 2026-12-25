@@ -747,7 +747,7 @@ async function main() {
     };
     addScript(read(path.join(nodeModules, 'marked', 'marked.min.js')));
     addScript(read(path.join(nodeModules, 'dompurify', 'dist', 'purify.min.js')));
-    for (const file of ['portfolio.js', 'app.js', 'modern_ui.js']) addScript(read(path.join(staticDir, file)));
+    for (const file of ['portfolio.js', 'app.js', 'sector_rotation.js', 'modern_ui.js']) addScript(read(path.join(staticDir, file)));
     window.dispatchEvent(new window.Event('load'));
     await new Promise((r) => setTimeout(r, 500));
 
@@ -756,7 +756,42 @@ async function main() {
         try { fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name} - ${e.message}`); }
     };
 
-    check('all three scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('all four scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('one sector rotation module: window.SectorRotation comes from sector_rotation.js and app.js holds no rotation implementation', () => {
+        assert(window.SectorRotation && Object.isFrozen(window.SectorRotation), 'frozen window.SectorRotation missing');
+        for (const fn of [
+            'getLastStatus',
+            'fetchSectorRotation',
+            'refreshSectorRotationNow',
+            'resetSectorRotationThresholds',
+            'renderSectorRotationPanel',
+            'renderSectorRotationMap',
+            'renderSectorRotationTuningDrawer',
+            'updateSectorRotationPill',
+            'openSectorRotationView',
+            'sortSectorRotationTable',
+            'filterFinderFromRotation',
+        ]) {
+            assert.strictEqual(typeof window.SectorRotation[fn], 'function', `SectorRotation.${fn} missing`);
+        }
+        assert.strictEqual(window.fetchSectorRotation, window.SectorRotation.fetchSectorRotation);
+        assert.strictEqual(window.renderSectorRotationPanel, window.SectorRotation.renderSectorRotationPanel);
+        assert.strictEqual(window.openSectorRotationView, window.SectorRotation.openSectorRotationView);
+        const appSrc = read(path.join(staticDir, 'app.js'));
+        for (const sig of [
+            'function renderSectorRotationPanel(',
+            'function renderSectorRotationMap(',
+            'function renderSectorRotationTuningDrawer(',
+            'function updateSectorRotationPill(',
+            'function fetchSectorRotation(',
+            'function refreshSectorRotationNow(',
+            'function openSectorRotationView(',
+        ]) {
+            assert(!appSrc.includes(sig), `app.js must not duplicate ${sig}`);
+        }
+        assert(window.SectorRotation.getLastStatus() && window.SectorRotation.getLastStatus().available === true,
+            'SectorRotation.getLastStatus() should reflect fetched status');
+    });
     check('one portfolio implementation: window.fetchPortfolio comes from portfolio.js', () => {
         assert(window.PortfolioPanel, 'PortfolioPanel missing');
         assert(String(window.fetchPortfolio).includes('PortfolioPanel.fetchPortfolio'));
@@ -2946,7 +2981,7 @@ async function main() {
 
     // ── UX Stage 4: type scale, motion, palette, chat co-pilot, accessible dialogs ──
     const s4Css = read(path.join(staticDir, 'styles.css')) + '\n' + read(path.join(staticDir, 'modern_ui.css'));
-    const s4Markup = ['index.html', 'app.js', 'modern_ui.js', 'portfolio.js'].map((f) => read(path.join(staticDir, f))).join('\n');
+    const s4Markup = ['index.html', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].map((f) => read(path.join(staticDir, f))).join('\n');
     const tinyRem = [...(s4Css + s4Markup).matchAll(/font-size:\s*(0?\.\d+)rem/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 0.75);
     const tinyPx = [...(s4Css + s4Markup).matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 12);
     check('Stage 4: 12px type floor, no "transition: all", global reduced-motion, single palette', () => {
@@ -2960,7 +2995,7 @@ async function main() {
         });
     });
     check('Stage 4: no native alert()/confirm() popups in dashboard scripts', () => {
-        ['app.js', 'modern_ui.js', 'portfolio.js'].forEach((f) => {
+        ['app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].forEach((f) => {
             const src = read(path.join(staticDir, f));
             assert(!/(^|[^.\w])(alert|confirm)\(/m.test(src.replace(/window\.gem(Confirm|Notice)/g, '')), `${f} still calls alert()/confirm()`);
         });
@@ -3630,9 +3665,11 @@ async function main() {
         assert.strictEqual(getHdr(seen[2], 'X-GEM-Session'), null, 'cross-origin POST must not carry token');
     });
 
-    check('Delegated actions: app.js has zero inline onclick handlers and preserves data-* attributes', () => {
-        const appSrc = read(path.join(staticDir, 'app.js'));
-        assert(!/\bonclick\s*=\s*["']/i.test(appSrc), 'app.js must not emit inline onclick HTML attributes');
+    check('Delegated actions: app.js and sector_rotation.js have zero inline onclick handlers and preserve data-* attributes', () => {
+        for (const f of ['app.js', 'sector_rotation.js']) {
+            const src = read(path.join(staticDir, f));
+            assert(!/\bonclick\s*=\s*["']/i.test(src), `${f} must not emit inline onclick HTML attributes`);
+        }
         for (const id of ['market-tbody', 'alerts-content', 'alert-rules-list', 'scout-categories-container', 'execution-plan-modal-body']) {
             const el = window.document.getElementById(id);
             if (el) assert(!/\bonclick\s*=/i.test(el.innerHTML), `#${id} must not contain inline onclick`);
@@ -3644,8 +3681,10 @@ async function main() {
         const cssText = read(path.join(staticDir, 'styles.css'));
         assert(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i.test(cssText), 'styles.css must enforce [hidden] { display: none !important; }');
 
-        const appSrc = read(path.join(staticDir, 'app.js'));
-        assert(!/\.classList\.toggle\([^,)]+,/.test(appSrc), 'app.js must not use 2-arg classList.toggle');
+        for (const f of ['app.js', 'sector_rotation.js']) {
+            const src = read(path.join(staticDir, f));
+            assert(!/\.classList\.toggle\([^,)]+,/.test(src), `${f} must not use 2-arg classList.toggle`);
+        }
 
         const gearBtn = window.document.getElementById('settings-gear-btn');
         const popover = window.document.getElementById('settings-popover');
@@ -4062,6 +4101,7 @@ async function main() {
 
         const modernCssText = read(path.join(staticDir, 'modern_ui.css'));
         const appJsSrc = read(path.join(staticDir, 'app.js'));
+        const rotJsSrc = read(path.join(staticDir, 'sector_rotation.js'));
         check('Workflow Clarity (F-08/F-12/F-13/F-15/F-16): risk metrics, analytics retry, brief overflow, tablet scrim & accessible gemPrompt', () => {
             assert(riskPanelTxt.includes('Annualised vol 28.4%') && riskPanelTxt.includes('Avg correlation 0.62'), `missing vol/corr: ${riskPanelTxt}`);
             assert(riskPanelTxt.includes('NVDA and AVGO (correlation 0.74)') && riskPanelTxt.includes('AMD and AVGO (correlation 0.69)'), 'secondary correlated pairs missing');
@@ -4072,6 +4112,7 @@ async function main() {
             assert.strictEqual(errShownOnEmpty, true, 'gemPrompt must reject empty required input');
             assert.strictEqual(promptVal, 'Acquisition closed', `gemPrompt returned ${promptVal}`);
             assert(!/\bwindow\.(prompt|alert)\(/.test(appJsSrc), 'app.js must not call native window.prompt or window.alert');
+            assert(!/\bwindow\.(prompt|alert)\(/.test(rotJsSrc), 'sector_rotation.js must not call native window.prompt or window.alert');
             assert(modernCssText.includes('@media (max-width: 1279px)') && modernCssText.includes('backdrop-filter'), 'tablet slide-over backdrop CSS missing');
         });
     })();
