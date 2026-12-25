@@ -1,8 +1,9 @@
 """
 Dashboard script integration: tests/js/dashboard_load.test.js loads static/index.html with
-portfolio.js, app.js, sector_rotation.js and modern_ui.js as real classic scripts in jsdom
-(mocked API) and checks they load cleanly together, the portfolio panel and sector rotation
-monitor each have a single implementation, and the chat controller holds no portfolio code.
+portfolio.js, research_digest.js, app.js, sector_rotation.js and modern_ui.js as real classic
+scripts in jsdom (mocked API) and checks they load cleanly together, the portfolio panel,
+research digest module, and sector rotation monitor each have a single implementation, and the
+chat controller holds no portfolio code.
 Requires `npm install`; skipped with a hint otherwise.
 """
 
@@ -19,8 +20,37 @@ class TestDashboardScripts(unittest.TestCase):
     def test_script_order_in_index(self):
         with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
             html = f.read()
-        order = re.findall(r'<script src="(portfolio|app|sector_rotation|modern_ui)\.js\?v=', html)
-        self.assertEqual(order, ["portfolio", "app", "sector_rotation", "modern_ui"])
+        order = re.findall(r'<script src="(portfolio|research_digest|app|sector_rotation|modern_ui)\.js\?v=', html)
+        self.assertEqual(order, ["portfolio", "research_digest", "app", "sector_rotation", "modern_ui"])
+
+    def test_research_digest_module_extracted(self):
+        rd_path = os.path.join(ROOT, "static", "research_digest.js")
+        app_path = os.path.join(ROOT, "static", "app.js")
+        self.assertTrue(os.path.isfile(rd_path), "static/research_digest.js must exist")
+        with open(rd_path, encoding="utf-8") as f:
+            rd_src = f.read()
+        with open(app_path, encoding="utf-8") as f:
+            app_src = f.read()
+        for fn in (
+            "function fetchNewsDigest(",
+            "function renderNewsDigestMeta(",
+            "function renderUniverseCatalysts(",
+            "function fetchQuantScoutCandidates(",
+            "function renderScoutRankingsModal(",
+            "function openScoutRankingsModal(",
+            "function promoteQuantScoutTicker(",
+            "function renderColabProgressAndSetup(",
+            "function fetchColabMcpStatus(",
+            "function renderWalkForwardCard(",
+            "function renderWalkForwardMeta(",
+            "function renderRegimeHmmCard(",
+            "function renderTailRiskCard(",
+            "function launchColabJob(",
+            "function launchAllColabJobs(",
+        ):
+            self.assertIn(fn, rd_src, f"{fn} missing from static/research_digest.js")
+            self.assertNotIn(fn, app_src, f"{fn} should not remain in static/app.js")
+        self.assertIn("window.ResearchDigest = Object.freeze(", rd_src)
 
     def test_sector_rotation_module_extracted(self):
         rot_path = os.path.join(ROOT, "static", "sector_rotation.js")

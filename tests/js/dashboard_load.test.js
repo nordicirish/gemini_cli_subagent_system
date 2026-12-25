@@ -747,7 +747,7 @@ async function main() {
     };
     addScript(read(path.join(nodeModules, 'marked', 'marked.min.js')));
     addScript(read(path.join(nodeModules, 'dompurify', 'dist', 'purify.min.js')));
-    for (const file of ['portfolio.js', 'app.js', 'sector_rotation.js', 'modern_ui.js']) addScript(read(path.join(staticDir, file)));
+    for (const file of ['portfolio.js', 'research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js']) addScript(read(path.join(staticDir, file)));
     window.dispatchEvent(new window.Event('load'));
     await new Promise((r) => setTimeout(r, 500));
 
@@ -756,7 +756,88 @@ async function main() {
         try { fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name} - ${e.message}`); }
     };
 
-    check('all four scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('all five scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('one research digest module: window.ResearchDigest comes from research_digest.js, preserves aliases, and app.js holds no duplicate', () => {
+        assert(window.ResearchDigest && Object.isFrozen(window.ResearchDigest), 'frozen window.ResearchDigest missing');
+        for (const fn of [
+            'getNewsDigest',
+            'getQuantScoutCandidates',
+            'getQuantScoutMeta',
+            'getColabStatus',
+            'getWalkForwardPayload',
+            'fetchNewsDigest',
+            'renderNewsDigestMeta',
+            'renderUniverseCatalysts',
+            'renderStockIdeasLink',
+            'fetchQuantScoutCandidates',
+            'renderScoutRankingsModal',
+            'openScoutRankingsModal',
+            'promoteQuantScoutTicker',
+            'renderColabProgressAndSetup',
+            'fetchColabMcpStatus',
+            'renderColabCardBadges',
+            'renderColabScheduleControls',
+            'saveColabScheduleFromUI',
+            'renderWalkForwardCard',
+            'fetchWalkForwardArtifactAndShow',
+            'renderWalkForwardMeta',
+            'fetchRegimeHmmArtifact',
+            'renderRegimeHmmCard',
+            'fetchTailRiskArtifact',
+            'renderTailRiskCard',
+            'launchColabJob',
+            'launchAllColabJobs',
+        ]) {
+            assert.strictEqual(typeof window.ResearchDigest[fn], 'function', `ResearchDigest.${fn} missing`);
+        }
+        for (const alias of [
+            'renderUniverseCatalysts',
+            'fetchColabMcpStatus',
+            'fetchTailRiskArtifact',
+            'fetchRegimeHmmArtifact',
+            'fetchWalkForwardArtifactAndShow',
+            'renderTailRiskCard',
+            'renderRegimeHmmCard',
+            'renderWalkForwardCard',
+            'renderWalkForwardMeta',
+            'renderColabScheduleControls',
+            'fetchQuantScoutCandidates',
+            'openScoutRankingsModal',
+            'renderScoutRankingsModal',
+            'renderColabProgressAndSetup',
+            'launchColabJob',
+            'launchAllColabJobs',
+            'promoteQuantScoutTicker',
+        ]) {
+            assert.strictEqual(window[alias], window.ResearchDigest[alias], `window.${alias} must alias ResearchDigest.${alias}`);
+        }
+        const appSrc = read(path.join(staticDir, 'app.js'));
+        for (const sig of [
+            'function fetchNewsDigest(',
+            'function renderNewsDigestMeta(',
+            'function renderUniverseCatalysts(',
+            'function fetchQuantScoutCandidates(',
+            'function renderScoutRankingsModal(',
+            'function openScoutRankingsModal(',
+            'function promoteQuantScoutTicker(',
+            'function renderColabProgressAndSetup(',
+            'function fetchColabMcpStatus(',
+            'function renderWalkForwardCard(',
+            'function renderWalkForwardMeta(',
+            'function renderRegimeHmmCard(',
+            'function renderTailRiskCard(',
+            'function launchColabJob(',
+            'function launchAllColabJobs(',
+        ]) {
+            assert(!appSrc.includes(sig), `app.js must not duplicate ${sig}`);
+        }
+        assert(window.ResearchDigest.getNewsDigest() && window.ResearchDigest.getNewsDigest().tickers,
+            'ResearchDigest.getNewsDigest() should reflect fetched news digest');
+        assert(Array.isArray(window.ResearchDigest.getQuantScoutCandidates()) && window.ResearchDigest.getQuantScoutCandidates().length > 0,
+            'ResearchDigest.getQuantScoutCandidates() should reflect fetched candidates');
+        assert(window.ResearchDigest.getColabStatus() && window.ResearchDigest.getColabStatus().transport,
+            'ResearchDigest.getColabStatus() should reflect fetched Colab status');
+    });
     check('one sector rotation module: window.SectorRotation comes from sector_rotation.js and app.js holds no rotation implementation', () => {
         assert(window.SectorRotation && Object.isFrozen(window.SectorRotation), 'frozen window.SectorRotation missing');
         for (const fn of [
@@ -2981,7 +3062,7 @@ async function main() {
 
     // ── UX Stage 4: type scale, motion, palette, chat co-pilot, accessible dialogs ──
     const s4Css = read(path.join(staticDir, 'styles.css')) + '\n' + read(path.join(staticDir, 'modern_ui.css'));
-    const s4Markup = ['index.html', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].map((f) => read(path.join(staticDir, f))).join('\n');
+    const s4Markup = ['index.html', 'research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].map((f) => read(path.join(staticDir, f))).join('\n');
     const tinyRem = [...(s4Css + s4Markup).matchAll(/font-size:\s*(0?\.\d+)rem/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 0.75);
     const tinyPx = [...(s4Css + s4Markup).matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 12);
     check('Stage 4: 12px type floor, no "transition: all", global reduced-motion, single palette', () => {
@@ -2995,7 +3076,7 @@ async function main() {
         });
     });
     check('Stage 4: no native alert()/confirm() popups in dashboard scripts', () => {
-        ['app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].forEach((f) => {
+        ['research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].forEach((f) => {
             const src = read(path.join(staticDir, f));
             assert(!/(^|[^.\w])(alert|confirm)\(/m.test(src.replace(/window\.gem(Confirm|Notice)/g, '')), `${f} still calls alert()/confirm()`);
         });
@@ -3665,8 +3746,8 @@ async function main() {
         assert.strictEqual(getHdr(seen[2], 'X-GEM-Session'), null, 'cross-origin POST must not carry token');
     });
 
-    check('Delegated actions: app.js and sector_rotation.js have zero inline onclick handlers and preserve data-* attributes', () => {
-        for (const f of ['app.js', 'sector_rotation.js']) {
+    check('Delegated actions: app.js, research_digest.js and sector_rotation.js have zero inline onclick handlers and preserve data-* attributes', () => {
+        for (const f of ['app.js', 'research_digest.js', 'sector_rotation.js']) {
             const src = read(path.join(staticDir, f));
             assert(!/\bonclick\s*=\s*["']/i.test(src), `${f} must not emit inline onclick HTML attributes`);
         }
@@ -3681,7 +3762,7 @@ async function main() {
         const cssText = read(path.join(staticDir, 'styles.css'));
         assert(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i.test(cssText), 'styles.css must enforce [hidden] { display: none !important; }');
 
-        for (const f of ['app.js', 'sector_rotation.js']) {
+        for (const f of ['app.js', 'research_digest.js', 'sector_rotation.js']) {
             const src = read(path.join(staticDir, f));
             assert(!/\.classList\.toggle\([^,)]+,/.test(src), `${f} must not use 2-arg classList.toggle`);
         }
@@ -4101,6 +4182,7 @@ async function main() {
 
         const modernCssText = read(path.join(staticDir, 'modern_ui.css'));
         const appJsSrc = read(path.join(staticDir, 'app.js'));
+        const rdJsSrc = read(path.join(staticDir, 'research_digest.js'));
         const rotJsSrc = read(path.join(staticDir, 'sector_rotation.js'));
         check('Workflow Clarity (F-08/F-12/F-13/F-15/F-16): risk metrics, analytics retry, brief overflow, tablet scrim & accessible gemPrompt', () => {
             assert(riskPanelTxt.includes('Annualised vol 28.4%') && riskPanelTxt.includes('Avg correlation 0.62'), `missing vol/corr: ${riskPanelTxt}`);
@@ -4112,8 +4194,55 @@ async function main() {
             assert.strictEqual(errShownOnEmpty, true, 'gemPrompt must reject empty required input');
             assert.strictEqual(promptVal, 'Acquisition closed', `gemPrompt returned ${promptVal}`);
             assert(!/\bwindow\.(prompt|alert)\(/.test(appJsSrc), 'app.js must not call native window.prompt or window.alert');
+            assert(!/\bwindow\.(prompt|alert)\(/.test(rdJsSrc), 'research_digest.js must not call native window.prompt or window.alert');
             assert(!/\bwindow\.(prompt|alert)\(/.test(rotJsSrc), 'sector_rotation.js must not call native window.prompt or window.alert');
             assert(modernCssText.includes('@media (max-width: 1279px)') && modernCssText.includes('backdrop-filter'), 'tablet slide-over backdrop CSS missing');
+        });
+
+        // 5. Research Digest critical behaviour checks (meta states, Stock Finder search/sector filter)
+        const rdMetaEl = window.document.getElementById('colab-news-digest-meta');
+        const prevRdMetaText = rdMetaEl ? rdMetaEl.textContent : '';
+        const prevRdMetaCls = rdMetaEl ? rdMetaEl.className : '';
+        window.ResearchDigest.renderNewsDigestMeta({ loaded: false });
+        const rdMetaNotRun = rdMetaEl ? rdMetaEl.textContent : '';
+        window.ResearchDigest.renderNewsDigestMeta({ loaded: true, item_count: 12, freshness: { stale: true, age_hours: 30.5 } });
+        const rdMetaStaleText = rdMetaEl ? rdMetaEl.textContent : '';
+        const rdMetaStaleCls = rdMetaEl ? rdMetaEl.className : '';
+        if (rdMetaEl) { rdMetaEl.textContent = prevRdMetaText; rdMetaEl.className = prevRdMetaCls; }
+
+        const scoutSector = window.document.getElementById('scout-modal-sector-filter');
+        const scoutSearch = window.document.getElementById('scout-modal-search');
+        const scoutTbody = window.document.getElementById('scout-rankings-tbody');
+        let rdSearchHit = '';
+        let rdSearchMiss = '';
+        if (scoutSearch && scoutTbody) {
+            const prevSector = scoutSector ? scoutSector.value : 'ALL';
+            if (scoutSector) {
+                scoutSector.value = 'ALL';
+                scoutSector.dispatchEvent(new window.Event('change', { bubbles: true }));
+            }
+            scoutSearch.value = 'SMCI';
+            scoutSearch.dispatchEvent(new window.Event('input', { bubbles: true }));
+            rdSearchHit = scoutTbody.textContent;
+            scoutSearch.value = 'NO_SUCH_TICKER_ZZZ';
+            scoutSearch.dispatchEvent(new window.Event('input', { bubbles: true }));
+            rdSearchMiss = scoutTbody.textContent;
+            scoutSearch.value = '';
+            scoutSearch.dispatchEvent(new window.Event('input', { bubbles: true }));
+            if (scoutSector) {
+                scoutSector.value = prevSector;
+                scoutSector.dispatchEvent(new window.Event('change', { bubbles: true }));
+            }
+        }
+        check('Research Digest module behaviour: digest meta states and Stock Finder search filtering work end-to-end', () => {
+            assert.strictEqual(rdMetaNotRun, 'News digest: not run yet');
+            assert(rdMetaStaleText.includes('Stale') && rdMetaStaleText.includes('30.5h ago') && rdMetaStaleText.includes('12 tickers'),
+                `unexpected stale meta text: ${rdMetaStaleText}`);
+            assert(rdMetaStaleCls.includes('is-stale'), `expected is-stale class, got ${rdMetaStaleCls}`);
+            assert(rdSearchHit.includes('SMCI') && rdSearchHit.includes('Server demand lifts outlook'),
+                `expected SMCI + digest line on search hit, got ${rdSearchHit}`);
+            assert(rdSearchMiss.includes('No candidates match'),
+                `expected empty-state row on search miss, got ${rdSearchMiss}`);
         });
     })();
 
