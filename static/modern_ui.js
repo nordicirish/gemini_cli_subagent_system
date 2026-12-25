@@ -1627,9 +1627,23 @@ const ModernChat = {
             addChip('', `Regime: ${regLabel}${vixPart}`);
         }
 
-        const vetoes = Array.isArray(facts.global_vetoes) ? facts.global_vetoes : [];
-        if (vetoes.length > 0) {
-            addChip('is-blocked', `${vetoes.length} active veto${vetoes.length === 1 ? '' : 'es'}`, vetoes.map((v) => v.reason || v.action || 'Global veto').join(' | '));
+        const isInfoWarn = (v) => {
+            const rid = String((v && v.rule_id) || '').toUpperCase();
+            const act = String((v && v.action) || '').toUpperCase();
+            return rid === 'IEF_YIELD_ALERT' || act === 'YIELDS_RISING_RISK';
+        };
+        const rawVetoes = Array.isArray(facts.global_vetoes) ? facts.global_vetoes : [];
+        const blockingVetoes = Array.isArray(facts.blocking_vetoes)
+            ? facts.blocking_vetoes
+            : rawVetoes.filter((v) => !isInfoWarn(v));
+        const infoWarnings = Array.isArray(facts.informational_warnings)
+            ? facts.informational_warnings
+            : rawVetoes.filter(isInfoWarn);
+        if (blockingVetoes.length > 0) {
+            addChip('is-blocked', `${blockingVetoes.length} active veto${blockingVetoes.length === 1 ? '' : 'es'}`, blockingVetoes.map((v) => v.reason || v.action || 'Global veto').join(' | '));
+        }
+        if (infoWarnings.length > 0) {
+            addChip('is-stale', `${infoWarnings.length} macro headwind${infoWarnings.length === 1 ? '' : 's'}`, infoWarnings.map((v) => v.reason || v.action || 'Informational macro warning').join(' | '));
         }
 
         const saStatus = String(recoMeta.agreement_score_status || 'MISSING').toUpperCase();
@@ -1671,9 +1685,12 @@ const ModernChat = {
 
                 const stEl = document.createElement('span');
                 const itemSt = String(r.item_status || 'UNAVAILABLE').toUpperCase();
+                const trigSt = String(r.trigger_state || '').toUpperCase();
                 const stMeta = statusMap[itemSt] || statusMap.UNAVAILABLE;
                 stEl.className = `reco-item-status ${stMeta.cls}`;
-                stEl.textContent = stMeta.label;
+                stEl.textContent = (itemSt === 'INFORMATIONAL' && trigSt === 'AWAITING_TRIGGER')
+                    ? 'Awaiting trigger'
+                    : stMeta.label;
 
                 head.append(symEl, actPill, stEl);
                 if (r.level != null && Number.isFinite(Number(r.level))) {

@@ -3162,23 +3162,93 @@ class TestTraderWorkflowFreshnessAndRecommendationMeta(_IsolatedChatTestMixin, u
         meta = res.get("recommendation_meta")
         self.assertIsInstance(meta, dict)
         self.assertEqual(meta["as_of_utc"], "2026-11-24T16:00:00Z")
-        self.assertEqual(meta["status"], "ACTIONABLE")
+        # SPY at $520 with conditional TRIM above $535 is awaiting trigger (NOT actionable); NVDA is stale.
+        self.assertEqual(meta["status"], "INFORMATIONAL")
         self.assertEqual(meta["agreement_score_status"], "VALID")
         self.assertAlmostEqual(meta["agreement_score_sa"], 0.82, places=2)
         self.assertIn("not a probability", meta["agreement_score_note"].lower())
 
         by_sym = {r["ticker"]: r for r in meta["recommendations"]}
-        self.assertEqual(by_sym["SPY"]["item_status"], "ACTIONABLE")
+        self.assertEqual(by_sym["SPY"]["item_status"], "INFORMATIONAL")
+        self.assertEqual(by_sym["SPY"]["trigger_state"], "AWAITING_TRIGGER")
         self.assertEqual(by_sym["SPY"]["direction_hint"], ">=")
         self.assertEqual(by_sym["SPY"]["portfolio_exposure"]["weight_pct"], 100.0)
         # Stale NVDA must NEVER be marked ACTIONABLE and must NOT receive a fabricated direction_hint
         self.assertEqual(by_sym["NVDA"]["item_status"], "INFORMATIONAL")
+        self.assertEqual(by_sym["NVDA"]["trigger_state"], "DATA_NOT_LIVE")
         self.assertIsNone(by_sym["NVDA"]["direction_hint"])
 
         # Ensure no SSOT or cash balances leaked into recommendation_meta
         serialized = json.dumps(meta)
         self.assertNotIn("unallocated_cash", serialized)
         self.assertNotIn("portfolio_snapshot", serialized)
+
+    @patch("web_server.get_chart_parts", return_value=([], []))
+    @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
+    def test_chat_recommendation_meta_distinguishes_reached_triggers_and_informational_ief_warning(
+        self, mock_dispatch, mock_charts
+    ):
+        ssot_data = get_persistence_service().get_ssot_data()
+        live_snap = {
+            "_meta": {"reliability": "High", "timestamp_utc": "2026-11-24T16:02:00Z"},
+            "timestamp": "2026-11-24 11:02:00",
+            "status": "OPEN",
+            "financial_state_valid": True,
+            "local_storage_state": ssot_data,
+            "tickers": [
+                {
+                    "ticker": "SPY",
+                    "price": 536.0,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-24T16:01:55Z",
+                },
+                {
+                    "ticker": "NVDA",
+                    "price": 126.0,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-24T16:01:55Z",
+                },
+            ],
+        }
+        # Only an informational IEF rising-yields warning is present (NOT a blocking ENH_72/MANDATE_48 veto).
+        mock_analytics = {
+            "regime": {"volatility_state": "BULL_QUIET", "vix": 15.0},
+            "global_vetoes": [
+                {
+                    "rule_id": "IEF_YIELD_ALERT",
+                    "action": "YIELDS_RISING_RISK",
+                    "reason": "IEF down -0.22% (< -0.15%); rising yields headwind active.",
+                }
+            ],
+            "macro_calendar": {"shield_active": False},
+            "positions": [],
+        }
+        mock_dispatch.return_value = {
+            "status": "completed",
+            "response": (
+                "### 🎯 Actionable Recommendations\n"
+                "- **[TRIM] SPY** — Trim 25% if price rallies above $535.00.\n"
+                "- **[BUY] NVDA** — Breakout above $125.00 confirmed."
+            ),
+            "turn_count": 1,
+        }
+        with patch_global_state(live_snap), \
+             patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value=mock_analytics), \
+             patch.object(web_server, "_with_portfolio_risk", side_effect=lambda x: x):
+            res = web_server.chat_endpoint(web_server.ChatRequest(message="Check SPY and NVDA"))
+
+        meta = res["recommendation_meta"]
+        # Informational IEF warning must NOT block BUY; both triggers are genuinely reached by spot.
+        self.assertEqual(meta["status"], "ACTIONABLE")
+        self.assertEqual(meta["deterministic_facts"]["blocking_vetoes"], [])
+        self.assertEqual(len(meta["deterministic_facts"]["informational_warnings"]), 1)
+        by_sym = {r["ticker"]: r for r in meta["recommendations"]}
+        self.assertEqual(by_sym["SPY"]["item_status"], "ACTIONABLE")
+        self.assertEqual(by_sym["SPY"]["trigger_state"], "CONDITION_MET")
+        self.assertEqual(by_sym["NVDA"]["item_status"], "ACTIONABLE")
+        self.assertEqual(by_sym["NVDA"]["trigger_state"], "CONDITION_MET")
 
     @patch("web_server.get_chart_parts", return_value=([], []))
     @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")

@@ -3949,14 +3949,16 @@ async function main() {
                             deterministic_facts: {
                                 regime: 'BULL_QUIET',
                                 vix: 15.2,
-                                global_vetoes: [],
+                                global_vetoes: [{ rule_id: 'IEF_YIELD_ALERT', action: 'YIELDS_RISING_RISK', reason: 'IEF down -0.20%' }],
+                                blocking_vetoes: [],
+                                informational_warnings: [{ rule_id: 'IEF_YIELD_ALERT', action: 'YIELDS_RISING_RISK', reason: 'IEF down -0.20%' }],
                                 macro_shield_active: false,
                                 new_buy_limits: null,
                             },
                             recommendations: [
-                                { ticker: 'NVDA', action: 'TRIM', level: 150.0, direction_hint: '>=', price: 120.5, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: { held: true, weight_pct: 40.0, unrealized_pnl_pct: 15.8, price_basis: 'LIVE' }, item_status: 'ACTIONABLE' },
-                                { ticker: 'AMD', action: 'BUY', level: 140.0, direction_hint: '<=', price: 165.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'BLOCKED' },
-                                { ticker: 'PLTR', action: 'HOLD', level: 140.0, direction_hint: null, price: 140.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'INFORMATIONAL' },
+                                { ticker: 'NVDA', action: 'TRIM', level: 150.0, direction_hint: '>=', trigger_state: 'AWAITING_TRIGGER', price: 120.5, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: { held: true, weight_pct: 40.0, unrealized_pnl_pct: 15.8, price_basis: 'LIVE' }, item_status: 'INFORMATIONAL' },
+                                { ticker: 'AMD', action: 'BUY', level: 140.0, direction_hint: '<=', trigger_state: 'AWAITING_TRIGGER', price: 165.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'BLOCKED' },
+                                { ticker: 'PLTR', action: 'HOLD', level: 140.0, direction_hint: null, trigger_state: null, price: 140.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'INFORMATIONAL' },
                             ],
                             conflicts: [],
                         },
@@ -3982,10 +3984,13 @@ async function main() {
         check('Workflow Clarity (F-04/F-05/F-07): history dedup, structured recommendation cards, Red Team summary & safe trigger direction', () => {
             assert(capturedChatBody && Array.isArray(capturedChatBody.history), 'history payload missing');
             assert(!capturedChatBody.history.some((h) => h.text === 'Check NVDA and AMD now'), 'current user prompt must be excluded from prior history');
-            assert(structuredMsg.querySelector('.reco-facts-strip').textContent.includes('Consensus S_A: 84% (consensus, not win probability)'), 'S_A non-probability label missing');
+            const factsTxt = structuredMsg.querySelector('.reco-facts-strip').textContent;
+            assert(factsTxt.includes('Consensus S_A: 84% (consensus, not win probability)'), 'S_A non-probability label missing');
+            assert(factsTxt.includes('1 macro headwind') && !factsTxt.includes('active veto'), 'informational IEF warning must not display as a blocking veto');
             const cards = structuredMsg.querySelectorAll('.reco-ticker-card');
             assert.strictEqual(cards.length, 3, `expected 3 per-ticker cards, got ${cards.length}`);
-            assert.strictEqual(cards[0].getAttribute('data-item-status'), 'ACTIONABLE');
+            assert.strictEqual(cards[0].getAttribute('data-item-status'), 'INFORMATIONAL');
+            assert(cards[0].textContent.includes('Awaiting trigger'), `unreached conditional setup should show Awaiting trigger, got ${cards[0].textContent}`);
             assert.strictEqual(cards[1].getAttribute('data-item-status'), 'BLOCKED');
             assert.strictEqual(cards[2].getAttribute('data-item-status'), 'INFORMATIONAL');
             assert(cards[0].textContent.includes('40.0% weight') && cards[0].textContent.includes('P&L +15.8%'), 'held exposure/P&L missing on NVDA card');

@@ -1073,6 +1073,70 @@ def _log_chat_recommendations(
 _ACTIONABLE_ACTIONS = frozenset({"BUY", "ADD", "EXECUTE", "TRIM", "SELL"})
 _LONG_ENTRY_ACTIONS = frozenset({"BUY", "ADD", "EXECUTE"})
 _INFORMATIONAL_ACTIONS = frozenset({"HOLD", "WATCH", "WAIT", "AVOID", "REJECT"})
+_INFORMATIONAL_MACRO_WARNING_RULES = frozenset({"IEF_YIELD_ALERT"})
+_INFORMATIONAL_MACRO_WARNING_ACTIONS = frozenset({"YIELDS_RISING_RISK"})
+
+
+def _is_informational_macro_warning(veto_item: Any) -> bool:
+    """True for advisory macro headwind warnings (e.g. intraday IEF drop) that do not block entries."""
+    if not isinstance(veto_item, collections.abc.Mapping):
+        return False
+    rid = str(veto_item.get("rule_id") or "").strip().upper()
+    act = str(veto_item.get("action") or "").strip().upper()
+    return rid in _INFORMATIONAL_MACRO_WARNING_RULES or act in _INFORMATIONAL_MACRO_WARNING_ACTIONS
+
+
+def _evaluate_reco_trigger_state(
+    reco_text: str,
+    level_val: Optional[float],
+    act_spot: Optional[float],
+) -> tuple[str, bool]:
+    """Deterministically check whether a BUY/TRIM/SELL recommendation's price condition is met.
+
+    Returns ``(trigger_state, is_immediately_actionable)``:
+    - ``("DATA_NOT_LIVE", False)`` when no valid current/delayed spot exists.
+    - ``("CONDITION_MET", True)`` only when an explicit threshold is already satisfied by spot
+      (or spot is at the stated price within 0.25% with no conditional wait phrasing).
+    - ``("AWAITING_TRIGGER", False)`` when a stated trigger price has not been reached, or
+      conditional language appears without a verifiable reached threshold.
+    - ``("IMMEDIATE", True)`` only when no price condition or conditional wait phrasing exists.
+    """
+    import re
+
+    if act_spot is None or not math.isfinite(act_spot) or act_spot <= 0:
+        return ("DATA_NOT_LIVE", False)
+
+    txt = str(reco_text or "")
+    upside_re = re.compile(
+        r"\b(?:rall(?:y|ies|ied)|breaks?|rises?|crosses?|closes?|moves?|pushes?|breakout|reclaims?)"
+        r"\s+(?:above|over|through)\b|\babove\s+\$",
+        re.IGNORECASE,
+    )
+    downside_re = re.compile(
+        r"\b(?:breaks?|drops?|falls?|closes?|slips?|breach(?:es|ed)?|loses?)"
+        r"\s+(?:below|under)\b|\b(?:breach(?:es|ed)?|below|pullback\s+to|dip\s+to|retest(?:s|ing)?)"
+        r"\s+(?:the\s+)?\$",
+        re.IGNORECASE,
+    )
+    conditional_re = re.compile(
+        r"\b(?:if\b|when\b|once\b|wait\s+for\b|"
+        r"on\s+(?:a\s+)?(?:pullback|dip|breakout|reclaim|retest|breach)|"
+        r"above\s+\$|below\s+\$)",
+        re.IGNORECASE,
+    )
+
+    if level_val is not None:
+        if upside_re.search(txt):
+            return ("CONDITION_MET", True) if act_spot >= level_val else ("AWAITING_TRIGGER", False)
+        if downside_re.search(txt):
+            return ("CONDITION_MET", True) if act_spot <= level_val else ("AWAITING_TRIGGER", False)
+        if (abs(act_spot - level_val) / act_spot) <= 0.0025 and not conditional_re.search(txt):
+            return ("CONDITION_MET", True)
+        return ("AWAITING_TRIGGER", False)
+
+    if conditional_re.search(txt):
+        return ("AWAITING_TRIGGER", False)
+    return ("IMMEDIATE", True)
 
 
 def _build_chat_recommendation_meta(
@@ -1230,7 +1294,9 @@ def _build_chat_recommendation_meta(
 
     is_halted = bool(payload_result is not None and payload_result.get("state") == "skipped")
     has_pending = bool(pending_proposals or pending_improvements)
-    has_global_vetoes = len(global_vetoes) > 0
+    blocking_vetoes = [v for v in global_vetoes if not _is_informational_macro_warning(v)]
+    informational_warnings = [v for v in global_vetoes if _is_informational_macro_warning(v)]
+    has_blocking_vetoes = len(blocking_vetoes) > 0
 
     structured_recos: List[Dict[str, Any]] = []
     for r in capture_stats.get("recos") or []:
@@ -1261,22 +1327,27 @@ def _build_chat_recommendation_meta(
         except (TypeError, ValueError):
             level_val = None
 
-        # Deterministic direction_hint ONLY when contemporaneous actionable spot and target differ.
+        act_spot = act_obs["price"] if act_obs is not None else None
+        trigger_state, condition_ready = _evaluate_reco_trigger_state(
+            str(r.get("text") or ""),
+            level_val,
+            act_spot,
+        )
+
+        # Deterministic direction_hint ONLY when contemporaneous actionable spot and unreached target differ.
         direction_hint = None
-        if act_obs is not None and level_val is not None:
-            act_spot = act_obs["price"]
+        if act_spot is not None and level_val is not None:
             if level_val > act_spot:
                 direction_hint = ">="
             elif level_val < act_spot:
                 direction_hint = "<="
 
-        data_actionable = act_obs is not None
-        if is_halted or (action in _LONG_ENTRY_ACTIONS and has_global_vetoes):
+        if is_halted or (action in _LONG_ENTRY_ACTIONS and has_blocking_vetoes):
             item_status = "BLOCKED"
         elif sym in pending_proposal_tickers:
             item_status = "PENDING_APPROVAL"
         elif action in _ACTIONABLE_ACTIONS:
-            item_status = "ACTIONABLE" if data_actionable else "INFORMATIONAL"
+            item_status = "ACTIONABLE" if condition_ready else "INFORMATIONAL"
         elif action in _INFORMATIONAL_ACTIONS:
             item_status = "INFORMATIONAL"
         else:
@@ -1287,6 +1358,7 @@ def _build_chat_recommendation_meta(
             "action": action,
             "level": level_val,
             "direction_hint": direction_hint,
+            "trigger_state": trigger_state if action in _ACTIONABLE_ACTIONS else None,
             "price": spot_val,
             "price_validity": validity,
             "freshness": freshness,
@@ -1316,18 +1388,23 @@ def _build_chat_recommendation_meta(
         status_reason = "Active global risk veto blocks proposed entry"
     elif any(item["item_status"] == "ACTIONABLE" for item in structured_recos):
         turn_status = "ACTIONABLE"
-        status_reason = "Live market quotes verified for proposed setup"
+        status_reason = "Live market quotes verify active setup condition"
     elif structured_recos:
+        has_awaiting_trigger = any(
+            item.get("trigger_state") == "AWAITING_TRIGGER"
+            for item in structured_recos
+        )
         has_non_fresh_action = any(
-            item["action"] in _ACTIONABLE_ACTIONS and item["item_status"] != "ACTIONABLE"
+            item.get("trigger_state") == "DATA_NOT_LIVE"
             for item in structured_recos
         )
         turn_status = "INFORMATIONAL"
-        status_reason = (
-            "Market data is stale, historical, or unavailable — advisory only"
-            if has_non_fresh_action
-            else "Advisory posture (no immediate execution proposed)"
-        )
+        if has_awaiting_trigger and not has_non_fresh_action:
+            status_reason = "Conditional setup(s) awaiting stated price trigger — advisory only"
+        elif has_non_fresh_action:
+            status_reason = "Market data is stale, historical, or unavailable — advisory only"
+        else:
+            status_reason = "Advisory posture (no immediate execution proposed)"
     elif has_analytics or market_status != "UNKNOWN":
         turn_status = "INFORMATIONAL"
         status_reason = "Advisory briefing only"
@@ -1349,6 +1426,8 @@ def _build_chat_recommendation_meta(
             "regime": regime_meta.get("regime"),
             "vix": regime_meta.get("vix_at_eval"),
             "global_vetoes": global_vetoes,
+            "blocking_vetoes": blocking_vetoes,
+            "informational_warnings": informational_warnings,
             "macro_shield_active": macro_shield_active,
             "new_buy_limits": new_buy_limits,
         },

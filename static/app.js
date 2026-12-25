@@ -4522,7 +4522,12 @@ function renderPortfolioCommandStrip(analytics) {
 
     const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
     const positions = Array.isArray(data.positions) ? data.positions : [];
-    const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
+    const allVetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
+    const vetoes = allVetoes.filter((v) => {
+        const rid = String((v && v.rule_id) || '').toUpperCase();
+        const act = String((v && v.action) || '').toUpperCase();
+        return rid !== 'IEF_YIELD_ALERT' && act !== 'YIELDS_RISING_RISK';
+    });
 
     refreshCommandStripTotals(positions, Array.isArray(data.positions));
 
