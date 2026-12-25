@@ -461,6 +461,57 @@ class TestImprovementEndpoints(unittest.TestCase):
         self.assertIs(staged["steward_review"]["incorporated"], True)
         self.assertEqual(staged["steward_review"]["findings"], [])
 
+    def test_stage_modify_supersedes_older_pending_for_same_rule(self):
+        first = self.store.stage_rule(
+            "MANDATE_26", "First rewrite text.", action="MODIFY",
+            current_text="Original.", change="Draft 1",
+        )
+        other = self.store.stage_rule(
+            "MANDATE_52", "Other rule text.", action="MODIFY",
+            current_text="Other orig.", change="Other draft",
+        )
+        second = self.store.stage_rule(
+            "MANDATE_26", "Second rewrite text.", action="MODIFY",
+            current_text="Original.", change="Draft 2",
+        )
+        pending_ids = {p["id"] for p in self.store.list(status="pending")}
+        self.assertEqual(pending_ids, {second["id"], other["id"]})
+        old_rec = self.store.get(first["id"])
+        self.assertEqual(old_rec["status"], ip.STATUS_SUPERSEDED)
+        self.assertEqual(old_rec["superseded_by"], second["id"])
+
+    def test_apply_modify_supersedes_other_pending_for_same_rule(self):
+        rule_block = "### [ENH_104] STOP_TELEMETRY\n- **Status:** ACTIVE\n- Original body."
+        new_block = "### [ENH_104] STOP_TELEMETRY\n- **Status:** ACTIVE\n- Updated body."
+        rules_file = os.path.join(self.tmp.name, "rules.md")
+        with open(rules_file, "w", encoding="utf-8") as f:
+            f.write(f'# Rules\n\n<a name="enh_104"></a>\n{rule_block}\n')
+        written = {}
+        store = ip.ImprovementProposalStore(
+            store_path=os.path.join(self.tmp.name, "imp_apply_sup.json"),
+            rules_path=rules_file,
+            service_factory=lambda: self.svc,
+            rules_writer=lambda name, content: written.__setitem__(name, content),
+        )
+        p_a = store.stage_rule("ENH_104", new_block, action="MODIFY", current_text=rule_block, change="A")
+        p_b = store.stage_rule("ENH_104", new_block, action="MODIFY", current_text=rule_block, change="B")
+        p_other = store.stage_rule("MANDATE_52", "Other body.", action="MODIFY", current_text="Other.", change="C")
+        # Simulate legacy store containing both pending ENH_104 drafts before applying p_b
+        items = store._read_all()
+        for it in items:
+            if it["id"] == p_a["id"]:
+                it["status"] = ip.STATUS_PENDING
+                it.pop("superseded_by", None)
+        with open(store.store_path, "w", encoding="utf-8") as f:
+            json.dump({"proposals": items}, f)
+
+        store.apply(p_b["id"], edited_text=new_block)
+        self.assertEqual(store.get(p_b["id"])["status"], ip.STATUS_APPLIED)
+        self.assertEqual(store.get(p_a["id"])["status"], ip.STATUS_SUPERSEDED)
+        self.assertEqual(store.get(p_a["id"])["superseded_by"], p_b["id"])
+        self.assertEqual(store.get(p_other["id"])["status"], ip.STATUS_PENDING)
+        self.assertIn("Updated body.", written.get("rules.md", ""))
+
 
 class TestDecisionLogBackfill(unittest.TestCase):
     def test_build_backfill_collapses_per_day_and_is_idempotent(self):

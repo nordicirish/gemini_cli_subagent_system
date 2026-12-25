@@ -41,6 +41,7 @@ KIND_ROTATION_TUNING = "rotation_tuning"
 STATUS_PENDING = "pending"
 STATUS_APPLIED = "applied"
 STATUS_DISCARDED = "discarded"
+STATUS_SUPERSEDED = "superseded"
 
 CORE_RULES_FILE = "rules.md"
 REFERENCE_RULES_FILE = "rules_reference.md"
@@ -596,6 +597,24 @@ class ImprovementProposalStore:
                     existing.get("kind"), _norm(existing.get("text")), _norm(existing.get("change"))
                 ) == key:
                     return dict(existing)
+            rule_id = record.get("rule_id")
+            if (
+                record.get("kind") == KIND_RULE
+                and record.get("action") == "MODIFY"
+                and rule_id
+                and rule_id != "NEW_RULE"
+            ):
+                now_iso = _utc_now_iso()
+                for existing in items:
+                    if (
+                        existing.get("status") == STATUS_PENDING
+                        and existing.get("kind") == KIND_RULE
+                        and existing.get("action") == "MODIFY"
+                        and existing.get("rule_id") == rule_id
+                    ):
+                        existing["status"] = STATUS_SUPERSEDED
+                        existing["resolved_at"] = now_iso
+                        existing["superseded_by"] = record["id"]
             items.append(record)
             return dict(record)
 
@@ -809,15 +828,38 @@ class ImprovementProposalStore:
 
     # --- resolution ------------------------------------------------------------------
 
-    def _resolve(self, proposal_id: str, new_status: str, extra: Dict[str, Any]) -> Dict[str, Any]:
+    def _resolve(
+        self,
+        proposal_id: str,
+        new_status: str,
+        extra: Dict[str, Any],
+        supersede_rule_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         def _fn(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             for item in items:
                 if item.get("id") == proposal_id:
                     if item.get("status") != STATUS_PENDING:
                         raise ImprovementStateError(f"Proposal {proposal_id} is already {item.get('status')}.")
+                    now_iso = _utc_now_iso()
                     item["status"] = new_status
-                    item["resolved_at"] = _utc_now_iso()
+                    item["resolved_at"] = now_iso
                     item.update(extra)
+                    if (
+                        new_status == STATUS_APPLIED
+                        and supersede_rule_id
+                        and supersede_rule_id != "NEW_RULE"
+                    ):
+                        for other in items:
+                            if (
+                                other.get("id") != proposal_id
+                                and other.get("status") == STATUS_PENDING
+                                and other.get("kind") == KIND_RULE
+                                and other.get("action") == "MODIFY"
+                                and other.get("rule_id") == supersede_rule_id
+                            ):
+                                other["status"] = STATUS_SUPERSEDED
+                                other["resolved_at"] = now_iso
+                                other["superseded_by"] = proposal_id
                     return dict(item)
             raise ImprovementNotFoundError(proposal_id)
 
@@ -861,7 +903,12 @@ class ImprovementProposalStore:
                 extra = {"applied_changes": dict(changes), "active_thresholds": meta["active"]}
             else:
                 raise ImprovementValidationError(f"Unknown proposal kind: {record.get('kind')}")
-            return self._resolve(proposal_id, STATUS_APPLIED, extra)
+            supersede_rule_id = (
+                record.get("rule_id")
+                if (record.get("kind") == KIND_RULE and record.get("action") == "MODIFY")
+                else None
+            )
+            return self._resolve(proposal_id, STATUS_APPLIED, extra, supersede_rule_id=supersede_rule_id)
 
     def _service(self) -> Any:
         if self._service_factory is not None:
