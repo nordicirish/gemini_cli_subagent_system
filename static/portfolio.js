@@ -83,9 +83,33 @@ function formatPortfolioTotals(cashEur, positionsUsd, rate, unpricedCount = 0) {
     // Holdings without a live USD quote are excluded (never valued at EUR WAC); flag the gap.
     const mark = unpricedCount > 0 ? ' *' : '';
     return {
-        eur: `€${Math.round(totalUsd / rate).toLocaleString()}${mark}`,
-        usd: `$${Math.round(totalUsd).toLocaleString()}${mark}`,
+        eur: `€${Math.round(totalUsd / rate).toLocaleString('en-US')}${mark}`,
+        usd: `$${Math.round(totalUsd).toLocaleString('en-US')}${mark}`,
     };
+}
+
+// Authoritative display USD price for a ticker: live USD quote first, falling back to
+// server-supplied display valuation (LAST_CLOSE / LAST_KNOWN) from /api/analytics when live
+// market quotes are absent. Never falls back to EUR WAC.
+function _authoritativeDisplayPrice(ticker, tickerMap) {
+    const sym = String(ticker || '').trim().toUpperCase();
+    const livePx = liveUsdPrice(sym, tickerMap);
+    if (livePx !== null) return { price: livePx, basis: 'LIVE' };
+    const analytics = (typeof window !== 'undefined' && window._lastQuantAnalytics) || (typeof _lastQuantAnalytics !== 'undefined' ? _lastQuantAnalytics : null);
+    const positions = analytics && Array.isArray(analytics.positions) ? analytics.positions : [];
+    const pos = positions.find((p) => p && String(p.ticker || '').trim().toUpperCase() === sym);
+    if (pos) {
+        const direct = Number(pos.price);
+        if (pos.price !== null && pos.price !== undefined && Number.isFinite(direct) && direct > 0) {
+            return { price: direct, basis: 'LIVE' };
+        }
+        const val = pos.valuation && typeof pos.valuation === 'object' ? pos.valuation : null;
+        const valPx = val ? Number(val.price) : NaN;
+        if (val && val.price !== null && val.price !== undefined && Number.isFinite(valPx) && valPx > 0) {
+            return { price: valPx, basis: String(val.basis || 'LAST_KNOWN').toUpperCase() };
+        }
+    }
+    return { price: null, basis: null };
 }
 
 // Live USD quote for a ticker, or null. Never falls back to WAC (EUR cost basis).
@@ -95,10 +119,30 @@ function liveUsdPrice(ticker, tickerMap) {
     return Number.isFinite(px) && px > 0 ? px : null;
 }
 
-function unpricedTitle(unpricedCount) {
-    return unpricedCount > 0
-        ? `Excludes ${unpricedCount} holding${unpricedCount === 1 ? '' : 's'} with no live USD quote yet`
-        : '';
+function unpricedTitle(unpricedCount, basis = 'LIVE') {
+    const parts = [];
+    if (basis === 'LAST_CLOSE') parts.push('Valued at last regular-session close (not live prices)');
+    else if (basis && basis !== 'LIVE') parts.push('Valued at last known quote (not live prices)');
+    if (unpricedCount > 0) {
+        parts.push(`Excludes ${unpricedCount} holding${unpricedCount === 1 ? '' : 's'} with no live USD quote yet`);
+    }
+    return parts.join(' · ');
+}
+
+function _syncCommandStripDegradedState(isDegraded, isStale, msg) {
+    const pill = document.getElementById('cmd-degraded-pill');
+    if (!pill) return;
+    if (!isDegraded) {
+        pill.hidden = true;
+        pill.textContent = '';
+        pill.removeAttribute('title');
+        return;
+    }
+    pill.hidden = false;
+    pill.textContent = isStale ? '⚠️ Portfolio stale' : '⚠️ Portfolio unavailable';
+    pill.title = isStale
+        ? `Stale portfolio data — ${msg} (showing last known valid portfolio; not authoritative current values)`
+        : `Portfolio unavailable — ${msg}`;
 }
 
 // Degraded / stale state and the authoritative fetch + render (formerly ModernChat methods)
@@ -118,35 +162,44 @@ const PortfolioPanel = {
             document.getElementById('portfolio-manager-section')
             || document.getElementById('portfolio-content')
             || tbody;
+        const portfolioView = document.getElementById('view-portfolio');
 
-        if (tbody && typeof tbody.setAttribute === 'function') {
-            tbody.setAttribute('data-portfolio-state', 'degraded');
-            tbody.setAttribute('data-portfolio-stale', isStale ? 'true' : 'false');
-        }
-        if (container && typeof container.setAttribute === 'function') {
-            container.setAttribute('data-portfolio-state', 'degraded');
-            container.setAttribute('data-portfolio-stale', isStale ? 'true' : 'false');
-        }
+        [tbody, container, portfolioView].forEach((node) => {
+            if (node && typeof node.setAttribute === 'function') {
+                node.setAttribute('data-portfolio-state', 'degraded');
+                node.setAttribute('data-portfolio-stale', isStale ? 'true' : 'false');
+            }
+        });
 
-        if (container) {
-            let banner = document.getElementById('portfolio-degraded-banner');
+        let banner = document.getElementById('portfolio-degraded-banner');
+        const mountHost = portfolioView || container;
+        if (mountHost) {
             if (!banner) {
                 banner = document.createElement('div');
                 banner.id = 'portfolio-degraded-banner';
                 banner.className = 'portfolio-degraded-banner';
-                banner.style.cssText = 'margin: 8px 0; padding: 8px 10px; border-radius: 6px; border: 1px solid #f85149; background: rgba(248, 81, 73, 0.12); color: #ff7b72; font-size: var(--text-xs); font-weight: 700;';
-                if (typeof container.insertBefore === 'function' && container.firstChild) {
-                    container.insertBefore(banner, container.firstChild);
-                } else if (typeof container.appendChild === 'function') {
-                    container.appendChild(banner);
+                banner.setAttribute('role', 'alert');
+                banner.setAttribute('aria-live', 'assertive');
+            }
+            // Ensure banner is always mounted outside any collapsed holdings editor panel.
+            if (portfolioView && banner.parentElement !== portfolioView) {
+                if (portfolioView.firstChild) portfolioView.insertBefore(banner, portfolioView.firstChild);
+                else portfolioView.appendChild(banner);
+            } else if (!portfolioView && banner.parentElement !== mountHost) {
+                if (typeof mountHost.insertBefore === 'function' && mountHost.firstChild) {
+                    mountHost.insertBefore(banner, mountHost.firstChild);
+                } else if (typeof mountHost.appendChild === 'function') {
+                    mountHost.appendChild(banner);
                 }
             }
             banner.style.display = 'block';
+            banner.setAttribute('data-portfolio-state', 'degraded');
             banner.setAttribute('data-portfolio-stale', isStale ? 'true' : 'false');
             banner.textContent = isStale
-                ? `⚠️ STALE PORTFOLIO DATA — ${msg} (Showing last known valid portfolio)`
-                : `⚠️ PORTFOLIO UNAVAILABLE — ${msg}`;
+                ? `⚠️ STALE PORTFOLIO DATA — ${msg} (Showing last known valid portfolio; not authoritative current values)`
+                : `⚠️ PORTFOLIO UNAVAILABLE — ${msg} (Authoritative persistence unavailable; no values fabricated)`;
         }
+        _syncCommandStripDegradedState(true, isStale, msg);
     },
 
     clearPortfolioDegraded() {
@@ -158,22 +211,23 @@ const PortfolioPanel = {
             document.getElementById('portfolio-manager-section')
             || document.getElementById('portfolio-content')
             || tbody;
+        const portfolioView = document.getElementById('view-portfolio');
 
-        if (tbody && typeof tbody.setAttribute === 'function') {
-            tbody.setAttribute('data-portfolio-state', 'authoritative');
-            tbody.setAttribute('data-portfolio-stale', 'false');
-        }
-        if (container && typeof container.setAttribute === 'function') {
-            container.setAttribute('data-portfolio-state', 'authoritative');
-            container.setAttribute('data-portfolio-stale', 'false');
-        }
+        [tbody, container, portfolioView].forEach((node) => {
+            if (node && typeof node.setAttribute === 'function') {
+                node.setAttribute('data-portfolio-state', 'authoritative');
+                node.setAttribute('data-portfolio-stale', 'false');
+            }
+        });
 
         const banner = document.getElementById('portfolio-degraded-banner');
         if (banner) {
             banner.style.display = 'none';
             banner.textContent = '';
+            banner.setAttribute('data-portfolio-state', 'authoritative');
             banner.setAttribute('data-portfolio-stale', 'false');
         }
+        _syncCommandStripDegradedState(false, false, '');
     },
 
     async fetchPortfolio(force = false) {
@@ -245,6 +299,7 @@ const PortfolioPanel = {
 
         let totalUsd = 0; // positions only; cash is added below via the live rate
         let unpricedCount = 0;
+        let nonLiveBasis = null;
         let html = '';
         portfolio.forEach((item, index) => {
             const sharesVal = item.shares !== undefined && item.shares !== null ? item.shares : 0;
@@ -252,10 +307,14 @@ const PortfolioPanel = {
             const isDraft = Boolean(item._draft);
             const wacNum = Number(wacVal);
             const showEmptyWac = isDraft && !(wacNum > 0);
-            const livePrice = liveUsdPrice(item.ticker, tickerMap);
+            const disp = _authoritativeDisplayPrice(item.ticker, tickerMap);
             const sharesNum = Number(sharesVal) || 0;
-            if (livePrice !== null) totalUsd += sharesNum * livePrice;
-            else if (sharesNum > 0) unpricedCount += 1;
+            if (disp.price !== null) {
+                totalUsd += sharesNum * disp.price;
+                if (disp.basis && disp.basis !== 'LIVE') nonLiveBasis = nonLiveBasis || disp.basis;
+            } else if (sharesNum > 0) {
+                unpricedCount += 1;
+            }
             const draftAttr = isDraft ? ' data-draft="true"' : '';
             const wacInputVal = showEmptyWac ? '' : wacVal;
             const wacPlaceholderAttr = showEmptyWac ? ' placeholder="WAC > 0" style="border-color: var(--yellow, #d29922);"' : '';
@@ -277,9 +336,10 @@ const PortfolioPanel = {
         });
 
         const totals = formatPortfolioTotals(cashNum, totalUsd, rate, unpricedCount);
-        const totalEurText = totals.eur;
-        const totalUsdText = totals.usd;
-        const totalTitleText = rate ? unpricedTitle(unpricedCount) : '';
+        const basisSuffix = nonLiveBasis === 'LAST_CLOSE' ? ' (close)' : (nonLiveBasis ? ' (last)' : '');
+        const totalEurText = totals.eur === FX_UNAVAILABLE_TEXT ? totals.eur : `${totals.eur}${basisSuffix}`;
+        const totalUsdText = totals.usd === FX_UNAVAILABLE_TEXT ? totals.usd : `${totals.usd}${basisSuffix}`;
+        const totalTitleText = rate ? unpricedTitle(unpricedCount, nonLiveBasis || 'LIVE') : '';
         const totalTitle = totalTitleText ? ` title="${totalTitleText}"` : fxTitle;
         html += `
         <tr class="cash-row" style="background: rgba(0, 255, 148, 0.05);">
@@ -336,21 +396,28 @@ function updatePortfolioTotals() {
 
     let positionsUsd = 0;
     let unpricedCount = 0;
+    let nonLiveBasis = null;
     portfolio.forEach(item => {
-        const livePrice = liveUsdPrice(item.ticker);
+        const disp = _authoritativeDisplayPrice(item.ticker);
         const shares = Number(item.shares) || 0;
-        if (livePrice !== null) positionsUsd += shares * livePrice;
-        else if (shares > 0) unpricedCount += 1;
+        if (disp.price !== null) {
+            positionsUsd += shares * disp.price;
+            if (disp.basis && disp.basis !== 'LIVE') nonLiveBasis = nonLiveBasis || disp.basis;
+        } else if (shares > 0) {
+            unpricedCount += 1;
+        }
     });
     const totals = formatPortfolioTotals(cashEur, positionsUsd, rate, unpricedCount);
+    const basisSuffix = nonLiveBasis === 'LAST_CLOSE' ? ' (close)' : (nonLiveBasis ? ' (last)' : '');
 
     const totalEurEl = document.getElementById('total-val-eur');
     const totalUsdEl = document.getElementById('total-val-usd');
-    const titleText = rate ? unpricedTitle(unpricedCount) : 'Live EUR/USD rate unavailable';
+    const titleText = rate ? unpricedTitle(unpricedCount, nonLiveBasis || 'LIVE') : 'Live EUR/USD rate unavailable';
 
     [totalEurEl, totalUsdEl].forEach((el, i) => {
         if (!el) return;
-        el.textContent = i === 0 ? totals.eur : totals.usd;
+        const raw = i === 0 ? totals.eur : totals.usd;
+        el.textContent = raw === FX_UNAVAILABLE_TEXT ? raw : `${raw}${basisSuffix}`;
         if (titleText) el.setAttribute('title', titleText);
         else el.removeAttribute('title');
     });

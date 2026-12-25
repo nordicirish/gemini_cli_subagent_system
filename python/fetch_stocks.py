@@ -7302,6 +7302,7 @@ def build_daemon_final_output(
         final_tickers = non_scout_data + filtered_scouts
 
     merton_alloc = compute_merton_allocation() if authoritative_state_error is None else {}
+    snapshot_utc = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
     if authoritative_state_error is not None:
         return {
@@ -7311,6 +7312,7 @@ def build_daemon_final_output(
                 "source": "Real-time Exchange Feed",
                 "reliability": "DEGRADED",
                 "persistence_error": authoritative_state_error,
+                "timestamp_utc": snapshot_utc,
             },
             "timestamp": datetime.now(_NY_TZ).strftime('%Y-%m-%d %H:%M:%S'),
             "status": f"DEGRADED - PERSISTENCE FAILURE: {authoritative_state_error}",
@@ -7331,6 +7333,7 @@ def build_daemon_final_output(
                 "is_simulation": False,
                 "source": "Real-time Exchange Feed",
                 "reliability": "High",
+                "timestamp_utc": snapshot_utc,
             },
             "timestamp": datetime.now(_NY_TZ).strftime('%Y-%m-%d %H:%M:%S'),
             "status": status,

@@ -294,6 +294,18 @@ const ModernChat = {
             });
         }
 
+        // Light-dismiss backdrop scrim on tablet/narrow-desktop slide-over or expanded modal.
+        if (this.overlay && !this.overlay._gemBackdropBound) {
+            this.overlay._gemBackdropBound = true;
+            this.overlay.addEventListener('click', (e) => {
+                if (e.target !== this.overlay) return;
+                const isNarrow = typeof window !== 'undefined' && window.innerWidth < 1280;
+                if (isNarrow || this.overlay.classList.contains('is-expanded')) {
+                    this.hide();
+                }
+            });
+        }
+
         // Settings switches are role="switch" divs: make them keyboard operable.
         document.querySelectorAll('#settings-popover .settings-switch[role="switch"]').forEach((sw) => {
             if (sw._gemSwitchKeys) return;
@@ -1030,7 +1042,8 @@ const ModernChat = {
         this._renderedProposalIds = new Set();
         history.forEach((m) => {
             if (!m || (m.role !== 'ai' && m.role !== 'user')) return;
-            this.appendMessage(m.role, String(m.text || ''), false, Number(m.cost) || 0, m.usage || null, m.model || null);
+            const opts = m.recommendationMeta ? { recommendationMeta: m.recommendationMeta } : {};
+            this.appendMessage(m.role, String(m.text || ''), false, Number(m.cost) || 0, m.usage || null, m.model || null, opts);
         });
     },
 
@@ -1089,7 +1102,12 @@ const ModernChat = {
             const usageStr = el.getAttribute('data-usage');
             const usage = usageStr ? JSON.parse(usageStr) : null;
             const model = el.getAttribute('data-model') || null;
-            history.push({ role, text, cost, usage, model });
+            const metaStr = el.getAttribute('data-reco-meta');
+            let recommendationMeta = null;
+            if (metaStr) {
+                try { recommendationMeta = JSON.parse(metaStr); } catch (_) { recommendationMeta = null; }
+            }
+            history.push({ role, text, cost, usage, model, ...(recommendationMeta ? { recommendationMeta } : {}) });
         });
         localStorage.setItem('gem_chat_history', JSON.stringify(history));
         this.updateTotalSessionCost();
@@ -1179,6 +1197,12 @@ const ModernChat = {
         if (model) {
             msgDiv.setAttribute('data-model', model);
         }
+        const recoMeta = options && options.recommendationMeta && typeof options.recommendationMeta === 'object'
+            ? options.recommendationMeta
+            : null;
+        if (recoMeta) {
+            try { msgDiv.setAttribute('data-reco-meta', JSON.stringify(recoMeta)); } catch (_) {}
+        }
 
         if (isSystemNotice) {
             const p = document.createElement('p');
@@ -1186,7 +1210,7 @@ const ModernChat = {
             msgDiv.appendChild(p);
         } else if (role === 'ai') {
             renderSanitizedMarkdown(msgDiv, stripRuleReferences(text));
-            this.enhanceAiMessageStructure(msgDiv, model);
+            this.enhanceAiMessageStructure(msgDiv, model, recoMeta);
 
             // The server strips SSoT EXECUTION_PAYLOAD JSON from replies; also drop the collapsible
             // payload blocks that replies saved before that change (e.g. archived sessions) still carry.
@@ -1345,7 +1369,42 @@ const ModernChat = {
         return nonEmpty ? { title, nodes } : null;
     },
 
-    _decorateRecommendationItems(container) {
+    _resolveTriggerDirection(sym, targetPrice, recoMeta = null) {
+        if (!sym || !Number.isFinite(targetPrice) || targetPrice <= 0) return null;
+        const symUpper = String(sym).trim().toUpperCase();
+        // 1. Prefer validated explicit backend direction_hint when available.
+        if (recoMeta && Array.isArray(recoMeta.recommendations)) {
+            const match = recoMeta.recommendations.find(
+                (r) => r && String(r.ticker || '').trim().toUpperCase() === symUpper
+            );
+            if (match) {
+                if (match.direction_hint === '>=' || match.direction_hint === '<=') {
+                    return match.direction_hint;
+                }
+                // Backend explicitly evaluated this ticker and refused a direction hint (stale/invalid/equal spot).
+                if (Object.prototype.hasOwnProperty.call(match, 'direction_hint')) {
+                    return null;
+                }
+            }
+        }
+        // 2. Fallback: contemporaneous valid spot from latestTickersMap; refuse missing, stale, invalid or equal spot.
+        const tickerMap = (typeof window !== 'undefined' && window.latestTickersMap)
+            || (typeof latestTickersMap !== 'undefined' ? latestTickersMap : null);
+        const row = tickerMap && tickerMap[symUpper];
+        if (!row || typeof row !== 'object') return null;
+        if (row.price_validity != null && String(row.price_validity).trim().toUpperCase() !== 'VALID') return null;
+        if (row.freshness != null) {
+            const fr = String(row.freshness).trim().toUpperCase();
+            if (fr !== 'CURRENT' && fr !== 'DELAYED') return null;
+        }
+        const spot = Number(row.price);
+        if (!Number.isFinite(spot) || spot <= 0) return null;
+        if (targetPrice > spot) return '>=';
+        if (targetPrice < spot) return '<=';
+        return null;
+    },
+
+    _decorateRecommendationItems(container, recoMeta = null) {
         const actionClass = (word) => {
             const w = word.toUpperCase();
             if (['BUY', 'ADD', 'EXECUTE'].includes(w)) return 'action-buy';
@@ -1440,13 +1499,13 @@ const ModernChat = {
 
             if (sym && priceMatch && action !== 'AVOID' && action !== 'REJECT' && action !== 'RULE_PROPOSAL' && action !== 'ROTATION_TUNE') {
                 const targetPrice = Number(String(priceMatch[1]).replace(/,/g, ''));
-                if (Number.isFinite(targetPrice) && targetPrice > 0) {
-                    const isDownside = /\b(stop|support|below|breach|downside|trim|sell|floor|tripwire)\b/i.test(fullText);
-                    const op = isDownside ? '<=' : '>=';
+                const op = this._resolveTriggerDirection(sym, targetPrice, recoMeta);
+                if (Number.isFinite(targetPrice) && targetPrice > 0 && (op === '>=' || op === '<=')) {
                     const btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'reco-action-btn arm-trigger';
-                    btn.textContent = `🔔 Arm ${sym} $${targetPrice.toFixed(2)}`;
+                    btn.textContent = `🔔 Arm ${sym} ${op} $${targetPrice.toFixed(2)}`;
+                    btn.title = `Arm alert when ${sym} ${op === '>=' ? 'reaches or rises above' : 'reaches or falls below'} $${targetPrice.toFixed(2)}`;
                     btn.onclick = async () => {
                         btn.disabled = true;
                         try {
@@ -1475,7 +1534,195 @@ const ModernChat = {
         });
     },
 
-    enhanceAiMessageStructure(msgDiv, model = null) {
+    _extractContraryRiskSummary(msgDiv) {
+        const headers = Array.from(msgDiv.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+        const riskHead = headers.find((h) => /red\s*team|pessimist|bear\s*case|contrary|invalidation|counter-?argument/i.test(h.textContent || ''));
+        if (riskHead) {
+            let cur = riskHead.nextElementSibling;
+            while (cur && !/^H[1-6]$/.test(cur.tagName)) {
+                const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txt.length >= 20) return txt.length > 260 ? `${txt.slice(0, 257)}…` : txt;
+                cur = cur.nextElementSibling;
+            }
+        }
+        const boldMatch = Array.from(msgDiv.querySelectorAll('p, li')).find((el) =>
+            /^\s*(?:red\s*team|pessimist|contrary\s+evidence|invalidation|key\s+risk)\s*[:—-]/i.test((el.textContent || '').trim())
+        );
+        if (boldMatch) {
+            const txt = (boldMatch.textContent || '').replace(/\s+/g, ' ').trim();
+            return txt.length > 260 ? `${txt.slice(0, 257)}…` : txt;
+        }
+        return null;
+    },
+
+    _buildRecommendationMetaBlock(recoMeta, model = null) {
+        const wrap = document.createElement('div');
+        wrap.className = 'reco-meta-block';
+
+        // 1. Turn-level deterministic status bar
+        const statusKey = String(recoMeta.status || 'UNAVAILABLE').toUpperCase();
+        const statusMap = {
+            ACTIONABLE: { cls: 'verdict-execute', label: 'Actionable setup' },
+            PENDING_APPROVAL: { cls: 'verdict-hold', label: 'Pending approval' },
+            BLOCKED: { cls: 'verdict-reject', label: 'Blocked' },
+            INFORMATIONAL: { cls: 'verdict-neutral', label: 'Informational' },
+            UNAVAILABLE: { cls: 'verdict-neutral', label: 'Status unavailable' },
+        };
+        const sm = statusMap[statusKey] || statusMap.UNAVAILABLE;
+
+        const bar = document.createElement('div');
+        bar.className = 'chat-verdict-bar';
+        const pill = document.createElement('span');
+        pill.className = `verdict-pill ${sm.cls}`;
+        pill.setAttribute('data-reco-status', statusKey);
+        pill.textContent = `Council: ${sm.label}`;
+        pill.title = `${recoMeta.status_reason || sm.label}. Advisory only — GEM does not place broker orders.`;
+        bar.appendChild(pill);
+
+        const note = document.createElement('span');
+        note.className = 'verdict-advisory-note';
+        note.textContent = recoMeta.status_reason
+            ? `${recoMeta.status_reason} · Advisory only`
+            : 'Advisory only — no order placed';
+        bar.appendChild(note);
+
+        if (model) {
+            const mSpan = document.createElement('span');
+            mSpan.className = 'verdict-model';
+            mSpan.textContent = model;
+            bar.appendChild(mSpan);
+        }
+        wrap.appendChild(bar);
+
+        // 2. Deterministic Market, Regime & S_A Consensus Strip (explicitly separated from LLM narrative)
+        const facts = recoMeta.deterministic_facts && typeof recoMeta.deterministic_facts === 'object'
+            ? recoMeta.deterministic_facts
+            : {};
+        const strip = document.createElement('div');
+        strip.className = 'reco-facts-strip';
+        strip.setAttribute('aria-label', 'Deterministic market and consensus facts');
+
+        const addChip = (cls, text, title = '') => {
+            const chip = document.createElement('span');
+            chip.className = `reco-fact-chip ${cls}`.trim();
+            chip.textContent = text;
+            if (title) chip.title = title;
+            strip.appendChild(chip);
+        };
+
+        const srcTag = document.createElement('span');
+        srcTag.className = 'reco-facts-label';
+        srcTag.textContent = 'Observed & deterministic:';
+        strip.appendChild(srcTag);
+
+        const mStatus = String(recoMeta.market_status || 'UNKNOWN');
+        const mFresh = String(recoMeta.market_freshness || 'UNAVAILABLE');
+        const asOfTxt = recoMeta.as_of_utc ? new Date(recoMeta.as_of_utc).toLocaleTimeString() : 'time unavailable';
+        const freshCls = (mFresh === 'CURRENT' || mFresh === 'DELAYED') ? 'is-fresh' : 'is-stale';
+        addChip(freshCls, `${mStatus} · ${mFresh.toLowerCase()} (${asOfTxt})`, `Snapshot UTC: ${recoMeta.as_of_utc || 'unavailable'}`);
+
+        if (facts.regime) {
+            const regLabel = String(facts.regime).replace(/_/g, ' ').toLowerCase();
+            const vixPart = facts.vix != null ? ` · VIX ${Number(facts.vix).toFixed(1)}` : '';
+            addChip('', `Regime: ${regLabel}${vixPart}`);
+        }
+
+        const vetoes = Array.isArray(facts.global_vetoes) ? facts.global_vetoes : [];
+        if (vetoes.length > 0) {
+            addChip('is-blocked', `${vetoes.length} active veto${vetoes.length === 1 ? '' : 'es'}`, vetoes.map((v) => v.reason || v.action || 'Global veto').join(' | '));
+        }
+
+        const saStatus = String(recoMeta.agreement_score_status || 'MISSING').toUpperCase();
+        const saNote = recoMeta.agreement_score_note || 'Inter-agent consensus strength (S_A), not a probability of trade success.';
+        if (saStatus === 'VALID' && recoMeta.agreement_score_sa != null && Number.isFinite(Number(recoMeta.agreement_score_sa))) {
+            addChip('is-sa', `Consensus S_A: ${(Number(recoMeta.agreement_score_sa) * 100).toFixed(0)}% (consensus, not win probability)`, saNote);
+        } else {
+            addChip('is-sa-missing', `Consensus S_A: ${saStatus.toLowerCase()} (not win probability)`, saNote);
+        }
+
+        wrap.appendChild(strip);
+
+        // 3. Per-ticker structured cards (preserve independent status, exposure & freshness per ticker)
+        const recos = Array.isArray(recoMeta.recommendations) ? recoMeta.recommendations : [];
+        if (recos.length > 0) {
+            const list = document.createElement('div');
+            list.className = 'reco-ticker-cards';
+            recos.forEach((r) => {
+                const card = document.createElement('div');
+                card.className = 'reco-ticker-card';
+                card.setAttribute('data-ticker', String(r.ticker || ''));
+                card.setAttribute('data-item-status', String(r.item_status || 'UNAVAILABLE'));
+
+                const head = document.createElement('div');
+                head.className = 'reco-ticker-head';
+
+                const symEl = document.createElement('strong');
+                symEl.className = 'reco-ticker-sym';
+                symEl.textContent = String(r.ticker || '');
+
+                const actPill = document.createElement('span');
+                const actU = String(r.action || '').toUpperCase();
+                const actCls = ['BUY', 'ADD', 'EXECUTE'].includes(actU) ? 'action-buy'
+                    : ['TRIM', 'SELL'].includes(actU) ? 'action-trim'
+                    : ['AVOID', 'REJECT'].includes(actU) ? 'action-avoid'
+                    : 'action-hold';
+                actPill.className = `action-pill ${actCls}`;
+                actPill.textContent = actU;
+
+                const stEl = document.createElement('span');
+                const itemSt = String(r.item_status || 'UNAVAILABLE').toUpperCase();
+                const stMeta = statusMap[itemSt] || statusMap.UNAVAILABLE;
+                stEl.className = `reco-item-status ${stMeta.cls}`;
+                stEl.textContent = stMeta.label;
+
+                head.append(symEl, actPill, stEl);
+                if (r.level != null && Number.isFinite(Number(r.level))) {
+                    const lvlEl = document.createElement('span');
+                    lvlEl.className = 'reco-ticker-level';
+                    const dirTxt = r.direction_hint ? `${r.direction_hint} ` : '';
+                    lvlEl.textContent = `Level: ${dirTxt}$${Number(r.level).toFixed(2)}`;
+                    head.appendChild(lvlEl);
+                }
+                card.appendChild(head);
+
+                const detailsRow = document.createElement('div');
+                detailsRow.className = 'reco-ticker-meta';
+                const parts = [];
+                if (r.portfolio_exposure && r.portfolio_exposure.held) {
+                    const exp = r.portfolio_exposure;
+                    const expParts = ['Held'];
+                    if (exp.weight_pct != null) expParts.push(`${Number(exp.weight_pct).toFixed(1)}% weight`);
+                    if (exp.unrealized_pnl_pct != null) {
+                        const pnl = Number(exp.unrealized_pnl_pct);
+                        expParts.push(`P&L ${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%`);
+                    }
+                    if (exp.price_basis && exp.price_basis !== 'LIVE') expParts.push(exp.price_basis.toLowerCase().replace(/_/g, ' '));
+                    parts.push(expParts.join(' · '));
+                }
+                const valTxt = String(r.price_validity || 'UNAVAILABLE');
+                const frTxt = String(r.freshness || 'UNAVAILABLE');
+                const obsTxt = r.observation_time ? new Date(r.observation_time).toLocaleTimeString() : 'obs unavailable';
+                parts.push(`Quote: ${valTxt}/${frTxt} (${obsTxt})`);
+                detailsRow.textContent = parts.join(' | ');
+                card.appendChild(detailsRow);
+                list.appendChild(card);
+            });
+            wrap.appendChild(list);
+        }
+
+        // 4. Conflict warning if Council emitted conflicting actions for the same ticker
+        const conflicts = Array.isArray(recoMeta.conflicts) ? recoMeta.conflicts : [];
+        if (conflicts.length > 0) {
+            const confEl = document.createElement('div');
+            confEl.className = 'reco-conflict-note';
+            confEl.textContent = `⚠️ Conflicting actions flagged: ${conflicts.map((c) => `${c.ticker} (${(c.actions || []).join(' + ')})`).join(', ')}`;
+            wrap.appendChild(confEl);
+        }
+
+        return wrap;
+    },
+
+    enhanceAiMessageStructure(msgDiv, model = null, recoMeta = null) {
         if (!msgDiv || msgDiv.classList.contains('thinking-msg')) return;
 
         // 0. The model name is already shown in the header; drop the redundant "Active Compute Tier" line
@@ -1485,7 +1732,10 @@ const ModernChat = {
             if (t.length < 160 && /Active Compute Tier\s*:/i.test(t)) p.remove();
         });
 
-        // 1. Detect verdict under "Final Council Decision" if present
+        // 0b. Extract concise Red Team / Pessimist contrary-evidence summary before debate collapses.
+        const contraryRisk = this._extractContraryRiskSummary(msgDiv);
+
+        // 1. Detect legacy verdict under "Final Council Decision" if structured recoMeta is absent
         let verdict = null;
         const headers = Array.from(msgDiv.querySelectorAll('h1, h2, h3, h4, h5, h6'));
         const decisionHeader = headers.find((h) => /final council decision/i.test(h.textContent || ''));
@@ -1559,13 +1809,15 @@ const ModernChat = {
             msgDiv.appendChild(details);
         }
 
-        if (!verdict && !alertSection && !recoSection) return;
+        if (!recoMeta && !verdict && !alertSection && !recoSection) return;
 
         // 4. Assemble and prepend top brief
         const topBrief = document.createElement('div');
         topBrief.className = 'chat-top-brief';
 
-        if (verdict || model) {
+        if (recoMeta) {
+            topBrief.appendChild(this._buildRecommendationMetaBlock(recoMeta, model));
+        } else if (verdict || model) {
             const bar = document.createElement('div');
             bar.className = 'chat-verdict-bar';
             const pill = document.createElement('span');
@@ -1616,6 +1868,21 @@ const ModernChat = {
             topBrief.appendChild(box);
         }
 
+        if (contraryRisk) {
+            const box = document.createElement('section');
+            box.className = 'chat-callout chat-callout-contrary';
+            const title = document.createElement('div');
+            title.className = 'chat-callout-title';
+            title.textContent = '⚖️ Contrary Evidence & Key Risk (Red Team)';
+            const body = document.createElement('div');
+            body.className = 'chat-callout-body';
+            const p = document.createElement('p');
+            p.textContent = contraryRisk;
+            body.appendChild(p);
+            box.append(title, body);
+            topBrief.appendChild(box);
+        }
+
         if (recoSection) {
             const box = document.createElement('section');
             box.className = 'chat-callout chat-callout-reco';
@@ -1627,7 +1894,7 @@ const ModernChat = {
             const body = document.createElement('div');
             body.className = 'chat-callout-body';
             recoSection.nodes.forEach((n) => body.appendChild(n));
-            this._decorateRecommendationItems(body);
+            this._decorateRecommendationItems(body, recoMeta);
             box.append(title, body);
             topBrief.appendChild(box);
         }
@@ -1874,13 +2141,15 @@ const ModernChat = {
 
             if (isTurnStale()) return;
 
-            // Get last 15 prior messages for session hydration (exclude the just-appended current user turn)
+            // Get last 15 prior messages for session hydration (exclude the just-appended current user turn).
+            // Saved history entries use `.text` (with `.content` fallback for any legacy entries).
             const savedHistory = _safeLocalStorageArray('gem_chat_history');
+            const lastSaved = savedHistory.length > 0 ? savedHistory[savedHistory.length - 1] : null;
+            const lastSavedText = lastSaved ? String(lastSaved.text ?? lastSaved.content ?? '') : '';
             const priorHistory = (
-                savedHistory.length > 0
-                && savedHistory[savedHistory.length - 1]
-                && savedHistory[savedHistory.length - 1].role === 'user'
-                && String(savedHistory[savedHistory.length - 1].content || '') === String(text || '')
+                lastSaved
+                && lastSaved.role === 'user'
+                && lastSavedText === String(text || '')
             )
                 ? savedHistory.slice(0, -1)
                 : savedHistory;
@@ -1944,7 +2213,15 @@ const ModernChat = {
                 } else if (data.usage && data.model) {
                     cost = this.calculateCost(data.usage, data.model);
                 }
-                this.appendMessage('ai', data.response, true, cost, data.usage, data.model);
+                this.appendMessage(
+                    'ai',
+                    data.response,
+                    true,
+                    cost,
+                    data.usage,
+                    data.model,
+                    data.recommendation_meta ? { recommendationMeta: data.recommendation_meta } : {}
+                );
                 this.renderProposals(data.proposals);
                 this.renderImprovementProposals(data.improvement_proposals);
 
@@ -2539,8 +2816,8 @@ const ModernChat = {
     },
 
     async autoSaveDecisionLog(responseText) {
-        // Silently auto-save every Council response to trade_lessons.json.
-        // No confirmation bubble shown — this runs in the background.
+        // Silently records a SESSION-level narrative summary to decision_log via /api/save_decision_log
+        // (distinct from server-side per-ticker recommendation rows logged by _log_chat_recommendations).
         try {
             await fetch('/api/save_decision_log', {
                 method: 'POST',

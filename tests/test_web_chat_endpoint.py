@@ -3062,5 +3062,183 @@ const panel = sandbox.window.PortfolioPanel;
         self.assertLessEqual(len(c_lessons[0]["directive_text"]), 181)
 
 
+class TestTraderWorkflowFreshnessAndRecommendationMeta(_IsolatedChatTestMixin, unittest.TestCase):
+    """Targeted regression tests for UTC snapshot timestamp, additive recommendation_meta, and F-11 decision-log semantics."""
+
+    def setUp(self):
+        self._setup_isolated_chat_env()
+        self._orig_model = web_server.ORCHESTRATOR_MODEL
+        self._orig_session = web_server.global_chat_session
+        web_server.cancel_event.clear()
+
+    def tearDown(self):
+        web_server.ORCHESTRATOR_MODEL = self._orig_model
+        web_server.global_chat_session = self._orig_session
+        web_server.cancel_event.clear()
+        self._teardown_isolated_chat_env()
+
+    def test_daemon_snapshot_emits_canonical_utc_timestamp_in_normal_and_degraded_states(self):
+        normal_snap = fetch_stocks.build_daemon_final_output([], "OPEN", authoritative_state_error=None)
+        degraded_snap = fetch_stocks.build_daemon_final_output([], "OPEN", authoritative_state_error="SQLite busy")
+
+        for snap in (normal_snap, degraded_snap):
+            meta = snap.get("_meta") or {}
+            ts_utc = meta.get("timestamp_utc")
+            self.assertIsInstance(ts_utc, str)
+            self.assertTrue(ts_utc.endswith("Z"), f"Expected Z suffix, got {ts_utc}")
+            self.assertIn("timestamp", snap)
+        self.assertTrue(normal_snap["financial_state_valid"])
+        self.assertFalse(degraded_snap["financial_state_valid"])
+        self.assertEqual(degraded_snap["_meta"]["reliability"], "DEGRADED")
+
+    @patch("web_server.get_chart_parts", return_value=([], []))
+    @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
+    def test_chat_returns_additive_recommendation_meta_with_independent_statuses_and_no_ssot_leak(
+        self, mock_dispatch, mock_charts
+    ):
+        ssot_data = get_persistence_service().get_ssot_data()
+        live_snap = {
+            "_meta": {"reliability": "High", "timestamp_utc": "2026-11-24T16:00:00Z"},
+            "timestamp": "2026-11-24 11:00:00",
+            "status": "OPEN",
+            "financial_state_valid": True,
+            "local_storage_state": ssot_data,
+            "tickers": [
+                {
+                    "ticker": "SPY",
+                    "price": 520.0,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-24T15:59:30Z",
+                    "price_source": "BATCH_QUOTE",
+                },
+                {
+                    "ticker": "NVDA",
+                    "price": 120.5,
+                    "price_validity": "STALE",
+                    "freshness": "STALE",
+                    "observation_time": "2026-11-24T14:00:00Z",
+                    "price_source": "CACHE",
+                },
+            ],
+        }
+        mock_analytics = {
+            "regime": {"volatility_state": "BULL_QUIET", "vix": 14.5},
+            "global_vetoes": [],
+            "macro_calendar": {"shield_active": False},
+            "positions": [
+                {
+                    "ticker": "SPY",
+                    "shares": 10,
+                    "price": 520.0,
+                    "market_value_usd": 5200.0,
+                    "unrealized_pnl_pct": 4.2,
+                }
+            ],
+            "portfolio_risk": {
+                "available": True,
+                "holdings": [{"ticker": "SPY", "weight_pct": 100.0, "risk_share_pct": 100.0}],
+            },
+        }
+        mock_dispatch.return_value = {
+            "status": "completed",
+            "response": (
+                "### 🎯 Actionable Recommendations\n"
+                "- **[TRIM] SPY** — Trim 25% if price rallies above $535.00.\n"
+                "- **[BUY] NVDA** — Enter on pullback to $115.00.\n\n"
+                "```json\n"
+                '{"EXECUTION_PAYLOAD": {"arbitration": {"agreement_score_sa": 0.82}, "portfolio_snapshot": []}}\n'
+                "```"
+            ),
+            "turn_count": 1,
+        }
+        with patch_global_state(live_snap), \
+             patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value=mock_analytics), \
+             patch.object(web_server, "_with_portfolio_risk", side_effect=lambda x: x), \
+             patch.object(web_server.PROPOSAL_STORE, "submit", return_value={"status": "no_changes"}):
+            res = web_server.chat_endpoint(web_server.ChatRequest(message="Review SPY and NVDA"))
+
+        self.assertEqual(res["status"], "success")
+        meta = res.get("recommendation_meta")
+        self.assertIsInstance(meta, dict)
+        self.assertEqual(meta["as_of_utc"], "2026-11-24T16:00:00Z")
+        self.assertEqual(meta["status"], "ACTIONABLE")
+        self.assertEqual(meta["agreement_score_status"], "VALID")
+        self.assertAlmostEqual(meta["agreement_score_sa"], 0.82, places=2)
+        self.assertIn("not a probability", meta["agreement_score_note"].lower())
+
+        by_sym = {r["ticker"]: r for r in meta["recommendations"]}
+        self.assertEqual(by_sym["SPY"]["item_status"], "ACTIONABLE")
+        self.assertEqual(by_sym["SPY"]["direction_hint"], ">=")
+        self.assertEqual(by_sym["SPY"]["portfolio_exposure"]["weight_pct"], 100.0)
+        # Stale NVDA must NEVER be marked ACTIONABLE and must NOT receive a fabricated direction_hint
+        self.assertEqual(by_sym["NVDA"]["item_status"], "INFORMATIONAL")
+        self.assertIsNone(by_sym["NVDA"]["direction_hint"])
+
+        # Ensure no SSOT or cash balances leaked into recommendation_meta
+        serialized = json.dumps(meta)
+        self.assertNotIn("unallocated_cash", serialized)
+        self.assertNotIn("portfolio_snapshot", serialized)
+
+    @patch("web_server.get_chart_parts", return_value=([], []))
+    @patch("tool_dispatcher.GLOBAL_TOOL_DISPATCHER.execute_multi_turn_session")
+    def test_chat_recommendation_meta_blocks_long_entry_under_active_global_veto_and_preserves_f11_distinct_events(
+        self, mock_dispatch, mock_charts
+    ):
+        ssot_data = get_persistence_service().get_ssot_data()
+        live_snap = {
+            "_meta": {"reliability": "High", "timestamp_utc": "2026-11-24T16:05:00Z"},
+            "timestamp": "2026-11-24 11:05:00",
+            "status": "OPEN",
+            "financial_state_valid": True,
+            "local_storage_state": ssot_data,
+            "tickers": [
+                {
+                    "ticker": "NVDA",
+                    "price": 120.5,
+                    "price_validity": "VALID",
+                    "freshness": "CURRENT",
+                    "observation_time": "2026-11-24T16:04:50Z",
+                }
+            ],
+        }
+        mock_analytics = {
+            "regime": {"volatility_state": "BEAR_VOLATILE", "vix": 28.0},
+            "global_vetoes": [{"rule_id": "ENH_72", "action": "VETO_NEW_RISK", "reason": "VIX > 20"}],
+            "macro_calendar": {"shield_active": True},
+            "positions": [],
+        }
+        mock_dispatch.return_value = {
+            "status": "completed",
+            "response": "### 🎯 Actionable Recommendations\n- **[BUY] NVDA** — Breakout above $125.00.",
+            "turn_count": 1,
+        }
+        with patch_global_state(live_snap), \
+             patch.object(web_server.ANALYTICS_ENGINE, "evaluate", return_value=mock_analytics), \
+             patch.object(web_server, "_with_portfolio_risk", side_effect=lambda x: x):
+            res = web_server.chat_endpoint(web_server.ChatRequest(message="Can we buy NVDA?"))
+
+        meta = res["recommendation_meta"]
+        self.assertEqual(meta["status"], "BLOCKED")
+        self.assertEqual(meta["agreement_score_status"], "MISSING")
+        self.assertIsNone(meta["agreement_score_sa"])
+        self.assertEqual(meta["recommendations"][0]["item_status"], "BLOCKED")
+
+        # F-11 regression: server logged per-ticker chat_recommendation ONLY; SESSION narrative is a distinct event
+        log_after_chat = get_persistence_service().get_decision_log()
+        chat_rows = [r for r in log_after_chat if isinstance(r, dict) and (r.get("votes") or {}).get("source") == "chat_recommendation"]
+        session_rows_before = [r for r in log_after_chat if isinstance(r, dict) and r.get("source") == "AI_COUNCIL_AUTO"]
+        self.assertEqual(len(chat_rows), 1)
+        self.assertEqual(len(session_rows_before), 0)
+
+        save_res = web_server.save_decision_log(
+            web_server.DecisionLogRequest(lesson="Summary transcript", ticker="SESSION", outcome="AUTO_LOGGED")
+        )
+        self.assertEqual(save_res["status"], "success")
+        log_after_save = get_persistence_service().get_decision_log()
+        session_rows_after = [r for r in log_after_save if isinstance(r, dict) and r.get("source") == "AI_COUNCIL_AUTO"]
+        self.assertEqual(len(session_rows_after), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

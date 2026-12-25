@@ -948,10 +948,13 @@ def _log_chat_recommendations(
             capture_stats.update({
                 "parsed_count": 0,
                 "conflicting_tickers": [c["ticker"] for c in conflicts],
+                "conflicts": list(conflicts),
+                "recos": [],
                 "deduped_count": 0,
                 "logged_count": 0,
                 "agreement_score_available": False,
                 "agreement_score_status": "MISSING",
+                "agreement_score_sa": None,
             })
         return 0
     try:
@@ -1045,14 +1048,315 @@ def _log_chat_recommendations(
         capture_stats.update({
             "parsed_count": parsed_count,
             "conflicting_tickers": [c["ticker"] for c in conflicts],
+            "conflicts": list(conflicts),
+            "recos": [
+                {
+                    "ticker": r.get("ticker"),
+                    "action": r.get("action"),
+                    "level": r.get("level"),
+                    "text": r.get("text"),
+                }
+                for r in recos
+            ],
             "deduped_count": len(recos),
             "logged_count": logged,
             "agreement_score_available": agreement_sa_status == "VALID",
             "agreement_score_status": agreement_sa_status,
+            "agreement_score_sa": agreement_sa if agreement_sa_status == "VALID" else None,
+            "agreement_score_basis": agreement_basis if agreement_sa_status == "VALID" else None,
         })
     if logged:
         framework.log(f"[System] Logged {logged} per-ticker recommendation(s) to decision_log for backtesting.")
     return logged
+
+
+_ACTIONABLE_ACTIONS = frozenset({"BUY", "ADD", "EXECUTE", "TRIM", "SELL"})
+_LONG_ENTRY_ACTIONS = frozenset({"BUY", "ADD", "EXECUTE"})
+_INFORMATIONAL_ACTIONS = frozenset({"HOLD", "WATCH", "WAIT", "AVOID", "REJECT"})
+
+
+def _build_chat_recommendation_meta(
+    *,
+    response_text: str,
+    raw_payload_json: Optional[str],
+    capture_stats: Dict[str, Any],
+    live_state: Optional[Any],
+    precomputed_analytics: Optional[Any],
+    payload_result: Optional[Dict[str, Any]],
+    pending_proposals: List[Dict[str, Any]],
+    pending_improvements: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Build additive, read-only recommendation metadata for POST /api/chat.
+
+    Uses only already-captured decision-time market state and authoritative precomputed
+    analytics (never triggers new market-data fetches and never copies SSOT or cash balances).
+    """
+    from datetime import datetime as _dt, timezone as _tz
+
+    now_utc = _dt.now(_tz.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    raw_meta = live_state.get("_meta") if isinstance(live_state, collections.abc.Mapping) else None
+    snap_ts = _canonical_aware_iso(raw_meta.get("timestamp_utc")) if isinstance(raw_meta, collections.abc.Mapping) else None
+    if snap_ts and snap_ts.endswith("+00:00"):
+        snap_ts = snap_ts[:-6] + "Z"
+    as_of_utc = snap_ts or now_utc
+
+    snapshot_view = _market_only_snapshot_view(live_state)
+    market_status = str(snapshot_view.get("status") or "UNKNOWN").strip() or "UNKNOWN"
+    raw_rows_by_ticker: Dict[str, Dict[str, Any]] = {}
+    for row in snapshot_view.get("tickers") or []:
+        if isinstance(row, dict) and row.get("ticker"):
+            raw_rows_by_ticker[str(row["ticker"]).strip().upper()] = row
+    actionable_obs = _live_spot_observations(live_state=snapshot_view)
+    spy_obs = actionable_obs.get("SPY")
+
+    # Overall market freshness from observed snapshot rows without inventing freshness.
+    if actionable_obs:
+        fresh_set = {obs["freshness"] for obs in actionable_obs.values()}
+        market_freshness = "CURRENT" if "CURRENT" in fresh_set else "DELAYED"
+    elif raw_rows_by_ticker:
+        row_fresh = {str(r.get("freshness") or "UNAVAILABLE").strip().upper() for r in raw_rows_by_ticker.values()}
+        if "HISTORICAL" in row_fresh:
+            market_freshness = "HISTORICAL"
+        elif "STALE" in row_fresh:
+            market_freshness = "STALE"
+        else:
+            market_freshness = "UNAVAILABLE"
+    else:
+        market_freshness = "UNAVAILABLE"
+
+    # Resolve three-state S_A strictly (VALID / MISSING / INVALID); never coerce invalid/missing.
+    sa_val = capture_stats.get("agreement_score_sa")
+    sa_status = str(capture_stats.get("agreement_score_status") or "").strip().upper()
+    sa_basis = capture_stats.get("agreement_score_basis")
+    if sa_status not in ("VALID", "MISSING", "INVALID") or (sa_status == "MISSING" and not capture_stats.get("recos")):
+        try:
+            sa_val, sa_status = extract_agreement_score_with_status(raw_payload_json, response_text)
+        except Exception:
+            sa_val, sa_status = None, "INVALID"
+        if sa_status != "VALID" or sa_val is None:
+            sa_val = None
+            if sa_status not in ("MISSING", "INVALID"):
+                sa_status = "INVALID"
+        sa_basis = extract_agreement_basis(raw_payload_json) if sa_status == "VALID" else None
+
+    # Deterministic market & risk facts (strictly from precomputed_analytics — never narrative).
+    has_analytics = isinstance(precomputed_analytics, collections.abc.Mapping)
+    regime_meta = _extract_contemporaneous_regime(precomputed_analytics, spy_obs=spy_obs) if has_analytics else {}
+    raw_vetoes = list(precomputed_analytics.get("global_vetoes") or []) if has_analytics else []
+    global_vetoes: List[Dict[str, Any]] = []
+    for v in raw_vetoes:
+        if isinstance(v, collections.abc.Mapping):
+            global_vetoes.append({
+                "rule_id": str(v.get("rule_id") or "").strip() or None,
+                "action": str(v.get("action") or "").strip() or None,
+                "reason": str(v.get("reason") or "").strip() or None,
+            })
+    macro_cal = precomputed_analytics.get("macro_calendar") if has_analytics else None
+    macro_shield_active = (
+        bool(macro_cal.get("shield_active"))
+        if isinstance(macro_cal, collections.abc.Mapping) and macro_cal.get("shield_active") is not None
+        else None
+    )
+    raw_buy_limits = precomputed_analytics.get("new_buy_limits") if has_analytics else None
+    new_buy_limits = None
+    if isinstance(raw_buy_limits, collections.abc.Mapping):
+        size_cap = raw_buy_limits.get("size_cap")
+        blocked_setups = list(raw_buy_limits.get("blocked_setups") or [])
+        if size_cap is not None or blocked_setups:
+            new_buy_limits = {
+                "size_cap": size_cap,
+                "binding_rule": raw_buy_limits.get("binding_rule"),
+                "blocked_setups": blocked_setups,
+            }
+
+    # Authoritative per-ticker exposure & P&L percentages only (no SSOT/cash balances copied).
+    exposure_by_ticker: Dict[str, Dict[str, Any]] = {}
+    if has_analytics:
+        risk_weights: Dict[str, Dict[str, Any]] = {}
+        pr = precomputed_analytics.get("portfolio_risk")
+        if isinstance(pr, collections.abc.Mapping) and pr.get("available"):
+            for h in pr.get("holdings") or []:
+                if isinstance(h, collections.abc.Mapping) and h.get("ticker"):
+                    risk_weights[str(h["ticker"]).strip().upper()] = {
+                        "weight_pct": h.get("weight_pct"),
+                        "risk_share_pct": h.get("risk_share_pct"),
+                    }
+        positions_list = [p for p in (precomputed_analytics.get("positions") or []) if isinstance(p, collections.abc.Mapping)]
+        total_mv = 0.0
+        for p in positions_list:
+            val_obj = p.get("valuation") if isinstance(p.get("valuation"), collections.abc.Mapping) else {}
+            mv = p.get("market_value_usd") if p.get("market_value_usd") is not None else val_obj.get("market_value_usd")
+            try:
+                mv_f = float(mv)
+                if math.isfinite(mv_f) and mv_f > 0:
+                    total_mv += mv_f
+            except (TypeError, ValueError):
+                pass
+        for p in positions_list:
+            sym = str(p.get("ticker") or "").strip().upper()
+            if not sym:
+                continue
+            val_obj = p.get("valuation") if isinstance(p.get("valuation"), collections.abc.Mapping) else {}
+            pnl_pct = p.get("unrealized_pnl_pct")
+            price_basis = "LIVE"
+            if pnl_pct is None and val_obj.get("unrealized_pnl_pct") is not None:
+                pnl_pct = val_obj.get("unrealized_pnl_pct")
+                price_basis = str(val_obj.get("basis") or "LAST_KNOWN").upper()
+            elif p.get("price") is None and val_obj.get("basis"):
+                price_basis = str(val_obj.get("basis")).upper()
+            weight_pct = risk_weights.get(sym, {}).get("weight_pct")
+            if weight_pct is None and total_mv > 0:
+                mv = p.get("market_value_usd") if p.get("market_value_usd") is not None else val_obj.get("market_value_usd")
+                try:
+                    mv_f = float(mv)
+                    if math.isfinite(mv_f) and mv_f > 0:
+                        weight_pct = round((mv_f / total_mv) * 100.0, 1)
+                except (TypeError, ValueError):
+                    pass
+            exposure_by_ticker[sym] = {
+                "held": True,
+                "weight_pct": weight_pct,
+                "risk_share_pct": risk_weights.get(sym, {}).get("risk_share_pct"),
+                "unrealized_pnl_pct": round(float(pnl_pct), 2) if pnl_pct is not None and math.isfinite(float(pnl_pct)) else None,
+                "price_basis": price_basis,
+            }
+
+    pending_proposal_tickers = set()
+    for prop in pending_proposals or []:
+        if isinstance(prop, collections.abc.Mapping):
+            for pos_chg in prop.get("positions") or []:
+                if isinstance(pos_chg, collections.abc.Mapping) and pos_chg.get("ticker"):
+                    pending_proposal_tickers.add(str(pos_chg["ticker"]).strip().upper())
+
+    is_halted = bool(payload_result is not None and payload_result.get("state") == "skipped")
+    has_pending = bool(pending_proposals or pending_improvements)
+    has_global_vetoes = len(global_vetoes) > 0
+
+    structured_recos: List[Dict[str, Any]] = []
+    for r in capture_stats.get("recos") or []:
+        sym = str(r.get("ticker") or "").strip().upper()
+        action = str(r.get("action") or "").strip().upper()
+        if not sym or not action:
+            continue
+        raw_row = raw_rows_by_ticker.get(sym) or {}
+        act_obs = actionable_obs.get(sym)
+        validity = str(raw_row.get("price_validity") or "UNAVAILABLE").strip().upper()
+        freshness = str(raw_row.get("freshness") or "UNAVAILABLE").strip().upper()
+        obs_time = _canonical_aware_iso(raw_row.get("observation_time"))
+        if obs_time and obs_time.endswith("+00:00"):
+            obs_time = obs_time[:-6] + "Z"
+        raw_price = raw_row.get("price")
+        try:
+            spot_val = float(raw_price) if raw_price is not None else None
+            if spot_val is not None and (not math.isfinite(spot_val) or spot_val <= 0):
+                spot_val = None
+        except (TypeError, ValueError):
+            spot_val = None
+
+        raw_level = r.get("level")
+        try:
+            level_val = float(raw_level) if raw_level is not None else None
+            if level_val is not None and (not math.isfinite(level_val) or level_val <= 0):
+                level_val = None
+        except (TypeError, ValueError):
+            level_val = None
+
+        # Deterministic direction_hint ONLY when contemporaneous actionable spot and target differ.
+        direction_hint = None
+        if act_obs is not None and level_val is not None:
+            act_spot = act_obs["price"]
+            if level_val > act_spot:
+                direction_hint = ">="
+            elif level_val < act_spot:
+                direction_hint = "<="
+
+        data_actionable = act_obs is not None
+        if is_halted or (action in _LONG_ENTRY_ACTIONS and has_global_vetoes):
+            item_status = "BLOCKED"
+        elif sym in pending_proposal_tickers:
+            item_status = "PENDING_APPROVAL"
+        elif action in _ACTIONABLE_ACTIONS:
+            item_status = "ACTIONABLE" if data_actionable else "INFORMATIONAL"
+        elif action in _INFORMATIONAL_ACTIONS:
+            item_status = "INFORMATIONAL"
+        else:
+            item_status = "UNAVAILABLE"
+
+        structured_recos.append({
+            "ticker": sym,
+            "action": action,
+            "level": level_val,
+            "direction_hint": direction_hint,
+            "price": spot_val,
+            "price_validity": validity,
+            "freshness": freshness,
+            "observation_time": obs_time,
+            "price_source": raw_row.get("price_source"),
+            "portfolio_exposure": exposure_by_ticker.get(sym),
+            "item_status": item_status,
+        })
+
+    conflicts = [
+        {"ticker": c.get("ticker"), "actions": list(c.get("actions") or [])}
+        for c in (capture_stats.get("conflicts") or [])
+        if isinstance(c, collections.abc.Mapping) and c.get("ticker")
+    ]
+
+    # Turn-level deterministic status (never inferred from narrative prose).
+    if is_halted:
+        turn_status = "BLOCKED"
+        status_reason = str(payload_result.get("reason") or "Council halt or state-absence veto active")
+    elif has_pending:
+        turn_status = "PENDING_APPROVAL"
+        status_reason = "Proposed changes require explicit Owner approval"
+    elif any(item["item_status"] == "BLOCKED" for item in structured_recos) and not any(
+        item["item_status"] == "ACTIONABLE" for item in structured_recos
+    ):
+        turn_status = "BLOCKED"
+        status_reason = "Active global risk veto blocks proposed entry"
+    elif any(item["item_status"] == "ACTIONABLE" for item in structured_recos):
+        turn_status = "ACTIONABLE"
+        status_reason = "Live market quotes verified for proposed setup"
+    elif structured_recos:
+        has_non_fresh_action = any(
+            item["action"] in _ACTIONABLE_ACTIONS and item["item_status"] != "ACTIONABLE"
+            for item in structured_recos
+        )
+        turn_status = "INFORMATIONAL"
+        status_reason = (
+            "Market data is stale, historical, or unavailable — advisory only"
+            if has_non_fresh_action
+            else "Advisory posture (no immediate execution proposed)"
+        )
+    elif has_analytics or market_status != "UNKNOWN":
+        turn_status = "INFORMATIONAL"
+        status_reason = "Advisory briefing only"
+    else:
+        turn_status = "UNAVAILABLE"
+        status_reason = "Market and analytics context unavailable"
+
+    return {
+        "as_of_utc": as_of_utc,
+        "market_status": market_status,
+        "market_freshness": market_freshness,
+        "status": turn_status,
+        "status_reason": status_reason,
+        "agreement_score_sa": sa_val if sa_status == "VALID" else None,
+        "agreement_score_status": sa_status,
+        "agreement_score_basis": sa_basis,
+        "agreement_score_note": "Inter-agent consensus strength (S_A), not a probability of trade success.",
+        "deterministic_facts": {
+            "regime": regime_meta.get("regime"),
+            "vix": regime_meta.get("vix_at_eval"),
+            "global_vetoes": global_vetoes,
+            "macro_shield_active": macro_shield_active,
+            "new_buy_limits": new_buy_limits,
+        },
+        "recommendations": structured_recos,
+        "conflicts": conflicts,
+        "pending_proposal_count": len(pending_proposals or []),
+        "pending_improvement_count": len(pending_improvements or []),
+    }
 
 
 def _log_alert_event(event: Dict[str, Any]) -> bool:
@@ -1934,6 +2238,7 @@ def chat_endpoint(req: ChatRequest):
 
             # Record each per-ticker recommendation as its own scorable decision_log row
             # (the payload path stores one SESSION-level blob the backtester cannot evaluate).
+            reco_capture_stats: Dict[str, Any] = {}
             _log_chat_recommendations(
                 full_response_original,
                 turn_id,
@@ -1942,6 +2247,7 @@ def chat_endpoint(req: ChatRequest):
                 precomputed_analytics=precomputed_analytics,
                 live_state=live_state,
                 snapshot_fingerprint=snapshot_fp,
+                capture_stats=reco_capture_stats,
             )
 
             # Reconcile active mandate alerts & auto-arm key-level triggers (never from halted/vetoed turns)
@@ -2050,6 +2356,19 @@ def chat_endpoint(req: ChatRequest):
             session_cost = framework.session_cost
             framework.log(f"[Diagnostics] Turn Cost: ${turn_cost:.4f} | Total Session Cost: ${session_cost:.4f}")
 
+            pending_proposals = PROPOSAL_STORE.list(status="pending", turn_id=turn_id)
+            pending_improvements = IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id)
+            recommendation_meta = _build_chat_recommendation_meta(
+                response_text=full_response_original,
+                raw_payload_json=raw_payload_json,
+                capture_stats=reco_capture_stats,
+                live_state=live_state,
+                precomputed_analytics=precomputed_analytics,
+                payload_result=payload_result,
+                pending_proposals=pending_proposals,
+                pending_improvements=pending_improvements,
+            )
+
             return {
                 "status": "success", 
                 "response": full_response.strip(),
@@ -2059,8 +2378,9 @@ def chat_endpoint(req: ChatRequest):
                 "fallback_occurred": fallback_occurred,
                 "warning": turn_warning,
                 "turn_id": turn_id,
-                "proposals": PROPOSAL_STORE.list(status="pending", turn_id=turn_id),
-                "improvement_proposals": IMPROVEMENT_STORE.list(status="pending", turn_id=turn_id),
+                "proposals": pending_proposals,
+                "improvement_proposals": pending_improvements,
+                "recommendation_meta": recommendation_meta,
             }
         except Exception as e:
             import traceback

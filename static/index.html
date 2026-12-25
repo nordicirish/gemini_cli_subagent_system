@@ -7,8 +7,8 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.35">
-    <link rel="stylesheet" href="modern_ui.css?v=18.72">
+    <link rel="stylesheet" href="styles.css?v=19.36">
+    <link rel="stylesheet" href="modern_ui.css?v=18.73">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -136,6 +136,12 @@
             </div>
         </header>
 
+        <!-- ─── Global Persistence-Degraded Banner (Visible Across All Workspace Views) ─── -->
+        <section id="persistence-degraded-banner" class="persistence-degraded-banner glass-panel" role="alert" aria-live="assertive" hidden>
+            <span class="persistence-degraded-icon" aria-hidden="true">⚠️</span>
+            <span id="persistence-degraded-text" class="persistence-degraded-text">Authoritative financial state degraded.</span>
+        </section>
+
         <!-- ─── Cloud Research Progress Banner (Auto-Shown on Pipeline Activity or Setup) ─── -->
         <section id="colab-progress-banner" class="colab-progress-banner glass-panel hidden" aria-live="polite">
             <div class="colab-progress-top">
@@ -197,6 +203,7 @@
                 <span class="cmd-metric"><span class="cmd-label">Cash</span><strong id="cmd-cash-val">—</strong></span>
                 <span class="cmd-metric"><span class="cmd-label" title="Active global risk circuit breakers">Risk Alerts</span><strong
                         id="cmd-vetoes-val">0</strong></span>
+                <span id="cmd-degraded-pill" class="cmd-degraded-pill" role="alert" hidden></span>
             </div>
             <div class="cmd-strip-actions" id="cmd-strip-actions"></div>
         </section>
@@ -270,13 +277,14 @@
                             </div>
                         </div>
                         <div class="table-toolbar-right">
+                            <span id="table-pro-hint" class="table-pro-hint" title="Switch to Pro (14) to inspect rVol, VWAP, Dealer (GEX) and momentum columns">Pro adds rVol, VWAP &amp; GEX</span>
                             <div class="table-view-toggle" role="group" aria-label="Table detail level">
                                 <button type="button" id="table-view-simple-btn" class="table-view-btn active"
                                     data-table-view="simple" aria-pressed="true"
                                     title="Clean view with plain-English signals (hides advanced quant columns)">Simple</button>
                                 <button type="button" id="table-view-pro-btn" class="table-view-btn"
                                     data-table-view="pro" aria-pressed="false"
-                                    title="Show all 14 technical, options flow, and momentum columns">Pro (14)</button>
+                                    title="Show all 14 columns including rVol, VWAP, Dealer (GEX), RSI, ATR%, Gap% and MACD">Pro (14)</button>
                             </div>
                             <div class="metric-guide-wrap">
                                 <button type="button" id="metric-guide-btn" class="table-density-btn"
@@ -350,6 +358,7 @@
 
         <section id="view-portfolio" class="workspace-view" data-view="portfolio" role="tabpanel"
             aria-labelledby="nav-portfolio" aria-label="Portfolio" hidden>
+            <div id="portfolio-degraded-banner" class="portfolio-degraded-banner" role="alert" aria-live="assertive" data-portfolio-stale="false" style="display: none;"></div>
             <div class="portfolio-layout">
                 <!-- Band 1: Portfolio KPI Summary Strip -->
                 <section id="portfolio-kpi-strip" class="portfolio-kpi-strip glass-panel portfolio-wide" aria-label="Portfolio summary">
@@ -944,7 +953,7 @@
                                         <span id="colab-mcp-transport-status" class="colab-mcp-transport-pill">Cloud: Checking…</span>
                                     </div>
                                     <button id="colab-run-all-btn" type="button" class="glow-btn outline mini colab-run-all-btn"
-                                        title="Run all 3 Google Colab cloud research tasks sequentially with live progress">▶ Refresh All Cloud Insights</button>
+                                        title="Run the 3 core Colab tasks (Options Flow, Filing Risk, Stock Finder) sequentially; T4/L4 GPU jobs run separately">▶ Refresh All Cloud Insights</button>
                                 </div>
                                 <div id="colab-setup-guidance" class="colab-setup-guidance" style="display: none;">
                                     <details class="tech-settings">
@@ -1412,9 +1421,9 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.83"></script>
-    <script src="app.js?v=19.69"></script>
-    <script src="modern_ui.js?v=18.94"></script>
+    <script src="portfolio.js?v=18.84"></script>
+    <script src="app.js?v=19.70"></script>
+    <script src="modern_ui.js?v=18.95"></script>
 </body>
 
 </html>

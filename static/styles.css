@@ -3950,6 +3950,178 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
     color: var(--accent);
 }
 
+/* ─── Persistence-Degraded & Portfolio-Degraded Banners, Freshness Tags, Risk & Brief Overflow ─── */
+.pulse-indicator.degraded {
+    background-color: var(--red);
+    box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.25);
+    animation: none;
+}
+
+.persistence-degraded-banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    border-left: 3px solid var(--red);
+    background: rgba(248, 81, 73, 0.12);
+    color: #ff9490;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.portfolio-degraded-banner {
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(248, 81, 73, 0.5);
+    border-left: 3px solid var(--red);
+    background: rgba(248, 81, 73, 0.14);
+    color: #ff7b72;
+    font-size: var(--text-sm);
+    font-weight: 700;
+}
+
+.cmd-degraded-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--red-dim);
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    color: #ff7b72;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.price-freshness-tag {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1.4;
+    vertical-align: middle;
+    text-transform: lowercase;
+}
+.price-freshness-tag.is-delayed {
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--accent);
+}
+.price-freshness-tag.is-historical {
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-secondary);
+}
+.price-freshness-tag.is-stale {
+    background: var(--yellow-dim);
+    color: var(--yellow);
+}
+.price-freshness-tag.is-invalid,
+.price-freshness-tag.is-unavailable {
+    background: var(--red-dim);
+    color: var(--red);
+}
+
+.table-pro-hint {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+#main-data-table-container:not(.view-simple) .table-pro-hint {
+    display: none;
+}
+
+.quant-risk-summary {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    padding: 4px 8px;
+    margin-bottom: 6px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-inset);
+    font-variant-numeric: tabular-nums;
+}
+
+.quant-corr-details,
+.quant-trim-details,
+.quant-bt-details {
+    margin-top: 6px;
+    font-size: var(--text-xs);
+}
+.quant-corr-details > summary,
+.quant-trim-details > summary,
+.quant-bt-details > summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-weight: 600;
+    padding: 3px 0;
+}
+.quant-bt-disclaimer {
+    margin-top: 6px;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.quant-error-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+.quant-error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.action-brief-overflow {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 2px;
+}
+.brief-overflow-btn {
+    background: var(--surface-inset);
+    border: 1px solid var(--panel-border-hover);
+    color: var(--accent);
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+}
+.brief-overflow-btn:hover,
+.brief-overflow-btn:focus-visible {
+    background: var(--surface-hover);
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.gem-dialog-input {
+    width: 100%;
+    margin: 10px 0 4px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--panel-border-hover);
+    background: var(--surface-inset);
+    color: var(--text-main);
+    font: inherit;
+    font-size: var(--text-sm);
+}
+.gem-dialog-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.gem-dialog-error {
+    color: var(--red);
+    font-size: var(--text-xs);
+    margin: 4px 0 6px;
+}
+
 #main-data-table-container.view-simple .pro-col {
     display: none;
 }

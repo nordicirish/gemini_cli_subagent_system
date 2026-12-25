@@ -119,14 +119,24 @@ function _friendlyRegimeLabel(upper) {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-// In-page, accessible replacement for the browser's native confirm / alert popups (UX Stage 4): focus moves into
-// the dialog, Tab stays inside it, Esc cancels, and focus returns to where it was.
-function _gemDialog({ message, confirmLabel = 'OK', cancelLabel = null, danger = false }) {
+// In-page, accessible replacement for the browser's native confirm / alert / prompt popups:
+// focus moves into the dialog, Tab stays inside it, Esc cancels, and focus returns to where it was.
+function _gemDialog({
+    message,
+    confirmLabel = 'OK',
+    cancelLabel = null,
+    danger = false,
+    inputPlaceholder = null,
+    inputDefault = '',
+    inputRequired = false,
+    inputRequiredMsg = 'A value is required.',
+}) {
     return new Promise((resolve) => {
+        const isPrompt = inputPlaceholder !== null;
         const uid = `gem-dialog-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay active gem-dialog-overlay';
-        overlay.setAttribute('role', 'alertdialog');
+        overlay.setAttribute('role', isPrompt ? 'dialog' : 'alertdialog');
         overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-describedby', `${uid}-msg`);
         const box = document.createElement('div');
@@ -135,6 +145,26 @@ function _gemDialog({ message, confirmLabel = 'OK', cancelLabel = null, danger =
         msg.id = `${uid}-msg`;
         msg.className = 'gem-dialog-msg';
         msg.textContent = String(message || '');
+        box.appendChild(msg);
+
+        let inputEl = null;
+        let errEl = null;
+        const focusables = [];
+        if (isPrompt) {
+            inputEl = document.createElement('input');
+            inputEl.type = 'text';
+            inputEl.className = 'gem-dialog-input';
+            inputEl.placeholder = String(inputPlaceholder || '');
+            inputEl.value = String(inputDefault || '');
+            inputEl.setAttribute('aria-label', String(message || 'Input'));
+            errEl = document.createElement('p');
+            errEl.className = 'gem-dialog-error';
+            errEl.setAttribute('role', 'alert');
+            errEl.hidden = true;
+            box.append(inputEl, errEl);
+            focusables.push(inputEl);
+        }
+
         const actions = document.createElement('div');
         actions.className = 'gem-dialog-actions';
         const buttons = [];
@@ -143,31 +173,61 @@ function _gemDialog({ message, confirmLabel = 'OK', cancelLabel = null, danger =
             cancel.type = 'button';
             cancel.className = 'glow-btn outline mini gem-dialog-cancel';
             cancel.textContent = cancelLabel;
-            cancel.addEventListener('click', () => close(false));
+            cancel.addEventListener('click', () => close(isPrompt ? null : false));
             actions.appendChild(cancel);
             buttons.push(cancel);
+            focusables.push(cancel);
         }
         const ok = document.createElement('button');
         ok.type = 'button';
         ok.className = `glow-btn mini gem-dialog-confirm${danger ? ' danger' : ''}`;
         ok.textContent = confirmLabel;
-        ok.addEventListener('click', () => close(true));
+        const submit = () => {
+            if (isPrompt) {
+                const val = String(inputEl ? inputEl.value : '').trim();
+                if (inputRequired && !val) {
+                    if (errEl) {
+                        errEl.textContent = inputRequiredMsg;
+                        errEl.hidden = false;
+                    }
+                    if (inputEl) inputEl.focus();
+                    return;
+                }
+                close(val);
+            } else {
+                close(true);
+            }
+        };
+        ok.addEventListener('click', submit);
         actions.appendChild(ok);
         buttons.push(ok);
-        box.append(msg, actions);
+        focusables.push(ok);
+        box.appendChild(actions);
         overlay.appendChild(box);
+
+        if (inputEl) {
+            inputEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submit();
+                }
+            });
+            inputEl.addEventListener('input', () => {
+                if (errEl && !errEl.hidden) errEl.hidden = true;
+            });
+        }
 
         const prevFocus = document.activeElement;
         const onKey = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                close(false);
-            } else if (e.key === 'Tab' && buttons.length) {
-                const idx = buttons.indexOf(document.activeElement);
-                const next = e.shiftKey ? (idx <= 0 ? buttons.length - 1 : idx - 1) : (idx + 1) % buttons.length;
+                close(isPrompt ? null : false);
+            } else if (e.key === 'Tab' && focusables.length) {
+                const idx = focusables.indexOf(document.activeElement);
+                const next = e.shiftKey ? (idx <= 0 ? focusables.length - 1 : idx - 1) : (idx + 1) % focusables.length;
                 e.preventDefault();
-                buttons[next].focus();
+                focusables[next].focus();
             }
         };
         function close(result) {
@@ -180,7 +240,8 @@ function _gemDialog({ message, confirmLabel = 'OK', cancelLabel = null, danger =
         }
         document.addEventListener('keydown', onKey, true);
         document.body.appendChild(overlay);
-        (cancelLabel && danger ? buttons[0] : ok).focus();
+        if (inputEl) inputEl.focus();
+        else (cancelLabel && danger ? buttons[0] : ok).focus();
     });
 }
 
@@ -196,8 +257,21 @@ function gemConfirm(message, opts = {}) {
 function gemNotice(message) {
     return _gemDialog({ message, confirmLabel: 'OK' });
 }
+
+function gemPrompt(message, opts = {}) {
+    return _gemDialog({
+        message,
+        confirmLabel: opts.confirmLabel || 'Submit',
+        cancelLabel: opts.cancelLabel || 'Cancel',
+        inputPlaceholder: opts.placeholder != null ? opts.placeholder : '',
+        inputDefault: opts.defaultValue != null ? opts.defaultValue : '',
+        inputRequired: opts.required !== false,
+        inputRequiredMsg: opts.requiredMessage || 'A reason is required.',
+    });
+}
 window.gemConfirm = gemConfirm;
 window.gemNotice = gemNotice;
+window.gemPrompt = gemPrompt;
 
 // Rule IDs (ENH_72, MANDATE_36, ENH_16_E …) are for the LLM/rule engine, never the trader UI.
 // Strips them from backend-supplied prose, e.g. "(ENH_57 exempts biotechs)" -> "(exempts biotechs)".
@@ -257,7 +331,7 @@ function setWorkspaceView(view, opts = {}) {
     }
     if (target === 'portfolio' && typeof fetchAnalyticsAndBacktest === 'function') {
         const now = Date.now();
-        if (!_backtestFetchInFlight && (!(_lastBacktestFetchMs > 0) || (now - _lastBacktestFetchMs) >= 15000)) {
+        if (!_backtestFetchInFlight && (_lastAnalyticsError || !(_lastBacktestFetchMs > 0) || (now - _lastBacktestFetchMs) >= 15000)) {
             fetchAnalyticsAndBacktest();
         }
     }
@@ -1053,6 +1127,95 @@ function _sortValueFor(row, key) {
     return row[key];
 }
 
+// Parse strict aware ISO-8601 UTC/offset timestamp into epoch ms; rejects naive or -00:00.
+function _parseAwareIsoMs(raw) {
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim();
+    if (!s || /-00:00$/.test(s)) return null;
+    if (!/(?:Z|[+-]\d{2}:\d{2})$/i.test(s)) return null;
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) ? ms : null;
+}
+
+function _formatAgeShort(ageSec) {
+    if (!Number.isFinite(ageSec) || ageSec < 0) return '';
+    if (ageSec < 5) return 'just now';
+    if (ageSec < 60) return `${Math.round(ageSec)}s ago`;
+    if (ageSec < 3600) return `${Math.round(ageSec / 60)}m ago`;
+    if (ageSec < 86400) return `${Math.round(ageSec / 3600)}h ago`;
+    return `${Math.round(ageSec / 86400)}d ago`;
+}
+
+// Formats header "Updated:" from the backend's genuine snapshot UTC timestamp (never Date.now()).
+function _renderSnapshotTimestamp(state) {
+    if (!dUpdated) return;
+    const metaUtc = state && state._meta && typeof state._meta.timestamp_utc === 'string'
+        ? state._meta.timestamp_utc
+        : null;
+    const fallbackAware = !metaUtc && state && typeof state.timestamp === 'string'
+        ? state.timestamp
+        : null;
+    const rawIso = metaUtc || fallbackAware;
+    const ms = _parseAwareIsoMs(rawIso);
+    if (ms === null) {
+        dUpdated.textContent = 'Unavailable';
+        dUpdated.removeAttribute('data-snapshot-utc');
+        _setClass(dUpdated, 'text-yellow', true);
+        _setClass(dUpdated, 'is-stale-ts', true);
+        dUpdated.title = 'Backend snapshot UTC timestamp unavailable';
+        return;
+    }
+    const ageSec = Math.max(0, (Date.now() - ms) / 1000);
+    const statusUpper = String((state && state.status) || '').toUpperCase();
+    const staleThresholdSec = statusUpper === 'OPEN' ? 180 : 900;
+    const isStale = ageSec > staleThresholdSec;
+    const ageTxt = _formatAgeShort(ageSec);
+    const timeTxt = new Date(ms).toLocaleTimeString();
+    dUpdated.textContent = isStale ? `${timeTxt} (${ageTxt} · stale)` : `${timeTxt} (${ageTxt})`;
+    dUpdated.setAttribute('data-snapshot-utc', rawIso.trim());
+    _setClass(dUpdated, 'text-yellow', Boolean(state && state.is_heavy_refresh) || isStale);
+    _setClass(dUpdated, 'is-stale-ts', isStale);
+    const parts = [`Snapshot UTC: ${rawIso.trim()}`];
+    if (isStale) parts.push('Market snapshot is stale');
+    if (state && state.is_heavy_refresh) parts.push('Full data refresh in progress');
+    dUpdated.title = parts.join(' · ');
+}
+
+// Per-row price validity & freshness badge (using backend classifications verbatim).
+function _priceFreshnessMeta(row) {
+    if (!row || typeof row !== 'object') return { tagHtml: '', title: '', cls: '' };
+    const validity = row.price_validity ? String(row.price_validity).trim().toUpperCase() : '';
+    const freshness = row.freshness ? String(row.freshness).trim().toUpperCase() : '';
+    const source = row.price_source ? String(row.price_source).trim() : '';
+    const obsIso = row.observation_time ? String(row.observation_time).trim() : '';
+    const obsMs = _parseAwareIsoMs(obsIso);
+    const obsTxt = obsMs !== null ? `${new Date(obsMs).toLocaleTimeString()} (${_formatAgeShort(Math.max(0, (Date.now() - obsMs) / 1000))})` : (obsIso || '');
+    const parts = [];
+    if (validity) parts.push(`Validity: ${validity}`);
+    if (freshness) parts.push(`Freshness: ${freshness}`);
+    if (source) parts.push(`Source: ${source}`);
+    if (obsTxt) parts.push(`Observed: ${obsTxt}`);
+    const title = parts.join(' · ');
+
+    if (!validity && !freshness) return { tagHtml: '', title, cls: '' };
+    if (validity === 'INVALID') {
+        return { tagHtml: `<span class="price-freshness-tag is-invalid" title="${_escAlertHtml(title)}">invalid</span>`, title, cls: 'is-invalid' };
+    }
+    if (validity === 'UNAVAILABLE' || freshness === 'UNAVAILABLE') {
+        return { tagHtml: row.price != null ? `<span class="price-freshness-tag is-unavailable" title="${_escAlertHtml(title)}">unavail</span>` : '', title, cls: 'is-unavailable' };
+    }
+    if (validity === 'STALE' || freshness === 'STALE') {
+        return { tagHtml: `<span class="price-freshness-tag is-stale" title="${_escAlertHtml(title)}">stale</span>`, title, cls: 'is-stale' };
+    }
+    if (freshness === 'HISTORICAL') {
+        return { tagHtml: `<span class="price-freshness-tag is-historical" title="${_escAlertHtml(title)}">close</span>`, title, cls: 'is-historical' };
+    }
+    if (freshness === 'DELAYED') {
+        return { tagHtml: `<span class="price-freshness-tag is-delayed" title="${_escAlertHtml(title)}">delayed</span>`, title, cls: 'is-delayed' };
+    }
+    return { tagHtml: '', title, cls: 'is-current' };
+}
+
 // Render the data table with bifurcated sections
 function renderTable(tickers, state) {
     if (!tickers || !tickers.length) return;
@@ -1382,6 +1545,8 @@ function renderTable(tickers, state) {
         const rvolDisplay = hasRvol ? `${rvolNum.toFixed(2)}x` : '—';
         const safeSym = _escAlertHtml(sym);
         const plainSig = _plainSignalFor(row);
+        const freshMeta = _priceFreshnessMeta(row);
+        const priceTitleAttr = freshMeta.title ? ` title="${_escAlertHtml(freshMeta.title)}"` : '';
         return `
             <tr class="chart-clickable" draggable="true" data-ticker="${safeSym}" tabindex="0" title="Open ${safeSym} details (click or Enter) · drag to reorder">
                 <td class="ticker-cell ${row._isScout ? 'is-scout' : ''}" data-sec-ticker="${safeSym}">
@@ -1389,7 +1554,7 @@ function renderTable(tickers, state) {
                     <a class="open-charts-link" href="open_charts.html?symbol=${encodeURIComponent(sym)}" target="quant-terminal" title="Open ${safeSym} in Quant Terminal" aria-label="Open ${safeSym} in Quant Terminal">📈</a>
                     ${scoutIndicator}${heldPlanHtml}${secBadgeHtml}${secNlpBadgeHtml}
                 </td>
-                <td class="num-col ${pClass}">${isNum(row.price) ? `$${p}` : p}</td>
+                <td class="num-col ${pClass}"${priceTitleAttr}>${isNum(row.price) ? `$${p}` : p}${freshMeta.tagHtml}</td>
                 <td class="num-col ${dayColor}">${_dirGlyph(row.session_change_pct)}${fmtSigned(row.session_change_pct, 2)}</td>
                 <td class="num-col pro-col ${gapColor}">${fmtSigned(row.gap_percent, 2)}</td>
                 <td class="num-col pro-col">${formatVol(row.volume)}</td>
@@ -1668,8 +1833,51 @@ if (!document._gemDelegatedActionsBound) {
         const planBtn = target.closest('[data-plan-ticker]');
         if (planBtn && !planBtn.classList.contains('row-plan-btn')) {
             if (typeof openExecutionPlanModal === 'function') openExecutionPlanModal(planBtn.dataset.planTicker);
+            return;
+        }
+        const retryAnalyticsBtn = target.closest('[data-retry-analytics]');
+        if (retryAnalyticsBtn) {
+            if (typeof fetchAnalyticsAndBacktest === 'function') fetchAnalyticsAndBacktest();
+            return;
+        }
+        const dismissMacroBtn = target.closest('[data-ack-macro-alert]');
+        if (dismissMacroBtn) {
+            const macroKey = dismissMacroBtn.getAttribute('data-ack-macro-alert') || '';
+            const obsVal = Number(dismissMacroBtn.getAttribute('data-ack-macro-val'));
+            if (macroKey) {
+                _ackedInformationalMacroAlerts.set(macroKey, Number.isFinite(obsVal) ? obsVal : null);
+                if (_lastRenderState) pollData({ refreshLists: false });
+            }
+            return;
+        }
+        const expandBriefBtn = target.closest('[data-brief-expand-all]');
+        if (expandBriefBtn) {
+            _briefShowAll = !_briefShowAll;
+            renderActionBrief(_lastBriefState || _lastRenderState, _lastBriefAnalytics || _lastQuantAnalytics);
         }
     });
+}
+
+// Session-local acknowledgements for informational macro alerts (never suppresses active global vetoes).
+const _ackedInformationalMacroAlerts = new Map();
+let _briefShowAll = false;
+let _lastBriefState = null;
+let _lastBriefAnalytics = null;
+let _lastAnalyticsError = null;
+
+function _syncPersistenceDegradedBanner(isDegraded, detailText) {
+    const banner = document.getElementById('persistence-degraded-banner');
+    const textEl = document.getElementById('persistence-degraded-text');
+    if (!banner) return;
+    if (!isDegraded) {
+        banner.hidden = true;
+        if (textEl) textEl.textContent = '';
+        return;
+    }
+    if (textEl) {
+        textEl.textContent = `Authoritative financial persistence degraded — ${detailText || 'portfolio and financial state cannot be verified'}. Market quotes shown are non-authoritative.`;
+    }
+    banner.hidden = false;
 }
 
 let _pollInFlight = false;
@@ -1802,45 +2010,68 @@ async function pollData(options = {}) {
         }
 
         if (state && Object.keys(state).length > 0) {
-            dIndicator.classList.add('active');
-            let displayStatus = state.status || 'FETCHING DATA...';
-            if (displayStatus === 'UNKNOWN') displayStatus = 'FETCHING DATA...';
-            dStatus.textContent = displayStatus;
-            
-            let statColor = 'var(--green)';
-            if(state.status === 'PRE-MARKET') statColor = 'var(--accent)';
-            else if(state.status === 'AFTER-HOURS') statColor = 'var(--purple)';
-            else if(state.status === 'CLOSED') statColor = 'var(--red)';
-            else if(displayStatus === 'FETCHING DATA...') statColor = 'var(--yellow)';
-            dStatus.style.color = statColor;
+            const rawStatus = String(state.status || '');
+            const metaReliability = String((state._meta && state._meta.reliability) || '').toUpperCase();
+            const isPersistenceDegraded = Boolean(
+                state.financial_state_valid === false
+                || metaReliability === 'DEGRADED'
+                || /^DEGRADED\b/i.test(rawStatus)
+            );
+            const persistenceErr = String(
+                state.persistence_error
+                || (state._meta && state._meta.persistence_error)
+                || (isPersistenceDegraded ? rawStatus : '')
+            ).trim();
 
-            // Updated time
-            const ts = new Date(state._meta?.timestamp_iso || Date.now());
-            dUpdated.textContent = ts.toLocaleTimeString();
+            if (isPersistenceDegraded) {
+                _setClass(dIndicator, 'active', false);
+                _setClass(dIndicator, 'degraded', true);
+                dStatus.textContent = 'DEGRADED · Persistence';
+                dStatus.style.color = 'var(--red)';
+                dStatus.title = persistenceErr || 'Authoritative financial state unavailable';
+                _syncPersistenceDegradedBanner(true, persistenceErr);
+            } else {
+                _setClass(dIndicator, 'degraded', false);
+                dIndicator.classList.add('active');
+                let displayStatus = rawStatus || 'FETCHING DATA...';
+                if (displayStatus === 'UNKNOWN') displayStatus = 'FETCHING DATA...';
+                dStatus.textContent = displayStatus;
+                dStatus.title = '';
+
+                let statColor = 'var(--green)';
+                if (state.status === 'PRE-MARKET') statColor = 'var(--accent)';
+                else if (state.status === 'AFTER-HOURS') statColor = 'var(--purple)';
+                else if (state.status === 'CLOSED') statColor = 'var(--red)';
+                else if (displayStatus === 'FETCHING DATA...') statColor = 'var(--yellow)';
+                dStatus.style.color = statColor;
+                _syncPersistenceDegradedBanner(false, '');
+            }
+
+            // Updated time from canonical backend UTC snapshot timestamp (never Date.now())
+            _renderSnapshotTimestamp(state);
 
             // Volatility Regime pill
             updateVolatilityRegimePill(state);
 
             if (state.precomputed_analytics && typeof state.precomputed_analytics === 'object') {
                 _lastQuantAnalytics = state.precomputed_analytics;
+                window._lastQuantAnalytics = _lastQuantAnalytics;
+                _lastAnalyticsError = null;
                 _lastAnalyticsLiveFetchMs = Date.now();
                 renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
             } else {
-                const stateStamp = String(state.timestamp || '');
+                const stateStamp = String((state._meta && state._meta.timestamp_utc) || state.timestamp || '');
                 const hasLiveQuotes = Array.isArray(state.tickers)
                     && state.tickers.some((t) => t && t.price_validity === 'VALID' && Number(t.price) > 0);
                 const missingTranchesNow = _analyticsHasUnpricedPositions(_lastQuantAnalytics, state);
                 const cycleAdvanced = Boolean(stateStamp && stateStamp !== _lastAnalyticsStateStamp);
-                const staleInterval = (Date.now() - _lastAnalyticsLiveFetchMs) >= 15000;
-                if (hasLiveQuotes && (missingTranchesNow || cycleAdvanced || staleInterval)) {
+                const elapsedMs = Date.now() - _lastAnalyticsLiveFetchMs;
+                const staleInterval = hasLiveQuotes ? elapsedMs >= 15000 : elapsedMs >= 60000;
+                if ((hasLiveQuotes && (missingTranchesNow || cycleAdvanced || staleInterval)) || (!hasLiveQuotes && staleInterval && (!_lastQuantAnalytics || _lastAnalyticsError))) {
                     if (stateStamp) _lastAnalyticsStateStamp = stateStamp;
                     refreshQuantAnalyticsLive();
                 }
             }
-
-            // Heavy Refresh indicator
-            _setClass(dUpdated, 'text-yellow', Boolean(state.is_heavy_refresh));
-            dUpdated.title = state.is_heavy_refresh ? 'Full data refresh in progress' : '';
 
             // Render table with bifurcated sections
             renderTable(state.tickers, state);
@@ -1859,6 +2090,18 @@ async function pollData(options = {}) {
                 if (Array.isArray(_lastWatchlistItems)) {
                     renderWatchlist(_lastWatchlistItems);
                 }
+                const backendVetoes = (_lastQuantAnalytics && Array.isArray(_lastQuantAnalytics.global_vetoes))
+                    ? _lastQuantAnalytics.global_vetoes
+                    : null;
+                const activeVetoRuleIds = new Set(
+                    (backendVetoes || []).map((v) => String((v && v.rule_id) || '').toUpperCase()).filter(Boolean)
+                );
+                const activeVetoActions = new Set(
+                    (backendVetoes || []).map((v) => String((v && v.action) || '').toUpperCase()).filter(Boolean)
+                );
+                const hasBackendVetoData = backendVetoes !== null;
+                const volVetoActive = activeVetoRuleIds.has('ENH_72') || activeVetoActions.has('VETO_NEW_RISK');
+                const spyVetoActive = activeVetoRuleIds.has('MANDATE_48') || activeVetoActions.has('FREEZE_NEW_CAPITAL');
                 let hudHtml = '';
                 
                 currentMacroTickers.forEach(tickerStr => {
@@ -1866,10 +2109,12 @@ async function pollData(options = {}) {
                     const displayTicker = tickerStr.replace(/^\^/, '');
                     const symUpper = tickerStr.toUpperCase();
                     const isMacroVeto = Boolean(
-                        row && (
-                            (symUpper === '^VIX' && Number(row.price) > 20) ||
-                            (symUpper === '^VVIX' && Number(row.price) > 105)
-                        )
+                        hasBackendVetoData
+                            ? (
+                                ((symUpper === '^VIX' || symUpper === '^VVIX') && volVetoActive)
+                                || (symUpper === 'SPY' && spyVetoActive)
+                            )
+                            : false
                     );
                     const label = MACRO_LABELS[tickerStr] || tickerStr;
                     const subtitleRaw = MACRO_SUBTITLES[tickerStr] || (label !== tickerStr ? label : '');
@@ -1945,7 +2190,9 @@ async function pollData(options = {}) {
                 
                 dDynamicMacroCards.innerHTML = hudHtml;
                 
-                // Alerts mapping
+                // Alerts mapping: backend global_vetoes are authoritative (never duplicated in JS
+                // thresholds, never suppressible by acknowledgement). Intraday IEF ETF move is
+                // clearly distinguished from the 20-day Bonds (Rates + Credit) header indicator.
                 const alertsContent = document.getElementById('alerts-content');
                 const topBar = document.getElementById('top-alert-bar');
                 const vix = state.tickers.find(t => t.ticker === '^VIX');
@@ -1954,28 +2201,59 @@ async function pollData(options = {}) {
                 const alertKeys = [];
                 const dynamicUpdates = {};
                 const renderedAlertTickers = new Set();
-                
+
                 const vixChangePct = vix
                     ? (Number.isFinite(Number(vix.session_change_pct)) ? Number(vix.session_change_pct) : Number(vix.gap_percent))
                     : NaN;
-                if (vix && Number(vix.price) > 20 && Number.isFinite(vixChangePct) && vixChangePct > 2.0) {
-                    const vixSign = vixChangePct >= 0 ? '+' : '';
-                    const vixLiveText = `${Number(vix.price).toFixed(2)} (${vixSign}${vixChangePct.toFixed(2)}%)`;
-                    alertsHtml += `<div class="alert-item critical" data-ticker="^VIX"><span>⚠️ FEAR ALERT: VIX SPIKING <span class="vix-spike-pct">${vixLiveText}</span></span></div>`;
-                    renderedAlertTickers.add('^VIX');
-                    alertKeys.push('^VIX:FEAR');
-                    dynamicUpdates['.vix-spike-pct'] = vixLiveText;
-                }
                 const iefChangePct = ief
                     ? (Number.isFinite(Number(ief.session_change_pct)) ? Number(ief.session_change_pct) : Number(ief.gap_percent))
                     : NaN;
-                if (ief && Number.isFinite(iefChangePct) && iefChangePct < -0.15) {
-                    const iefPctText = `${iefChangePct.toFixed(2)}%`;
-                    alertsHtml += `<div class="alert-item warning" data-ticker="IEF"><span>📉 BOND ALERT: YIELDS RISING (IEF <span class="ief-bond-pct">${iefPctText}</span>)</span></div>`;
-                    renderedAlertTickers.add('IEF');
-                    alertKeys.push('IEF:BOND');
-                    dynamicUpdates['.ief-bond-pct'] = iefPctText;
-                }
+
+                (backendVetoes || []).forEach((v, idx) => {
+                    if (!v || typeof v !== 'object') return;
+                    const rid = String(v.rule_id || '').toUpperCase();
+                    const act = String(v.action || '').toUpperCase();
+                    if (rid === 'IEF_YIELD_ALERT' || act === 'YIELDS_RISING_RISK') {
+                        // Intraday Treasury ETF move: informational notice, distinct from 20D Bonds indicator,
+                        // supports session-local acknowledgement (re-arms if IEF drops >= 0.25% further).
+                        const ackedAt = _ackedInformationalMacroAlerts.get('IEF_INTRADAY');
+                        const rearmed = ackedAt !== undefined && Number.isFinite(iefChangePct) && Number.isFinite(ackedAt) && iefChangePct <= (ackedAt - 0.25);
+                        if (rearmed) _ackedInformationalMacroAlerts.delete('IEF_INTRADAY');
+                        if (!_ackedInformationalMacroAlerts.has('IEF_INTRADAY')) {
+                            const iefPctText = Number.isFinite(iefChangePct) ? `${iefChangePct.toFixed(2)}%` : '';
+                            const iefTitle = 'Intraday IEF 7-10Y Treasury ETF price move (distinct from the 20-day Bonds Rates + Credit stress indicator). Dismiss hides until IEF drops an additional 0.25%.';
+                            alertsHtml += `<div class="alert-item warning" data-ticker="IEF" data-macro-alert="IEF_INTRADAY" title="${_escAlertHtml(iefTitle)}"><span>📉 INTRADAY TREASURY ETF (IEF <span class="ief-bond-pct">${iefPctText || 'down'}</span>) — rising yields headwind</span><button type="button" class="alert-dismiss-btn" data-ack-macro-alert="IEF_INTRADAY" data-ack-macro-val="${Number.isFinite(iefChangePct) ? iefChangePct.toFixed(2) : ''}" aria-label="Acknowledge intraday Treasury ETF alert" title="Dismiss for this session (re-arms if IEF falls 0.25% further)">&times;</button></div>`;
+                            renderedAlertTickers.add('IEF');
+                            alertKeys.push('IEF:INTRADAY');
+                            if (iefPctText) dynamicUpdates['.ief-bond-pct'] = iefPctText;
+                        }
+                        return;
+                    }
+                    // Authoritative active global vetoes (e.g., ENH_72 volatility veto, MANDATE_48 SPY SHORT_GAMMA):
+                    // non-suppressible so a genuine active global veto can never be acknowledged away.
+                    if (rid === 'ENH_72' || act === 'VETO_NEW_RISK') {
+                        const vixLiveText = vix && Number.isFinite(Number(vix.price))
+                            ? `${Number(vix.price).toFixed(2)}${Number.isFinite(vixChangePct) ? ` (${vixChangePct >= 0 ? '+' : ''}${vixChangePct.toFixed(2)}%)` : ''}`
+                            : '';
+                        const reasonClean = _escAlertHtml(_stripRuleIds(v.reason || 'Volatility risk veto active'));
+                        const bodyTxt = vixLiveText
+                            ? `⚠️ RISK VETO: VOLATILITY ELEVATED — VIX <span class="vix-spike-pct">${vixLiveText}</span>`
+                            : `⚠️ RISK VETO: ${reasonClean}`;
+                        alertsHtml += `<div class="alert-item critical" data-ticker="^VIX" data-global-veto="true" title="${reasonClean} (Active risk guard — clears automatically when conditions recover)"><span>${bodyTxt}</span></div>`;
+                        renderedAlertTickers.add('^VIX');
+                        alertKeys.push('VETO:ENH_72');
+                        if (vixLiveText) dynamicUpdates['.vix-spike-pct'] = vixLiveText;
+                    } else if (rid === 'MANDATE_48' || act === 'FREEZE_NEW_CAPITAL') {
+                        const reasonClean = _escAlertHtml(_stripRuleIds(v.reason || 'SPY dealer short gamma — new capital deployment restricted'));
+                        alertsHtml += `<div class="alert-item critical" data-ticker="SPY" data-global-veto="true" title="${reasonClean} (Active risk guard — clears automatically when SPY dealer gamma turns positive)"><span>🛡️ RISK VETO: SPY SHORT GAMMA — new entries restricted</span></div>`;
+                        renderedAlertTickers.add('SPY');
+                        alertKeys.push('VETO:MANDATE_48');
+                    } else {
+                        const reasonClean = _escAlertHtml(_stripRuleIds(v.reason || _friendlyEnum(act) || 'Global risk veto active'));
+                        alertsHtml += `<div class="alert-item critical" data-global-veto="true" title="${reasonClean}"><span>⚠️ RISK VETO: ${reasonClean}</span></div>`;
+                        alertKeys.push(`VETO:${rid || idx}`);
+                    }
+                });
 
                 const alertState = state.alerts || {};
                 const rawUnacked = Array.isArray(alertState.unacknowledged_events) ? alertState.unacknowledged_events : [];
@@ -4138,6 +4416,13 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
     _renderCommandStripPlanButtons(positions);
     const unsavedNote = adjusted ? ' · includes unsaved holdings edits (Sync to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
+    const nonLiveBasis = positions.reduce((acc, p) => acc || (p && p._priceBasis ? p._priceBasis : null), null);
+    const basisTag = nonLiveBasis === 'LAST_CLOSE' ? ' (close)' : (nonLiveBasis ? ' (last)' : '');
+    const basisDesc = nonLiveBasis === 'LAST_CLOSE'
+        ? 'at last regular-session close'
+        : (nonLiveBasis ? 'at last known quotes' : 'at live prices');
+    const unpricedCount = positions.filter((p) => p && Number(p.shares) > 0 && !(Number.isFinite(Number(p.market_value_usd)) && p.market_value_usd !== null)).length;
+    const unpricedNote = unpricedCount > 0 ? ` · ${unpricedCount} unpriced` : '';
 
     if (pnlEl) {
         let totalCostUsd = 0;
@@ -4159,13 +4444,13 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
             const arrow = totalPnlUsd >= 0 ? '▲' : '▼';
             const pctTxt = pct !== null ? ` (${sign}${pct.toFixed(1)}%)` : '';
             const absUsd = Math.abs(totalPnlUsd).toLocaleString('en-US', { maximumFractionDigits: 0 });
-            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}`;
+            pnlEl.textContent = `${arrow} ${totalPnlUsd >= 0 ? '+' : '−'}$${absUsd}${pctTxt}${basisTag}`;
             pnlEl.className = totalPnlUsd >= 0 ? 'text-green' : 'text-red';
         } else {
             pnlEl.textContent = '—';
             pnlEl.className = 'text-muted';
         }
-        pnlEl.title = adjusted ? `Unrealized P&L${unsavedNote}` : 'Unrealized P&L at live prices';
+        pnlEl.title = `Unrealized P&L ${basisDesc}${unpricedNote}${unsavedNote}`;
     }
 
     if (eqEl) {
@@ -4194,14 +4479,16 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
             totalMvUsd += cashEurNum * fxRate;
         }
         eqEl.title = (cashIncluded
-            ? 'Holdings at live prices + cash (same as Portfolio TOTAL)'
-            : 'Holdings only — cash or live EUR/USD rate not loaded yet') + unsavedNote;
+            ? `Holdings ${basisDesc} + cash (same as Portfolio TOTAL)`
+            : `Holdings only (${basisDesc}) — cash or live EUR/USD rate not loaded yet`) + unpricedNote + unsavedNote;
         if (hasMvUsd && hasMvEur) {
-            eqEl.textContent = `$${totalMvUsd.toFixed(0)} (€${totalMvEur.toFixed(0)})`;
+            const usdFmt = Math.round(totalMvUsd).toLocaleString('en-US');
+            const eurFmt = Math.round(totalMvEur).toLocaleString('en-US');
+            eqEl.textContent = `$${usdFmt} (€${eurFmt})${basisTag}${unpricedNote}`;
         } else if (hasMvUsd) {
-            eqEl.textContent = `$${totalMvUsd.toFixed(2)}`;
+            eqEl.textContent = `$${totalMvUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${basisTag}${unpricedNote}`;
         } else if (positions.length > 0) {
-            eqEl.textContent = `${positions.length} Held`;
+            eqEl.textContent = `${positions.length} Held (unpriced)`;
         } else {
             eqEl.textContent = '—';
         }
@@ -4452,16 +4739,18 @@ function _renderPortfolioKpiStrip(k) {
     const cashEur = k.cashEur;
     const rate = k.rate;
     const cashUsd = cashEur !== null && rate !== null && rate > 0 ? cashEur * rate : null;
+    const basisNote = k.priceBasis === 'LAST_CLOSE' ? 'last close' : (k.priceBasis && k.priceBasis !== 'LIVE' ? 'last known' : '');
+    const unpricedPart = k.unpriced > 0 ? `${k.unpriced} unpriced` : '';
     if (k.priced > 0) {
         const eqUsd = k.mv + (cashUsd !== null ? cashUsd : 0);
         const eqEur = k.mvEur !== null ? k.mvEur + (cashEur !== null && cashUsd !== null ? cashEur : 0) : null;
-        setTile('pf-kpi-equity', _posMoney(eqUsd, '$'), eqEur === null ? 'Holdings only' : _posMoney(eqEur, '€'));
-        const holdSub = k.unpriced > 0
-            ? `${k.mvEur === null ? '—' : _posMoney(k.mvEur, '€')} · ${k.unpriced} unpriced`
-            : (k.mvEur === null ? '—' : _posMoney(k.mvEur, '€'));
+        const eqSub = [eqEur === null ? 'Holdings only' : _posMoney(eqEur, '€'), basisNote, unpricedPart].filter(Boolean).join(' · ');
+        setTile('pf-kpi-equity', _posMoney(eqUsd, '$'), eqSub);
+        const holdSub = [k.mvEur === null ? '—' : _posMoney(k.mvEur, '€'), basisNote, unpricedPart].filter(Boolean).join(' · ');
         setTile('pf-kpi-holdings', _posMoney(k.mv, '$'), holdSub);
     } else {
-        setTile('pf-kpi-equity', cashUsd !== null ? _posMoney(cashUsd, '$') : '—', cashEur !== null ? _posMoney(cashEur, '€') : '—');
+        const eqSub = [cashEur !== null ? _posMoney(cashEur, '€') : '—', unpricedPart].filter(Boolean).join(' · ');
+        setTile('pf-kpi-equity', cashUsd !== null ? _posMoney(cashUsd, '$') : '—', eqSub);
         setTile('pf-kpi-holdings', '—', k.unpriced > 0 ? `${k.unpriced} awaiting quote` : '—');
     }
     const todayMain = k.todayPct === null ? '—' : `${k.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(k.todayPct).toFixed(2)}%`;
@@ -4469,7 +4758,7 @@ function _renderPortfolioKpiStrip(k) {
     setTile('pf-kpi-today', todayMain, todaySub, k.today === null ? 'text-muted' : _posCls(k.today));
 
     const pnlMain = k.pnl === null ? '—' : _posPnlText(k.pnl, '$', k.pnlPct);
-    const pnlSub = k.pnl !== null && k.pnlEur !== null ? _posSigned(k.pnlEur, '€') : '—';
+    const pnlSub = [k.pnl !== null && k.pnlEur !== null ? _posSigned(k.pnlEur, '€') : '—', basisNote].filter(Boolean).join(' · ');
     setTile('pf-kpi-pnl', pnlMain, pnlSub, k.pnl === null ? 'text-muted' : _posCls(k.pnl));
 
     if (cashUsd !== null) {
@@ -4507,10 +4796,11 @@ function _renderPositionsFoot(list) {
     const cashInput = document.getElementById('cash-input-eur');
     const cashEur = cashInput && cashInput.value !== '' ? _posNum(cashInput.value) : null;
     const rate = typeof currentEurUsdRate !== 'undefined' ? _posNum(currentEurUsdRate) : null;
+    const priceBasis = list.reduce((acc, p) => acc || (p && p._priceBasis ? p._priceBasis : null), null) || 'LIVE';
 
     _renderPortfolioKpiStrip({
         mv: t.mv, mvEur, priced: t.priced, unpriced,
-        today, todayPct, pnl, pnlPct, pnlEur, cashEur, rate,
+        today, todayPct, pnl, pnlPct, pnlEur, cashEur, rate, priceBasis,
     });
 
     if (!foot) return;
@@ -4567,10 +4857,14 @@ function renderPositionsTable(positions) {
             : 'Includes unsaved share/WAC edits — Sync to confirm';
         const rowAttrs = unsaved ? ` class="positions-row-unsaved" title="${unsavedTitle}"` : '';
         const unsavedTag = unsaved ? `<span class="positions-unsaved-tag">${p._new ? 'new' : 'unsaved'}</span>` : '';
+        const mandList = Array.isArray(p.triggered_mandates) ? p.triggered_mandates : [];
+        const mandHtml = mandList.length
+            ? ` <span class="quant-mandate-pill" title="${_escAlertHtml(mandList.map((m) => _stripRuleIds(m.detail || '')).filter(Boolean).join(' | '))}">${_escAlertHtml([...new Set(mandList.map((m) => _friendlyEnum(m.action) || 'Risk rule triggered'))].join(', '))}</span>`
+            : '';
         const todayTxt = f.todayPct === null ? '—' : `${f.todayPct >= 0 ? '▲ +' : '▼ −'}${Math.abs(f.todayPct).toFixed(2)}%`;
         return `
             <tr draggable="${draggable}" data-ticker="${sym}"${rowAttrs}>
-                <td><button type="button" class="positions-ticker-btn" data-details-ticker="${sym}" title="Open ${sym} details">${sym}</button>${unsavedTag}</td>
+                <td><button type="button" class="positions-ticker-btn" data-details-ticker="${sym}" title="Open ${sym} details">${sym}</button>${unsavedTag}${mandHtml}</td>
                 <td class="num">${f.shares === null ? '—' : f.shares.toLocaleString('en-US')}</td>
                 <td class="num">${_posMoney(f.price, '$')}${_priceBasisTag(p)}</td>
                 <td class="num">${_posTwoLine(_posMoney(f.wac, '€'), f.wacUsd === null ? '' : _posMoney(f.wacUsd, '$'))}</td>
@@ -4753,26 +5047,89 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                 <div><span>Dir 5D vs SPY</span><strong>${_fmtSignedPct(bt.avg_directional_vs_spy_5d_pct)}</strong></div>
                 <div><span>Net Dir 5D</span><strong>${_fmtSignedPct(bt.avg_net_directional_ret_5d_pct)}</strong></div>
            </div>
-           <div class="empty-msg">${metaParts.join(' · ')}</div>
-           ${coverageHtml}
-           <div class="empty-msg">${basisParts.join(' · ')}</div>
-           ${byActHtml}`;
+           <div class="quant-bt-disclaimer">Hypothetical 5D forward returns (not realized portfolio P&amp;L) · ${scopeLabel}</div>
+           <details class="quant-bt-details">
+                <summary>Statistical methodology, coverage &amp; S_A notes</summary>
+                <div class="empty-msg">${metaParts.join(' · ')}</div>
+                ${coverageHtml}
+                <div class="empty-msg">${basisParts.join(' · ')}</div>
+                ${byActHtml}
+           </details>`;
     }
 
     const risk = data.portfolio_risk && typeof data.portfolio_risk === 'object' ? data.portfolio_risk : null;
     let riskHtml = `<div class="empty-msg">${_escAlertHtml((risk && risk.reason) || 'Portfolio risk not loaded yet')}</div>`;
     if (risk && risk.available) {
+        const volSummary = [];
+        if (risk.annual_volatility_pct != null && Number.isFinite(Number(risk.annual_volatility_pct))) {
+            volSummary.push(`<span>Annualised vol <strong>${Number(risk.annual_volatility_pct).toFixed(1)}%</strong></span>`);
+        }
+        if (risk.average_correlation != null && Number.isFinite(Number(risk.average_correlation))) {
+            volSummary.push(`<span>Avg correlation <strong>${Number(risk.average_correlation).toFixed(2)}</strong></span>`);
+        }
+        const summaryBar = volSummary.length ? `<div class="quant-risk-summary">${volSummary.join(' · ')}</div>` : '';
         const rows = risk.holdings.map((h) =>
             `<div class="quant-setup-row"><strong>${_escAlertHtml(h.ticker)}</strong><span>${Number(h.weight_pct).toFixed(0)}% of value · ${Number(h.risk_share_pct).toFixed(0)}% of risk</span></div>`
         ).join('');
-        const top = risk.most_correlated[0];
-        const missing = risk.not_measured.length
+        const pairs = Array.isArray(risk.most_correlated) ? risk.most_correlated.slice(0, 3) : [];
+        const top = pairs[0];
+        const extraPairs = pairs.slice(1);
+        const topHtml = top
+            ? `<div class="quant-ok-line">Most alike: ${_escAlertHtml(top.tickers.join(' and '))} (correlation ${Number(top.correlation).toFixed(2)})</div>`
+            : '';
+        const extraPairsHtml = extraPairs.length
+            ? `<details class="quant-corr-details"><summary>More correlated pairs (${extraPairs.length})</summary>${extraPairs.map((pair) =>
+                `<div class="empty-msg">${_escAlertHtml(pair.tickers.join(' and '))} (correlation ${Number(pair.correlation).toFixed(2)})</div>`
+            ).join('')}</details>`
+            : '';
+        const missing = Array.isArray(risk.not_measured) && risk.not_measured.length
             ? `<div class="empty-msg">Not measured: ${_escAlertHtml(risk.not_measured.join(', '))}</div>`
             : '';
-        riskHtml = `${rows}<div class="quant-ok-line">Most alike: ${_escAlertHtml(top.tickers.join(' and '))} (correlation ${Number(top.correlation).toFixed(2)})</div>${missing}`;
+        riskHtml = `${summaryBar}${rows}${topHtml}${extraPairsHtml}${missing}`;
     }
 
+    // Compact sector concentration roll-up (authoritative position weights joined with existing sector mapping).
+    let sectorExpHtml = '';
+    if (positions.length && _lastSectorRotationStatus && typeof _lastSectorRotationStatus === 'object') {
+        const pricedPos = positions.map(_withDisplayValuation).filter((p) => Number.isFinite(Number(p.market_value_usd)) && Number(p.market_value_usd) > 0);
+        const totalMv = pricedPos.reduce((acc, p) => acc + Number(p.market_value_usd), 0);
+        if (totalMv > 0) {
+            const bySector = new Map();
+            const unmapped = [];
+            pricedPos.forEach((p) => {
+                const sym = String(p.ticker || '').trim().toUpperCase();
+                const mv = Number(p.market_value_usd);
+                const info = _positionSectorInfo(sym);
+                const sec = info && info.sector && info.sector !== 'Other' ? String(info.short_label || info.sector) : null;
+                if (!sec) {
+                    unmapped.push({ sym, pct: (mv / totalMv) * 100 });
+                } else {
+                    const prev = bySector.get(sec) || { pct: 0, syms: [] };
+                    prev.pct += (mv / totalMv) * 100;
+                    prev.syms.push(sym);
+                    bySector.set(sec, prev);
+                }
+            });
+            const sortedSectors = [...bySector.entries()].sort((a, b) => b[1].pct - a[1].pct);
+            if (sortedSectors.length || unmapped.length) {
+                const secRows = sortedSectors.map(([sec, info]) =>
+                    `<div class="quant-setup-row"><span><strong>${_escAlertHtml(sec)}</strong> <span class="text-muted">(${_escAlertHtml(info.syms.join(', '))})</span></span><span>${info.pct.toFixed(0)}%</span></div>`
+                ).join('');
+                const unmappedPct = unmapped.reduce((acc, u) => acc + u.pct, 0);
+                const unmappedRow = unmapped.length
+                    ? `<div class="empty-msg">Unmapped sector (${unmappedPct.toFixed(0)}%): ${_escAlertHtml(unmapped.map((u) => u.sym).join(', '))}</div>`
+                    : '';
+                sectorExpHtml = `<div class="quant-section" id="quant-sector-exposure"><div class="quant-section-title">Sector Exposure</div>${secRows}${unmappedRow}</div>`;
+            }
+        }
+    }
+
+    const analyticsWarnBanner = _lastAnalyticsError
+        ? `<div class="quant-veto-item quant-error-banner">⚠️ Refresh failed (${_escAlertHtml(_lastAnalyticsError)}) — showing last loaded snapshot. <button type="button" class="glow-btn outline mini" data-retry-analytics="true">↻ Retry</button></div>`
+        : '';
+
     panel.innerHTML = `
+        ${analyticsWarnBanner}
         <div class="quant-top-row">
             <div class="quant-section">
                 <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
@@ -4787,20 +5144,21 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         </div>
         <div class="quant-main-grid">
             <div class="quant-main-col">
-                <div class="quant-section">
-                    <div class="quant-section-title">Position Trim &amp; Execution</div>
-                    ${tranchesHtml}
-                </div>
-            </div>
-            <div class="quant-main-col">
                 <div class="quant-section" id="quant-portfolio-risk">
                     <div class="quant-section-title">Where Your Risk Is</div>
                     ${riskHtml}
                 </div>
+                ${sectorExpHtml}
+            </div>
+            <div class="quant-main-col">
                 <div class="quant-section">
                     <div class="quant-section-title">Watchlist Setups</div>
                     ${setupsHtml}
                 </div>
+                <details class="quant-trim-details">
+                    <summary class="quant-section-title">Quick Trim Sizing (${positions.length} holding${positions.length === 1 ? '' : 's'})</summary>
+                    ${tranchesHtml}
+                </details>
             </div>
         </div>
         <div class="quant-section quant-bottom-section">
@@ -5186,6 +5544,19 @@ function _analyticsHasUnpricedPositions(analytics, liveState) {
 
 let _analyticsLivePromise = null;
 
+function _renderAnalyticsErrorState(reason) {
+    const panel = document.getElementById('analytics-quant-panel');
+    if (!panel) return;
+    if (_lastQuantAnalytics) {
+        renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+        return;
+    }
+    panel.innerHTML = `<div class="quant-error-state" role="alert">`
+        + `<div class="quant-veto-item">⚠️ Portfolio analytics unavailable (${_escAlertHtml(reason || 'network error')}). No values fabricated.</div>`
+        + `<button type="button" class="glow-btn outline mini" data-retry-analytics="true">↻ Retry analytics</button>`
+        + `</div>`;
+}
+
 // Fetches /api/analytics and re-renders. Routine polls skip if a fetch is already running.
 // `force` (used after a portfolio save) instead waits for that fetch — which may have started
 // before the save and so miss new holdings — and then fetches again, so the result is
@@ -5210,10 +5581,17 @@ async function refreshQuantAnalyticsLive(options = {}) {
             _lastAnalyticsLiveFetchMs = Date.now();
             if (res && res.ok) {
                 _lastQuantAnalytics = await res.json();
+                window._lastQuantAnalytics = _lastQuantAnalytics;
+                _lastAnalyticsError = null;
                 renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+            } else {
+                _lastAnalyticsError = `HTTP ${(res && res.status) || 'error'}`;
+                _renderAnalyticsErrorState(_lastAnalyticsError);
             }
-        } catch (_) {
-            /* ignore transient analytics poll errors */
+        } catch (err) {
+            _lastAnalyticsLiveFetchMs = Date.now();
+            _lastAnalyticsError = (err && err.message) || 'network error';
+            _renderAnalyticsErrorState(_lastAnalyticsError);
         } finally {
             _analyticsLiveInFlight = false;
             _analyticsLivePromise = null;
@@ -5235,7 +5613,12 @@ async function fetchAnalyticsAndBacktest() {
         ]);
         if (aRes.status === 'fulfilled' && aRes.value && aRes.value.ok) {
             _lastQuantAnalytics = await aRes.value.json();
+            window._lastQuantAnalytics = _lastQuantAnalytics;
+            _lastAnalyticsError = null;
             _lastAnalyticsLiveFetchMs = Date.now();
+        } else {
+            const status = aRes.status === 'fulfilled' && aRes.value ? `HTTP ${aRes.value.status}` : ((aRes.reason && aRes.reason.message) || 'network error');
+            _lastAnalyticsError = status;
         }
         if (bRes.status === 'fulfilled' && bRes.value && bRes.value.ok) {
             _lastBacktestSummary = await bRes.value.json();
@@ -5243,9 +5626,12 @@ async function fetchAnalyticsAndBacktest() {
         _lastBacktestFetchMs = Date.now();
         if (_lastQuantAnalytics || _lastBacktestSummary) {
             renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
+        } else if (_lastAnalyticsError) {
+            _renderAnalyticsErrorState(_lastAnalyticsError);
         }
-    } catch (_) {
-        /* ignore offline quant refresh errors */
+    } catch (err) {
+        _lastAnalyticsError = (err && err.message) || 'network error';
+        _renderAnalyticsErrorState(_lastAnalyticsError);
     } finally {
         _backtestFetchInFlight = false;
     }
@@ -5483,6 +5869,8 @@ function renderActionBrief(state, analytics) {
     renderUniverseCatalysts();
     const st = state && typeof state === 'object' ? state : (_lastRenderState || {});
     const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
+    _lastBriefState = st;
+    _lastBriefAnalytics = data;
     const tickers = Array.isArray(st.tickers) ? st.tickers : [];
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const heldSet = new Set(positions.map((p) => String(p.ticker || '').toUpperCase()).filter(Boolean));
@@ -5607,13 +5995,14 @@ function renderActionBrief(state, analytics) {
         }
     }
 
-    // 4. Held Position Profit-Taking / Overheated Check
-    const peakHeld = tickers.find((t) => {
+    // 4. Held Position Profit-Taking / Overheated Check (report ALL stretched holdings, grouped compactly)
+    const peakHeldList = tickers.filter((t) => {
         const sym = String((t && t.ticker) || '').toUpperCase();
         const peakStatus = t && t.fib_forecast && t.fib_forecast.daily_peak_status;
         return heldSet.has(sym) && (peakStatus === 'AT_PEAK_RESISTANCE' || peakStatus === 'PEAK_EXHAUSTED' || peakStatus === 'PARABOLIC_BLOW_OFF' || Number(t.rsi) >= 75);
-    });
-    if (peakHeld) {
+    }).sort((a, b) => (Number(b && b.rsi) || 0) - (Number(a && a.rsi) || 0));
+    if (peakHeldList.length === 1) {
+        const peakHeld = peakHeldList[0];
         const safeSym = _escAlertHtml(String(peakHeld.ticker).toUpperCase());
         const rsiVal = Number.isFinite(Number(peakHeld.rsi)) ? ` (RSI ${Number(peakHeld.rsi).toFixed(0)})` : '';
         items.push({
@@ -5624,6 +6013,21 @@ function renderActionBrief(state, analytics) {
             btnLabel: 'Open exit plan',
             action: 'plan',
             arg: safeSym,
+        });
+    } else if (peakHeldList.length > 1) {
+        const leadSym = String(peakHeldList[0].ticker).toUpperCase();
+        const summarySyms = peakHeldList.map((t) => {
+            const sym = String(t.ticker).toUpperCase();
+            return Number.isFinite(Number(t.rsi)) ? `${sym} (RSI ${Number(t.rsi).toFixed(0)})` : sym;
+        }).join(', ');
+        items.push({
+            rank: 4,
+            severity: 'severity-warn',
+            title: `${peakHeldList.length} holdings stretched near peak`,
+            desc: `${_escAlertHtml(summarySyms)} — review scale-out limits or trailing protection.`,
+            btnLabel: `Exit plan (${_escAlertHtml(leadSym)})`,
+            action: 'plan',
+            arg: leadSym,
         });
     }
 
@@ -5662,7 +6066,15 @@ function renderActionBrief(state, analytics) {
         return;
     }
 
-    listEl.innerHTML = items.slice(0, 4).map((it) => `
+    const sortedItems = items.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+    const maxVisible = 4;
+    const shownItems = _briefShowAll ? sortedItems : sortedItems.slice(0, maxVisible);
+    const hiddenCount = Math.max(0, sortedItems.length - maxVisible);
+    const overflowHtml = hiddenCount > 0
+        ? `<div class="action-brief-overflow"><button type="button" class="brief-overflow-btn" data-brief-expand-all="true" aria-expanded="${_briefShowAll ? 'true' : 'false'}">${_briefShowAll ? 'Show fewer' : `+${hiddenCount} more item${hiddenCount === 1 ? '' : 's'}`}</button></div>`
+        : '';
+
+    listEl.innerHTML = shownItems.map((it) => `
         <div class="action-brief-item ${it.severity}">
             <div class="action-brief-copy">
                 <strong>${it.title}</strong>
@@ -5670,7 +6082,7 @@ function renderActionBrief(state, analytics) {
             </div>
             <button type="button" class="brief-action-btn" data-brief-action="${_escAlertHtml(it.action)}" data-brief-arg="${_escAlertHtml(it.arg)}">${_escAlertHtml(it.btnLabel)}</button>
         </div>
-    `).join('');
+    `).join('') + overflowHtml;
 }
 window.renderActionBrief = renderActionBrief;
 document.addEventListener('click', (ev) => {
@@ -6895,8 +7307,11 @@ function _renderChartInspector(symbol) {
         `<div class="inspector-metric" title="${_escAlertHtml(hint)}"><dt>${label}</dt><dd class="${cls}">${value}</dd></div>`;
 
     const vwapSide = price !== null && vwap !== null ? (price >= vwap ? 'above' : 'below') : null;
+    const freshMeta = _priceFreshnessMeta(row);
+    const priceDisplay = price === null ? '—' : `$${price.toFixed(2)}${freshMeta.tagHtml}`;
+    const priceHint = freshMeta.title ? `Latest share price in USD · ${freshMeta.title}` : 'Latest share price in USD';
     const metrics = [
-        metric('Price', price === null ? '—' : `$${price.toFixed(2)}`, 'Latest share price in USD'),
+        metric('Price', priceDisplay, priceHint),
         metric('Day %', signed(day), 'Change during today\'s session', day === null ? '' : (day >= 0 ? 'text-green' : 'text-red')),
         metric('VWAP', vwap === null ? '—' : `$${vwap.toFixed(2)}${vwapSide ? ` <span class="inspector-sub">${vwapSide}</span>` : ''}`,
             'Volume-weighted average price today: above = buyers in control, below = sellers in control',
@@ -7015,27 +7430,36 @@ async function _filingRiskDismissAction(action, ticker) {
     try {
         let res;
         if (action === 'filing-dismiss') {
-            const reason = window.prompt(`Why is ${ticker}'s filing risk out of context? (e.g. "acquisition already completed")`, '');
+            const reason = await gemPrompt(
+                `Why is ${ticker}'s filing risk out of context?`,
+                {
+                    placeholder: 'e.g. acquisition already completed',
+                    confirmLabel: 'Dismiss risk',
+                    required: true,
+                    requiredMessage: 'A reason is required to dismiss a filing risk.',
+                }
+            );
             if (reason === null) return;
-            if (!reason.trim()) { window.alert('A reason is required to dismiss a filing risk.'); return; }
             res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim() }) });
         } else {
             res = await fetch(url, { method: 'DELETE' });
         }
         if (!res.ok) {
             const body = await res.json().catch(() => ({}));
-            window.alert(`Could not update filing risk: ${body.detail || res.status}`);
+            await gemNotice(`Could not update filing risk: ${body.detail || res.status}`);
             return;
         }
         const aRes = await fetch(`${API_BASE}/analytics`);
         if (aRes.ok) {
             _lastQuantAnalytics = await aRes.json();
+            window._lastQuantAnalytics = _lastQuantAnalytics;
+            _lastAnalyticsError = null;
             _lastAnalyticsLiveFetchMs = Date.now();
             renderQuantAnalyticsPanel(_lastQuantAnalytics, _lastBacktestSummary);
         }
         _renderChartInspector(ticker);
     } catch (err) {
-        window.alert(`Could not update filing risk: ${err && err.message ? err.message : err}`);
+        await gemNotice(`Could not update filing risk: ${err && err.message ? err.message : err}`);
     }
 }
 

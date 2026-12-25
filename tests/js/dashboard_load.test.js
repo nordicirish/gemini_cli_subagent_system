@@ -2096,7 +2096,7 @@ async function main() {
     window.eval(`currentEurUsdRate = ${JSON.stringify(savedRate)}`);
     window.eval('_lastQuantAnalytics = window.__savedAnalytics; delete window.__savedAnalytics;');
     check('Command Strip equity and cash update live while typing in the cash box', () => {
-        assert.strictEqual(s1EqLiveText, '$2750 (€2500)', `got ${s1EqLiveText}`);
+        assert.strictEqual(s1EqLiveText, '$2,750 (€2,500)', `got ${s1EqLiveText}`);
         assert(s1CashLiveText.includes('€500.00'), `got ${s1CashLiveText}`);
     });
 
@@ -2168,7 +2168,7 @@ async function main() {
         assert(s1NvdaShares, 'NVDA shares input missing from Edit Holdings panel');
         assert.strictEqual(s1PnlLiveText, '▲ +$200 (+9.1%)', `got ${s1PnlLiveText}`);
         assert(s1PnlLiveTitle.includes('unsaved holdings edits'), `missing unsaved note: ${s1PnlLiveTitle}`);
-        assert.strictEqual(s1EqSharesText, '$2400 (€2200)', `got ${s1EqSharesText}`);
+        assert.strictEqual(s1EqSharesText, '$2,400 (€2,200)', `got ${s1EqSharesText}`);
         assert.strictEqual(s1PnlBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlBackText}`);
     });
     check('Positions table updates live while editing share counts and tags the row unsaved', () => {
@@ -2317,7 +2317,7 @@ async function main() {
         assert.deepStrictEqual(s1WeightsBefore, ['54.5%', '45.5%'], `weights before: ${JSON.stringify(s1WeightsBefore)}`);
         assert.deepStrictEqual(s1WeightsShares, ['37.5%', '62.5%'], `weights after share edit: ${JSON.stringify(s1WeightsShares)}`);
         assert.deepStrictEqual(s1WeightsDeleted, ['100.0%'], `weights after delete: ${JSON.stringify(s1WeightsDeleted)}`);
-        assert.strictEqual(s1DelEqAfter, '$1200 (€1100)', `equity must drop AAPL: ${s1DelEqAfter}`);
+        assert.strictEqual(s1DelEqAfter, '$1,200 (€1,100)', `equity must drop AAPL: ${s1DelEqAfter}`);
         assert.deepStrictEqual(s1DelRestored, ['NVDA', 'AAPL'], `restored: ${JSON.stringify(s1DelRestored)}`);
         assert.deepStrictEqual(s1DelPendingRestored, [], `pending not cleared on restore: ${JSON.stringify(s1DelPendingRestored)}`);
         assert.deepStrictEqual(s1DelConfirmed, ['NVDA'], `confirmed: ${JSON.stringify(s1DelConfirmed)}`);
@@ -2380,7 +2380,7 @@ async function main() {
         // cost = 10 × €50 × 1.1 = $550; P&L = $1200 − $550 = $650 (+118.2%)
         assert.strictEqual(s1PnlWacText, '▲ +$650 (+118.2%)', `got ${s1PnlWacText}`);
         assert(s1PnlWacTitle.includes('unsaved holdings edits'), `missing unsaved note: ${s1PnlWacTitle}`);
-        assert.strictEqual(s1EqWacText, '$1200 (€1100)', `WAC must not change equity: ${s1EqWacText}`);
+        assert.strictEqual(s1EqWacText, '$1,200 (€1,100)', `WAC must not change equity: ${s1EqWacText}`);
         // Restoring the saved WAC returns to the server's figure with no unsaved note.
         assert.strictEqual(s1PnlWacBackText, '▲ +$100 (+9.1%)', `revert not reflected: ${s1PnlWacBackText}`);
         assert(!s1PnlWacBackTitle.includes('unsaved'), `stale unsaved note: ${s1PnlWacBackTitle}`);
@@ -2394,8 +2394,8 @@ async function main() {
         assert.strictEqual(s1WacRowBack[3], '—', `server row has no wac field, so restored € cost shows — : ${s1WacRowBack[3]}`);
     });
     check('Command Strip equity includes cash like the Portfolio TOTAL', () => {
-        assert.strictEqual(s1EqWithCashText, '$3300 (€3000)', `got ${s1EqWithCashText}`);
-        assert.strictEqual(s1EqNoCashText, '$2200 (€2000)', `got ${s1EqNoCashText}`);
+        assert.strictEqual(s1EqWithCashText, '$3,300 (€3,000)', `got ${s1EqWithCashText}`);
+        assert.strictEqual(s1EqNoCashText, '$2,200 (€2,000)', `got ${s1EqNoCashText}`);
         assert(s1EqNoCashTitle.includes('Holdings only'), `missing holdings-only tooltip: ${s1EqNoCashTitle}`);
     });
 
@@ -3835,6 +3835,239 @@ async function main() {
             const schedPost = colabJobPosts.find((p) => p.path === '/api/colab/schedule');
             assert(schedPost && schedPost.body && schedPost.body.enabled === true, 'Expected POST /api/colab/schedule with enabled=true');
             assert(schedStatus && schedStatus.textContent.includes('Active'), `Expected Active schedule status, got: ${schedStatus && schedStatus.textContent}`);
+        });
+
+        // ── Trader Workflow, Freshness & Recommendation Clarity (Consolidated Stage) ──
+        // 1. Degraded portfolio banner sits outside collapsed holdings editor and surfaces on Today
+        window.PortfolioPanel.markPortfolioDegraded('SQLite read error (HTTP 503)');
+        const degBanner = window.document.getElementById('portfolio-degraded-banner');
+        const collapsedEditor = window.document.getElementById('holdings-editor-panel');
+        const cmdDegPill = window.document.getElementById('cmd-degraded-pill');
+        const degOutsideCollapsed = Boolean(degBanner && collapsedEditor && !collapsedEditor.contains(degBanner));
+        const degVisible = Boolean(degBanner && degBanner.style.display === 'block' && degBanner.textContent.includes('STALE PORTFOLIO DATA'));
+        const cmdDegVisible = Boolean(cmdDegPill && !cmdDegPill.hidden && cmdDegPill.textContent.includes('Portfolio stale'));
+        window.PortfolioPanel.clearPortfolioDegraded();
+        const degCleared = Boolean(degBanner && degBanner.style.display === 'none' && cmdDegPill && cmdDegPill.hidden);
+        check('Workflow Clarity (F-01): degraded portfolio banner mounts outside collapsed editor, flags Today, and clears on recovery', () => {
+            assert.strictEqual(degOutsideCollapsed, true, '#portfolio-degraded-banner must not live inside collapsed #holdings-editor-panel');
+            assert.strictEqual(degVisible, true, 'degraded banner should be visible with stale distinction');
+            assert.strictEqual(cmdDegVisible, true, 'Today command strip should show compact degraded warning');
+            assert.strictEqual(degCleared, true, 'authoritative recovery should clear degraded indicators');
+        });
+
+        // 2. Canonical UTC snapshot timestamp (F-02) & Fail-closed persistence status (F-03)
+        const fixedSnapUtc = '2026-11-24T15:59:30Z';
+        const origDateNow = window.Date.now;
+        const fakeFetchOrig = window.fetch;
+        let mockDataPayload = {
+            _meta: { reliability: 'DEGRADED', persistence_error: 'SSoT checksum mismatch', timestamp_utc: fixedSnapUtc },
+            status: 'DEGRADED - PERSISTENCE FAILURE: SSoT checksum mismatch',
+            financial_state_valid: false,
+            persistence_error: 'SSoT checksum mismatch',
+            tickers: [
+                { ticker: 'NVDA', price: 120.5, session_change_pct: 1.2, price_validity: 'STALE', freshness: 'STALE', observation_time: '2026-11-24T15:50:00Z', price_source: 'YAHOO' },
+                { ticker: 'PLTR', price: 140.0, session_change_pct: -1.0, price_validity: 'VALID', freshness: 'DELAYED', observation_time: '2026-11-24T15:58:00Z', price_source: 'BATCH_QUOTE' },
+                { ticker: 'AMD', price: 165.0, session_change_pct: 0.4, price_validity: 'VALID', freshness: 'HISTORICAL', observation_time: '2026-11-23T21:00:00Z', price_source: 'CLOSE' },
+            ],
+            local_storage_state: { mutable_state: { portfolio_snapshot: [{ ticker: 'NVDA', shares: 10, wac: 100 }], watched_tickers: ['PLTR', 'AMD'] } },
+            alerts: { rules: [], unacknowledged_events: [] },
+        };
+        window.fetch = async (url, opts = {}) => {
+            if (String(url).split('?')[0] === '/api/data') return { ok: true, status: 200, json: async () => mockDataPayload };
+            return fakeFetchOrig(url, opts);
+        };
+        await window.pollData({ refreshLists: false });
+        const indDegraded = window.document.getElementById('live-indicator');
+        const stDegraded = window.document.getElementById('market-status');
+        const persBanner = window.document.getElementById('persistence-degraded-banner');
+        const updatedEl = window.document.getElementById('last-updated');
+        const snapUtc1 = updatedEl.getAttribute('data-snapshot-utc');
+        const isNotGreenLive = !indDegraded.classList.contains('active') && indDegraded.classList.contains('degraded') && stDegraded.style.color === 'var(--red)';
+        const globalBannerShown = persBanner && !persBanner.hidden && persBanner.textContent.includes('SSoT checksum mismatch');
+        // Poll same snapshot again: snapshot UTC must remain unchanged
+        await window.pollData({ refreshLists: false });
+        const snapUtc2 = updatedEl.getAttribute('data-snapshot-utc');
+        // Missing/naive timestamp must show Unavailable (never Date.now())
+        mockDataPayload = {
+            ...mockDataPayload,
+            _meta: { reliability: 'High' },
+            status: 'OPEN',
+            financial_state_valid: true,
+            persistence_error: null,
+            timestamp: '2026-11-24 16:00:00', // naive NY string — must not be treated as UTC or Date.now()
+        };
+        await window.pollData({ refreshLists: false });
+        const missingTsText = updatedEl.textContent;
+        const recoveredHealthy = indDegraded.classList.contains('active') && !indDegraded.classList.contains('degraded') && persBanner.hidden;
+        // Verify per-row freshness tags in #data-table (F-10)
+        const tableFreshHtml = window.document.getElementById('table-body').innerHTML;
+        window.fetch = fakeFetchOrig;
+        window.Date.now = origDateNow;
+        check('Workflow Clarity (F-02/F-03/F-10): UTC snapshot timestamp, fail-closed degraded status & per-row freshness tags', () => {
+            assert.strictEqual(isNotGreenLive, true, 'Invalid financial state must never render green/live');
+            assert.strictEqual(globalBannerShown, true, 'Global persistence-degraded banner must appear');
+            assert.strictEqual(snapUtc1, fixedSnapUtc, `expected ${fixedSnapUtc}, got ${snapUtc1}`);
+            assert.strictEqual(snapUtc2, fixedSnapUtc, 're-polling same snapshot must not alter snapshot UTC');
+            assert.strictEqual(missingTsText, 'Unavailable', `missing UTC timestamp must show Unavailable, got ${missingTsText}`);
+            assert.strictEqual(recoveredHealthy, true, 'authoritative recovery should restore healthy indicator and hide banner');
+            assert(tableFreshHtml.includes('price-freshness-tag is-stale') && tableFreshHtml.includes('stale'), 'stale price tag missing');
+            assert(tableFreshHtml.includes('price-freshness-tag is-delayed') && tableFreshHtml.includes('delayed'), 'delayed price tag missing');
+            assert(tableFreshHtml.includes('price-freshness-tag is-historical') && tableFreshHtml.includes('close'), 'historical close price tag missing');
+        });
+
+        // 3. Chat history dedup (.text contract, F-04) & Alert trigger direction (F-05)
+        let capturedChatBody = null;
+        const origChatFetch = window.fetch;
+        window.fetch = async (url, opts = {}) => {
+            if (String(url) === '/api/chat') {
+                capturedChatBody = JSON.parse(opts.body || '{}');
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        status: 'success',
+                        response: [
+                            '### 🎯 Actionable Recommendations',
+                            '- **[TRIM] NVDA** — Trim 25% if price rallies to $150.00.',
+                            '- **[BUY] AMD** — Enter on pullback to $140.00.',
+                            '- **[HOLD] PLTR** — Hold steady at $140.00.',
+                            '### Red Team Bear Case',
+                            'Semiconductor multiple compression could drag NVDA below $110 if hyperscaler capex slows.',
+                        ].join('\n'),
+                        model: 'gemini-4-hydrogen-high',
+                        proposals: [],
+                        improvement_proposals: [],
+                        recommendation_meta: {
+                            as_of_utc: '2026-11-24T16:00:00Z',
+                            market_status: 'OPEN',
+                            market_freshness: 'CURRENT',
+                            status: 'ACTIONABLE',
+                            status_reason: 'Live market quotes verified for proposed setup',
+                            agreement_score_sa: 0.84,
+                            agreement_score_status: 'VALID',
+                            agreement_score_note: 'Inter-agent consensus strength (S_A), not a probability of trade success.',
+                            deterministic_facts: {
+                                regime: 'BULL_QUIET',
+                                vix: 15.2,
+                                global_vetoes: [],
+                                macro_shield_active: false,
+                                new_buy_limits: null,
+                            },
+                            recommendations: [
+                                { ticker: 'NVDA', action: 'TRIM', level: 150.0, direction_hint: '>=', price: 120.5, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: { held: true, weight_pct: 40.0, unrealized_pnl_pct: 15.8, price_basis: 'LIVE' }, item_status: 'ACTIONABLE' },
+                                { ticker: 'AMD', action: 'BUY', level: 140.0, direction_hint: '<=', price: 165.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'BLOCKED' },
+                                { ticker: 'PLTR', action: 'HOLD', level: 140.0, direction_hint: null, price: 140.0, price_validity: 'VALID', freshness: 'CURRENT', observation_time: '2026-11-24T15:59:00Z', portfolio_exposure: null, item_status: 'INFORMATIONAL' },
+                            ],
+                            conflicts: [],
+                        },
+                    }),
+                };
+            }
+            if (String(url) === '/api/save_decision_log') {
+                return { ok: true, status: 200, json: async () => ({ status: 'success' }) };
+            }
+            return origChatFetch(url, opts);
+        };
+        window.localStorage.setItem('gem_chat_history', JSON.stringify([
+            { role: 'user', text: 'Prior question' },
+            { role: 'ai', text: 'Prior answer' },
+        ]));
+        window.chatUI.input.value = 'Check NVDA and AMD now';
+        await window.chatUI.sendMessage();
+        window.fetch = origChatFetch;
+        const structuredMsg = [...window.document.querySelectorAll('.modern-message.ai')].slice(-1)[0];
+        const armBtns = [...structuredMsg.querySelectorAll('.reco-action-btn.arm-trigger')].map((b) => b.textContent);
+        const dirStale = window.chatUI._resolveTriggerDirection('NVDA', 150, { recommendations: [{ ticker: 'NVDA', direction_hint: null }] });
+        const dirEqual = window.chatUI._resolveTriggerDirection('PLTR', 140.0, null);
+        check('Workflow Clarity (F-04/F-05/F-07): history dedup, structured recommendation cards, Red Team summary & safe trigger direction', () => {
+            assert(capturedChatBody && Array.isArray(capturedChatBody.history), 'history payload missing');
+            assert(!capturedChatBody.history.some((h) => h.text === 'Check NVDA and AMD now'), 'current user prompt must be excluded from prior history');
+            assert(structuredMsg.querySelector('.reco-facts-strip').textContent.includes('Consensus S_A: 84% (consensus, not win probability)'), 'S_A non-probability label missing');
+            const cards = structuredMsg.querySelectorAll('.reco-ticker-card');
+            assert.strictEqual(cards.length, 3, `expected 3 per-ticker cards, got ${cards.length}`);
+            assert.strictEqual(cards[0].getAttribute('data-item-status'), 'ACTIONABLE');
+            assert.strictEqual(cards[1].getAttribute('data-item-status'), 'BLOCKED');
+            assert.strictEqual(cards[2].getAttribute('data-item-status'), 'INFORMATIONAL');
+            assert(cards[0].textContent.includes('40.0% weight') && cards[0].textContent.includes('P&L +15.8%'), 'held exposure/P&L missing on NVDA card');
+            assert(structuredMsg.querySelector('.chat-callout-contrary').textContent.includes('hyperscaler capex slows'), 'Red Team contrary evidence summary missing');
+            assert(armBtns.some((t) => t.includes('NVDA >= $150.00')), `upside TRIM must arm >=, got ${JSON.stringify(armBtns)}`);
+            assert(armBtns.some((t) => t.includes('AMD <= $140.00')), `downside BUY must arm <=, got ${JSON.stringify(armBtns)}`);
+            assert(!armBtns.some((t) => t.includes('PLTR')), `equal-to-spot target must not arm, got ${JSON.stringify(armBtns)}`);
+            assert.strictEqual(dirStale, null, 'explicit null backend direction_hint must refuse to arm');
+            assert.strictEqual(dirEqual, null, 'equal spot/target must refuse to arm');
+        });
+
+        // 4. Portfolio Risk metrics (F-13), Analytics Failure + Retry (F-08), Today's Brief multi-peak + overflow (F-15), gemPrompt (F-16)
+        window.renderQuantAnalyticsPanel({
+            regime: { volatility_state: 'BULL_QUIET', strategy_permissibility: {} },
+            global_vetoes: [],
+            positions: [
+                { ticker: 'NVDA', shares: 10, market_value_usd: 1200, market_value_eur: 1100, valuation: { basis: 'LAST_CLOSE', price: 120, market_value_usd: 1200 } },
+                { ticker: 'UNMAP', shares: 5, market_value_usd: 400, market_value_eur: 360, valuation: { basis: 'LAST_CLOSE', price: 80, market_value_usd: 400 } },
+            ],
+            portfolio_risk: {
+                available: true,
+                annual_volatility_pct: 28.4,
+                average_correlation: 0.62,
+                holdings: [{ ticker: 'NVDA', weight_pct: 75, risk_share_pct: 80 }, { ticker: 'UNMAP', weight_pct: 25, risk_share_pct: 20 }],
+                most_correlated: [
+                    { tickers: ['NVDA', 'AMD'], correlation: 0.81 },
+                    { tickers: ['NVDA', 'AVGO'], correlation: 0.74 },
+                    { tickers: ['AMD', 'AVGO'], correlation: 0.69 },
+                ],
+                not_measured: [],
+            },
+            watchlist_signals: [],
+        }, null);
+        const riskPanelTxt = window.document.getElementById('quant-portfolio-risk').textContent;
+        const secExpEl = window.document.getElementById('quant-sector-exposure');
+
+        // Analytics error state renders Retry button when no analytics loaded
+        window.eval('_lastQuantAnalytics = null; window._lastQuantAnalytics = null; _lastAnalyticsError = "HTTP 503"; _renderAnalyticsErrorState("HTTP 503");');
+        const errPanelTxt = window.document.getElementById('analytics-quant-panel').textContent;
+        const hasRetryBtn = Boolean(window.document.querySelector('#analytics-quant-panel [data-retry-analytics="true"]'));
+
+        // Today's Brief multi-peak grouping & +N more overflow
+        window.renderActionBrief({
+            tickers: [
+                { ticker: 'NVDA', rsi: 82, fib_forecast: { daily_peak_status: 'PEAK_EXHAUSTED' } },
+                { ticker: 'AMD', rsi: 78, fib_forecast: { daily_peak_status: 'AT_PEAK_RESISTANCE' } },
+            ],
+        }, {
+            global_vetoes: [{ rule_id: 'ENH_72', reason: 'VIX high' }, { rule_id: 'MANDATE_48', reason: 'SPY short gamma' }],
+            macro_calendar: { shield_active: true, next_event: { name: 'CPI', hours_away: 3 } },
+            colab_sec_nlp: { tickers: { NVDA: { dilution_risk_score: 75 } } },
+            colab_regime_hmm: { loaded: true, stress_early_warning: true, current_state: 'HIGH_VOL_STRESS', p_stress_or_crisis_5d_pct: 55 },
+            positions: [{ ticker: 'NVDA' }, { ticker: 'AMD' }],
+        });
+        const briefMultiText = window.document.getElementById('action-brief-list').textContent;
+        const briefOverflowBtn = window.document.querySelector('#action-brief-list .brief-overflow-btn');
+        if (briefOverflowBtn) briefOverflowBtn.click();
+        const briefExpandedText = window.document.getElementById('action-brief-list').textContent;
+
+        // Accessible gemPrompt validation & Escape cancellation (F-16)
+        const promptPromise = window.gemPrompt('Reason?', { required: true });
+        const dlgInput = window.document.querySelector('.gem-dialog-input');
+        const dlgOk = window.document.querySelector('.gem-dialog-confirm');
+        if (dlgOk) dlgOk.click(); // empty submit rejected
+        const errShownOnEmpty = Boolean(window.document.querySelector('.gem-dialog-error') && !window.document.querySelector('.gem-dialog-error').hidden);
+        if (dlgInput) dlgInput.value = 'Acquisition closed';
+        if (dlgOk) dlgOk.click();
+        const promptVal = await promptPromise;
+
+        const modernCssText = read(path.join(staticDir, 'modern_ui.css'));
+        const appJsSrc = read(path.join(staticDir, 'app.js'));
+        check('Workflow Clarity (F-08/F-12/F-13/F-15/F-16): risk metrics, analytics retry, brief overflow, tablet scrim & accessible gemPrompt', () => {
+            assert(riskPanelTxt.includes('Annualised vol 28.4%') && riskPanelTxt.includes('Avg correlation 0.62'), `missing vol/corr: ${riskPanelTxt}`);
+            assert(riskPanelTxt.includes('NVDA and AVGO (correlation 0.74)') && riskPanelTxt.includes('AMD and AVGO (correlation 0.69)'), 'secondary correlated pairs missing');
+            assert(secExpEl && secExpEl.textContent.includes('Unmapped sector'), 'explicit unmapped sector row missing');
+            assert(errPanelTxt.includes('Portfolio analytics unavailable') && hasRetryBtn, 'analytics error state / Retry button missing');
+            assert(briefOverflowBtn && briefOverflowBtn.textContent.includes('more'), `expected +N more button, got ${briefOverflowBtn && briefOverflowBtn.textContent}`);
+            assert(briefExpandedText.includes('2 holdings stretched near peak') && briefExpandedText.includes('NVDA') && briefExpandedText.includes('AMD'), `multi-peak grouping missing: ${briefExpandedText}`);
+            assert.strictEqual(errShownOnEmpty, true, 'gemPrompt must reject empty required input');
+            assert.strictEqual(promptVal, 'Acquisition closed', `gemPrompt returned ${promptVal}`);
+            assert(!/\bwindow\.(prompt|alert)\(/.test(appJsSrc), 'app.js must not call native window.prompt or window.alert');
+            assert(modernCssText.includes('@media (max-width: 1279px)') && modernCssText.includes('backdrop-filter'), 'tablet slide-over backdrop CSS missing');
         });
     })();
 
