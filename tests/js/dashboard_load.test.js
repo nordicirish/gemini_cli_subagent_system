@@ -2004,14 +2004,19 @@ async function main() {
     const switchedPro = !tableContainer.classList.contains('view-simple') && proBtn.getAttribute('aria-pressed') === 'true';
     simpleBtn.click();
     const restoredSimple = tableContainer.classList.contains('view-simple') && simpleBtn.getAttribute('aria-pressed') === 'true';
-    check('Package 3 & 4: Simple/Pro table toggle, plain-English signal pills, and version v19.0 render cleanly', () => {
+    check('Package 3 & 4: Simple/Pro table toggle, plain-English signal pills, slim header & nav actions render cleanly', () => {
         assert.strictEqual(defaultSimple, true, 'Table should default to Simple view (.view-simple)');
         assert.strictEqual(switchedPro, true, 'Clicking Pro (14) should remove .view-simple');
         assert.strictEqual(restoredSimple, true, 'Clicking Simple should restore .view-simple');
         const plainPill = window.document.querySelector('#data-table tbody .signal-plain-pill');
         assert(plainPill && plainPill.textContent.trim().length > 0, 'Plain-English signal pill missing in table row');
         const verEl = window.document.querySelector('header .version');
-        assert(verEl && verEl.textContent.trim() === 'v19.0', `Expected version v19.0, got ${verEl && verEl.textContent}`);
+        assert.strictEqual(verEl, null, 'Version number should be removed from header');
+        const h1El = window.document.querySelector('header h1');
+        assert(h1El && h1El.textContent.trim() === 'GEM Co-pilot', `Expected GEM Co-pilot heading, got ${h1El && h1El.textContent}`);
+        const navActions = window.document.querySelector('.workspace-nav-wrap .workspace-nav-actions');
+        assert(navActions && navActions.querySelector('#launch-chat-btn') && navActions.querySelector('#open-charts-btn') && navActions.querySelector('#app-settings-btn'),
+            'Ask AI Council, Charts, and Settings should live inside .workspace-nav-actions');
     });
 
     mockColabPipeline = {

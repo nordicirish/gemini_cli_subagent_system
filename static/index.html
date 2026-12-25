@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.40">
+    <link rel="stylesheet" href="styles.css?v=19.41">
     <link rel="stylesheet" href="modern_ui.css?v=18.74">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,7 +36,7 @@
             <div class="header-content">
                 <div class="brand">
                     <div class="pulse-indicator" id="live-indicator"></div>
-                    <h1 title="Gemini Gem Dashboard">GEM Co-pilot <span class="version">v19.0</span></h1>
+                    <h1 title="Gemini Gem Dashboard">GEM Co-pilot</h1>
                 </div>
                 <div class="system-status">
                     <div class="status-item">
@@ -66,55 +66,6 @@
                         <span class="label">Updated:</span>
                         <span id="last-updated" class="value">—</span>
                     </div>
-                    <button id="launch-chat-btn" class="glow-btn chat-launcher header-action-btn" type="button"
-                        title="Ask the AI Council (shortcut: C)">
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                            <path d="M2.5 3.5H13.5V10.5H6L2.5 13.5V3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-                        </svg>
-                        Ask AI Council
-                    </button>
-                    <a id="open-charts-btn" class="glow-btn outline header-action-btn" href="open_charts.html" target="quant-terminal"
-                        title="Open Quant Terminal charts in another tab">
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                            <path d="M2 12.5H14M3.5 9.5L6.5 6.5L9 8.5L13 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
-                        Charts
-                    </a>
-                    <div class="app-settings-wrap">
-                        <button id="app-settings-btn" class="glow-btn outline header-action-btn" type="button"
-                            aria-expanded="false" aria-controls="app-settings-popover" title="Settings" aria-label="Settings">
-                            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
-                                <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-                            </svg>
-                        </button>
-                        <div id="app-settings-popover" class="app-settings-popover" role="dialog" aria-label="Settings" hidden>
-                            <div class="app-settings-section">
-                                <div class="app-settings-title">Market overview</div>
-                                <button id="open-indices-modal-btn" class="glow-btn outline mini" type="button"
-                                    title="Choose which indices appear in the market overview cards">Manage tracked indices</button>
-                            </div>
-                            <div class="app-settings-section">
-                                <label class="app-settings-title" for="nordea-level">Nordea fee level</label>
-                                <select id="nordea-level" title="Used for the fees in trade plans and the Council's minimum gain. Nordea sets your level each quarter from the fees you paid.">
-                                    <option value="1">1 · 0.20%, min €8</option>
-                                    <option value="2">2 · 0.18%, min €8</option>
-                                    <option value="3">3 · 0.15%, min €5</option>
-                                    <option value="4">4 · 0.06%, min €3</option>
-                                </select>
-                                <div id="nordea-level-status" class="status-message inline-feedback" role="status"></div>
-                            </div>
-                            <div class="app-settings-section">
-                                <div class="app-settings-title">Daily target check</div>
-                                <div id="target-check-status" class="status-message" title="After each close, checks your holdings' peak targets. Suggestions wait for your approval in Ask AI Council."></div>
-                            </div>
-                            <div class="app-settings-section" id="admin-content">
-                                <div class="app-settings-title">Maintenance</div>
-                                <button id="clear-log-btn" class="glow-btn outline danger mini" type="button">🗑️ Clear decision log</button>
-                                <div id="clear-log-status" class="status-message inline-feedback"></div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
             <div class="workspace-nav-wrap">
@@ -133,6 +84,57 @@
                 <button type="button" class="workspace-tab" id="nav-research" role="tab" aria-selected="false"
                     aria-controls="view-research" data-view="research" title="Cloud research &amp; strategy evidence (5)">Research</button>
             </nav>
+            <div class="workspace-nav-actions">
+                <button id="launch-chat-btn" class="glow-btn chat-launcher header-action-btn" type="button"
+                    title="Ask the AI Council (shortcut: C)">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M2.5 3.5H13.5V10.5H6L2.5 13.5V3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                    </svg>
+                    Ask AI Council
+                </button>
+                <a id="open-charts-btn" class="glow-btn outline header-action-btn" href="open_charts.html" target="quant-terminal"
+                    title="Open Quant Terminal charts in another tab">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M2 12.5H14M3.5 9.5L6.5 6.5L9 8.5L13 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    Charts
+                </a>
+                <div class="app-settings-wrap">
+                    <button id="app-settings-btn" class="glow-btn outline header-action-btn" type="button"
+                        aria-expanded="false" aria-controls="app-settings-popover" title="Settings" aria-label="Settings">
+                        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
+                            <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                        </svg>
+                    </button>
+                    <div id="app-settings-popover" class="app-settings-popover" role="dialog" aria-label="Settings" hidden>
+                        <div class="app-settings-section">
+                            <div class="app-settings-title">Market overview</div>
+                            <button id="open-indices-modal-btn" class="glow-btn outline mini" type="button"
+                                title="Choose which indices appear in the market overview cards">Manage tracked indices</button>
+                        </div>
+                        <div class="app-settings-section">
+                            <label class="app-settings-title" for="nordea-level">Nordea fee level</label>
+                            <select id="nordea-level" title="Used for the fees in trade plans and the Council's minimum gain. Nordea sets your level each quarter from the fees you paid.">
+                                <option value="1">1 · 0.20%, min €8</option>
+                                <option value="2">2 · 0.18%, min €8</option>
+                                <option value="3">3 · 0.15%, min €5</option>
+                                <option value="4">4 · 0.06%, min €3</option>
+                            </select>
+                            <div id="nordea-level-status" class="status-message inline-feedback" role="status"></div>
+                        </div>
+                        <div class="app-settings-section">
+                            <div class="app-settings-title">Daily target check</div>
+                            <div id="target-check-status" class="status-message" title="After each close, checks your holdings' peak targets. Suggestions wait for your approval in Ask AI Council."></div>
+                        </div>
+                        <div class="app-settings-section" id="admin-content">
+                            <div class="app-settings-title">Maintenance</div>
+                            <button id="clear-log-btn" class="glow-btn outline danger mini" type="button">🗑️ Clear decision log</button>
+                            <div id="clear-log-status" class="status-message inline-feedback"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
             </div>
         </header>
 

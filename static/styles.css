@@ -126,7 +126,7 @@ body::before {
 }
 
 header.glass-panel {
-    padding: 10px 16px 0;
+    padding: 7px 16px 0;
     border-radius: var(--radius-lg);
 }
 
@@ -277,7 +277,7 @@ header.glass-panel {
     gap: 12px;
     width: 100%;
     flex-wrap: nowrap;
-    padding-bottom: 8px;
+    padding-bottom: 6px;
 }
 
 .brand {
@@ -4376,6 +4376,10 @@ header.glass-panel {
 
 .workspace-nav-wrap {
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     margin: 0 -16px;
     padding: 0 16px;
     border-top: 1px solid var(--panel-border);
@@ -4384,11 +4388,26 @@ header.glass-panel {
 .workspace-nav {
     display: flex;
     align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
     gap: 4px;
     margin-top: 0;
-    padding: 6px 0;
+    padding: 4px 0;
     overflow-x: auto;
     scrollbar-width: none;
+}
+
+.workspace-nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 4px 0;
+}
+
+.workspace-nav-actions .header-action-btn {
+    height: 28px;
+    padding: 0 10px !important;
 }
 .workspace-nav::-webkit-scrollbar { display: none; }
 
@@ -4911,21 +4930,13 @@ td.trade-pnl-cell {
 .workspace-pane { display: block; }
 
 @media (max-width: 768px) {
-    .workspace-nav-wrap::after {
-        content: "";
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: 36px;
-        pointer-events: none;
-        background: linear-gradient(90deg, transparent, var(--panel-bg-solid) 88%);
-    }
-    .workspace-nav { margin-top: 0; padding-right: 28px; }
+    .workspace-nav-wrap { flex-wrap: wrap; gap: 4px; }
+    .workspace-nav-wrap::after { display: none; content: none; }
+    .workspace-nav { margin-top: 0; padding-right: 0; }
     .workspace-tab { padding: 6px 10px; }
     .alert-strip { flex-wrap: wrap; }
     .alert-strip .alert-item { max-width: 100%; }
-    .app-settings-popover { right: auto; left: 50%; transform: translateX(-50%); }
+    .app-settings-popover { right: 0; left: auto; transform: none; }
 }
 
 /* Full-width workspace cards can show more rows than the old 320px drawer allowed */
