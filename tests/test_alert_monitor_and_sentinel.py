@@ -148,6 +148,24 @@ class TestAlertMonitor(unittest.TestCase):
         self.assertEqual(len(structured), 1)
         self.assertEqual(structured[0]["ticker"], "UMAC")
 
+        # JSON alert_triggers must reject implausible price targets outside [0.5x, 2.0x] spot (e.g. GOOG $1887.23 vs $287.81)
+        implausible_payload = json.dumps({
+            "EXECUTION_PAYLOAD": {
+                "alert_triggers": [
+                    {"ticker": "GOOG", "metric": "price", "op": ">=", "target": 1887.23, "label": "Notional leak"},
+                    {"ticker": "GOOG", "metric": "price", "op": ">=", "target": 295.0, "label": "Valid breakout"},
+                ],
+            }
+        })
+        guarded = extract_triggers_from_chat(
+            "Analysis",
+            raw_payload_json=implausible_payload,
+            known_tickers={"GOOG"},
+            spot_prices={"GOOG": 287.81},
+        )
+        self.assertEqual(len(guarded), 1)
+        self.assertEqual(guarded[0]["target"], 295.0)
+
         prose = """
         ### Actionable Recommendations
         - Watch UMAC breakout above $9.48 on volume.

@@ -81,10 +81,13 @@ def _calibrate_return_panel(
 
     if not clean_weights:
         # Equal-weight fallback across valid histories if weights omitted
+        weight_basis = "EQUAL_WEIGHT_FALLBACK"
         for raw_sym, df in (price_histories or {}).items():
             sym = str(raw_sym or "").strip().upper()
             if sym and df is not None and not df.empty and "Close" in df.columns and len(df) >= 30:
                 clean_weights[sym] = 1.0
+    else:
+        weight_basis = None
 
     symbols: List[str] = []
     close_series: Dict[str, pd.Series] = {}
@@ -214,6 +217,7 @@ def _calibrate_return_panel(
         "chol_stress": _nearest_psd_cholesky(stress_corr),
         "port_ann_vol": port_ann_vol,
         "kurt_excess": kurt_excess,
+        "weight_basis_fallback": weight_basis,
     }
 
 
@@ -354,6 +358,8 @@ def run_tail_risk_simulation(
     n_paths: Optional[int] = None,
     prefer_gpu: bool = True,
     seed: int = 42,
+    weight_basis: Optional[str] = None,
+    unpriced_excluded: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """
     Calibrates and runs fat-tail Student-t + Merton jump-diffusion Monte Carlo simulation,
@@ -364,10 +370,18 @@ def run_tail_risk_simulation(
     eff_paths = int(n_paths) if n_paths is not None else (DEFAULT_GPU_PATHS if is_cuda else DEFAULT_CPU_PATHS)
     eff_paths = max(MIN_SIM_PATHS, min(MAX_SIM_PATHS, eff_paths))
 
+    clean_unpriced = sorted({
+        str(s or "").strip().upper()
+        for s in (unpriced_excluded or ())
+        if str(s or "").strip() and not str(s or "").strip().startswith("^")
+    })
     cal = _calibrate_return_panel(price_histories, portfolio_weights_pct)
+    eff_weight_basis = cal.get("weight_basis_fallback") or (
+        str(weight_basis).strip().upper() if weight_basis else None
+    )
     symbols: List[str] = cal.get("symbols") or []
     if not symbols:
-        return {
+        empty_out: Dict[str, Any] = {
             "schema_version": "2.0",
             "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source": "google_colab_mcp",
@@ -392,6 +406,11 @@ def run_tail_risk_simulation(
             },
             "tickers": {},
         }
+        if eff_weight_basis:
+            empty_out["weight_basis"] = eff_weight_basis
+        if clean_unpriced:
+            empty_out["unpriced_excluded"] = clean_unpriced
+        return empty_out
 
     sim_fn = (
         (lambda **kw: _simulate_horizons_torch(torch_mod, device_used, **kw))
@@ -477,7 +496,7 @@ def run_tail_risk_simulation(
             "gap_through_5pct_stop_prob_pct": round(max(0.0, min(100.0, gap_5_pct)), 2),
         }
 
-    return {
+    result_out: Dict[str, Any] = {
         "schema_version": "2.0",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": "google_colab_mcp",
@@ -505,6 +524,11 @@ def run_tail_risk_simulation(
         },
         "tickers": tickers_out,
     }
+    if eff_weight_basis:
+        result_out["weight_basis"] = eff_weight_basis
+    if clean_unpriced:
+        result_out["unpriced_excluded"] = clean_unpriced
+    return result_out
 
 
 def _yfinance_tail_risk_fetcher(symbols: Sequence[str], lookback_years: int = 2) -> Dict[str, pd.DataFrame]:
@@ -566,6 +590,8 @@ def run_tail_risk_job(
         histories,
         weights,
         n_paths=int(n_paths) if n_paths is not None else None,
+        weight_basis=job_inputs.get("weight_basis"),
+        unpriced_excluded=job_inputs.get("unpriced_excluded"),
     )
 
 

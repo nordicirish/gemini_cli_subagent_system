@@ -1228,6 +1228,15 @@ def extract_triggers_from_chat(
                 continue
             if allowed_tickers is not None and ticker not in allowed_tickers:
                 continue
+            metric = str(item.get("metric") or "price").strip().lower()
+            target_ref = item.get("target_ref")
+            if metric == "price" and not target_ref:
+                spot = spot_map.get(ticker)
+                target_val = _safe_float(item.get("target"))
+                if spot is not None and spot > 0 and target_val is not None:
+                    # Reject implausible price ratios (e.g. notional/cash leakage), matching prose guard.
+                    if target_val < spot * 0.5 or target_val > spot * 2.0:
+                        continue
             filtered.append(item)
         return filtered
 

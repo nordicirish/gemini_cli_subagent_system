@@ -3038,7 +3038,9 @@ async function main() {
     const siLinkText = siLink.hidden ? '' : siLink.textContent.replace(/\s+/g, ' ').trim();
     const siOpportunitiesShown = () => !window.document.getElementById('view-opportunities').hidden;
     window.setWorkspaceView('research');
-    siLink.querySelector('[data-show-stock-ideas]').click();
+    const siInlineDupBtn = siLink.querySelector('[data-show-stock-ideas]');
+    const siFooterBtn = window.document.getElementById('colab-open-opportunities-btn');
+    if (siFooterBtn) siFooterBtn.click();
     const siLinkOpened = siOpportunitiesShown();
     window.setWorkspaceView('research');
     window.renderColabProgressAndSetup({ transport: { ready: true }, pipeline: { state: 'succeeded', trigger: 'manual', percent: 100, jobs: {
@@ -3054,9 +3056,10 @@ async function main() {
     } } });
     const siRunningChipLink = window.document.querySelector('#colab-pipeline-chips button[data-show-stock-ideas]');
     window.setWorkspaceView('today');
-    check('Stock Finder: Research shows how many ideas are ready, and the link and finished chip open Opportunities', () => {
-        assert(new RegExp(`^Stock Finder: ${siCount} stock ideas ready Show in Opportunities →$`).test(siLinkText), siLinkText);
-        assert(siLinkOpened, 'the Research link opens Opportunities');
+    check('Stock Finder: Research shows how many ideas are ready, and the footer button and finished chip open Opportunities', () => {
+        assert(new RegExp(`^Stock Finder: ${siCount} stock ideas ready(?: · .*)?$`).test(siLinkText), siLinkText);
+        assert(!siInlineDupBtn, 'duplicate inline Show in Opportunities button removed in favor of footer button');
+        assert(siLinkOpened, 'the Research Opportunities button opens Opportunities');
         assert(siChip && /Stock Finder \(500\+\) →/.test(siChip.textContent), 'a finished Stock Finder chip is a link');
         assert(siOtherChipIsText, 'other chips stay plain labels');
         assert(siChipOpened, 'the chip opens Opportunities');
@@ -4332,6 +4335,83 @@ async function main() {
             assert(rdSearchMiss.includes('No candidates match'),
                 `expected empty-state row on search miss, got ${rdSearchMiss}`);
         });
+
+        // 6. Stage 1 data-integrity & broken-control checks (F-01, F-02, F-03, F-05, F-11, F-13)
+        window.setWorkspaceView('research');
+        const oppsBtn = window.document.getElementById('colab-open-opportunities-btn');
+        if (oppsBtn) oppsBtn.click();
+        const oppsTabSelected = window.document.getElementById('nav-opportunities')?.getAttribute('aria-selected');
+        check('Stage 1 F-05: Research Opportunities button switches view to opportunities', () => {
+            assert.strictEqual(oppsTabSelected, 'true', 'expected nav-opportunities to become active');
+        });
+
+        window.ResearchDigest.renderWalkForwardCard({
+            universe_count: 18,
+            folds: 4,
+            stability_score: 0.5,
+            friction_hurdle_pct: 0.85,
+            baseline_metrics: { sharpe_ratio: -2.62, sortino_ratio: -2.52, max_drawdown_pct: -5.49, hit_rate_pct: 31.46, profit_factor: 0.46 },
+            candidate_metrics: { sharpe_ratio: 0.09, sortino_ratio: 0.09, max_drawdown_pct: -4.07, hit_rate_pct: 48.17, profit_factor: 1.2 },
+            statistical_validation: {
+                device_used: 'cuda:T4',
+                grid_size: 180,
+                oos_observations: 120,
+                deflated_sharpe_prob: 0.0,
+                bootstrap_p_value: 0.03,
+                bootstrap_sharpe_ci95: [-3.22, 3.93],
+                bootstrap_delta_sharpe_ci95: [0.15, 4.90],
+            },
+            proposed_rule_deltas: [],
+            proposal_gate: { eligible: false, reasons: ['stitched_dsr_below_0.95'] },
+        });
+        const wfKpisText = window.document.getElementById('colab-wf-kpis')?.textContent || '';
+        const wfMetaText = window.document.getElementById('colab-wf-detail-meta')?.textContent || '';
+        const wfDeltasText = window.document.getElementById('colab-wf-deltas')?.textContent || '';
+        check('Stage 1 F-03: Walk-Forward pairs bootstrap_p_value with bootstrap_delta_sharpe_ci95 and discloses friction + EMA-20 proxy', () => {
+            assert(wfKpisText.includes('[0.15, 4.90]'), `expected delta Sharpe CI, got ${wfKpisText}`);
+            assert(!wfKpisText.includes('[-3.22, 3.93]'), `standalone Sharpe CI should not be paired with delta p-value: ${wfKpisText}`);
+            assert(wfMetaText.includes('Friction 0.85% RT'), `expected friction disclosure in meta: ${wfMetaText}`);
+            assert(wfDeltasText.includes('EMA-20 proxy'), `expected EMA-20 proxy caveat in deltas: ${wfDeltasText}`);
+        });
+
+        window.ResearchDigest.renderRegimeHmmCard({
+            sessions_used: 0,
+            current_state: 'ROTATION_CHOP',
+            state_probs: { CALM_TREND: 0.25, ROTATION_CHOP: 0.25, HIGH_VOL_STRESS: 0.25, CRISIS_CONTAGION: 0.25 },
+        });
+        const hmmCardHidden = window.document.getElementById('colab-regime-hmm-card')?.hidden;
+        const hmmMetaSummary = window.document.getElementById('colab-meta-regime_hmm')?.textContent || '';
+        check('Stage 1 F-11: HMM card suppresses synthetic 0-session ROTATION_CHOP fallback', () => {
+            assert.strictEqual(hmmCardHidden, true);
+            assert(hmmMetaSummary.includes('Insufficient history'), `expected unavailable message, got ${hmmMetaSummary}`);
+        });
+
+        window.ResearchDigest.renderTailRiskCard({
+            n_paths: 10000,
+            device_used: 'cpu_numpy',
+            weight_basis: 'MARKET_VALUE',
+            unpriced_excluded: ['NOQUOTE'],
+            portfolio: { effective_df: 12.5, cvar_95_5d_pct: -10.0, cvar_99_5d_pct: -14.0, stress_vix30_cvar_99_5d_pct: -20.0, cvar_95_1d_pct: -4.5 },
+            tickers: { DFTX: { weight_pct: 25.0, marginal_cvar_95_5d_pct: -2.5, trim_15_cvar99_reduction_pct: 3.0, gap_through_2pct_stop_prob_pct: 5.0, gap_through_5pct_stop_prob_pct: 1.0 } },
+        });
+        const tailMeta = window.document.getElementById('colab-tail-risk-meta')?.textContent || '';
+        check('Stage 1 F-01: Tail Risk card displays weight_basis and unpriced exclusions', () => {
+            assert(tailMeta.includes('market-value weights'), `expected market-value weights label, got ${tailMeta}`);
+            assert(tailMeta.includes('NOQUOTE'), `expected unpriced excluded ticker, got ${tailMeta}`);
+        });
+
+        const armDirBad = window.chatUI._resolveTriggerDirection('GOOG', 1887.23, { recommendations: [] });
+        const armDirGood = window.chatUI._resolveTriggerDirection('GOOG', 295.0, { recommendations: [] });
+        check('Stage 1 F-13: Chat Arm trigger direction rejects targets outside [0.5x, 2.0x] spot', () => {
+            window.latestTickersMap = Object.assign(window.latestTickersMap || {}, {
+                GOOG: { ticker: 'GOOG', price: 287.81, price_validity: 'VALID', freshness: 'CURRENT' },
+            });
+            const bad = window.chatUI._resolveTriggerDirection('GOOG', 1887.23, null);
+            const good = window.chatUI._resolveTriggerDirection('GOOG', 295.0, null);
+            assert.strictEqual(bad, null, `expected null for far-from-spot target, got ${bad}`);
+            assert.strictEqual(good, '>=', `expected >= for valid target above spot, got ${good}`);
+        });
+        void armDirBad; void armDirGood;
     })();
 
     window.close();

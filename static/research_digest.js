@@ -54,8 +54,7 @@ function renderStockIdeasLink() {
     el.hidden = false;
     _rdSetClass(el, 'is-stale', Boolean(meta.stale));
     _rdSetClass(el, 'is-fresh', !meta.stale);
-    el.innerHTML = `Stock Finder: ${n} stock idea${n === 1 ? '' : 's'} ready${when}${meta.stale ? ' (stale)' : ''} `
-        + '<button type="button" class="colab-scout-results-btn" data-show-stock-ideas="1">Show in Opportunities →</button>';
+    el.innerHTML = `Stock Finder: ${n} stock idea${n === 1 ? '' : 's'} ready${when}${meta.stale ? ' (stale)' : ''}`;
 }
 
 async function fetchQuantScoutCandidates() {
@@ -641,17 +640,25 @@ function renderWalkForwardCard(fullPayload) {
         : null;
     if (metaEl) {
         const holdoutDays = modalEval ? (modalEval.holdout_bars || modalEval.oos_observations) : null;
+        const frictionPct = fullPayload.friction_hurdle_pct != null && Number.isFinite(Number(fullPayload.friction_hurdle_pct))
+            ? `Friction ${Number(fullPayload.friction_hurdle_pct).toFixed(2)}% RT`
+            : '';
         const parts = [
             fullPayload.universe_count ? `${fullPayload.universe_count} tickers` : '',
             fullPayload.folds ? `${fullPayload.folds} stitched OOS folds` : '',
             holdoutDays ? `untouched modal holdout ${holdoutDays}d` : '',
             sv.grid_size ? `${sv.grid_size} combos` : '',
+            frictionPct,
             sv.device_used ? String(sv.device_used) : '',
         ].filter(Boolean);
         metaEl.textContent = parts.join(' · ');
     }
     kpisEl.textContent = '';
-    const ci = Array.isArray(sv.bootstrap_sharpe_ci95) && sv.bootstrap_sharpe_ci95.length === 2
+    const hasDeltaCi = Array.isArray(sv.bootstrap_delta_sharpe_ci95) && sv.bootstrap_delta_sharpe_ci95.length === 2;
+    const deltaCi = hasDeltaCi
+        ? `[${Number(sv.bootstrap_delta_sharpe_ci95[0]).toFixed(2)}, ${Number(sv.bootstrap_delta_sharpe_ci95[1]).toFixed(2)}]`
+        : null;
+    const standCi = Array.isArray(sv.bootstrap_sharpe_ci95) && sv.bootstrap_sharpe_ci95.length === 2
         ? `[${Number(sv.bootstrap_sharpe_ci95[0]).toFixed(2)}, ${Number(sv.bootstrap_sharpe_ci95[1]).toFixed(2)}]`
         : '—';
     const dsrObsTxt = Number.isFinite(Number(sv.oos_observations)) ? ` (n=${Number(sv.oos_observations)})` : '';
@@ -659,19 +666,27 @@ function renderWalkForwardCard(fullPayload) {
     const gateLabel = gate
         ? (gate.eligible ? 'ELIGIBLE' : 'SUPPRESSED')
         : (deltas.length > 0 ? 'ELIGIBLE' : 'SUPPRESSED');
+    const bootLabel = hasDeltaCi ? 'Bootstrap p / ΔSR CI' : 'Bootstrap p / Cand SR CI';
+    const bootVal = Number.isFinite(Number(sv.bootstrap_p_value))
+        ? `p=${Number(sv.bootstrap_p_value).toFixed(2)} · ${deltaCi || standCi}`
+        : '—';
+    const bootTitle = hasDeltaCi
+        ? `Paired moving-block bootstrap: one-sided p-value tests Candidate SR > Baseline SR using ΔSR 95% CI ${deltaCi}. Standalone Candidate SR 95% CI: ${standCi}.`
+        : `Standalone Candidate SR 95% CI: ${standCi} (paired ΔSR CI unavailable in this cached artifact).`;
     const kpis = [
-        ['Stitched OOS Sharpe', `${Number(base.sharpe_ratio || 0).toFixed(2)} → ${Number(cand.sharpe_ratio || 0).toFixed(2)}`],
+        ['Stitched OOS Sharpe', `${Number(base.sharpe_ratio || 0).toFixed(2)} → ${Number(cand.sharpe_ratio || 0).toFixed(2)}`, ''],
         ...(modalEval && modalEval.baseline_metrics && modalEval.modal_metrics
-            ? [['Modal Holdout Sharpe', `${Number(modalEval.baseline_metrics.sharpe_ratio || 0).toFixed(2)} → ${Number(modalEval.modal_metrics.sharpe_ratio || 0).toFixed(2)}`]]
+            ? [['Modal Holdout Sharpe', `${Number(modalEval.baseline_metrics.sharpe_ratio || 0).toFixed(2)} → ${Number(modalEval.modal_metrics.sharpe_ratio || 0).toFixed(2)}`, '']]
             : []),
-        ['Stability', `${(Number(fullPayload.stability_score || 0) * 100).toFixed(0)}%`],
-        ['Deflated Sharpe', Number.isFinite(Number(sv.deflated_sharpe_prob)) ? `${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%${dsrObsTxt}` : '—'],
-        ['Bootstrap p / CI', Number.isFinite(Number(sv.bootstrap_p_value)) ? `p=${Number(sv.bootstrap_p_value).toFixed(2)} · ${ci}` : '—'],
-        ['Proposal Gate', gateLabel],
+        ['Stability', `${(Number(fullPayload.stability_score || 0) * 100).toFixed(0)}%`, ''],
+        ['Deflated Sharpe', Number.isFinite(Number(sv.deflated_sharpe_prob)) ? `${(Number(sv.deflated_sharpe_prob) * 100).toFixed(0)}%${dsrObsTxt}` : '—', ''],
+        [bootLabel, bootVal, bootTitle],
+        ['Proposal Gate', gateLabel, ''],
     ];
-    kpis.forEach(([label, val]) => {
+    kpis.forEach(([label, val, title]) => {
         const box = document.createElement('div');
         box.className = 'colab-tail-risk-kpi';
+        if (title) box.title = title;
         const lEl = document.createElement('span');
         lEl.className = 'colab-tail-risk-kpi-label';
         lEl.textContent = label;
@@ -723,7 +738,7 @@ function renderWalkForwardCard(fullPayload) {
         const reasons = gate && Array.isArray(gate.reasons) && gate.reasons.length
             ? gate.reasons.join('; ')
             : 'candidate parameters did not clear economic, stability, and statistical validation gates';
-        note.textContent = `Proposed rule tweaks: None (Proposal Gate: ${gateLabel} — ${reasons}).`;
+        note.textContent = `Proposed rule tweaks: None (Proposal Gate: ${gateLabel} — ${reasons}). Note: daily walk-forward tests trailing_stop_vwap_ext_pct using a daily EMA-20 proxy (not intraday VWAP).`;
         deltasEl.appendChild(note);
     } else {
         deltas.forEach((d) => {
@@ -732,6 +747,10 @@ function renderWalkForwardCard(fullPayload) {
             row.textContent = `${d.rule_id || 'RULE'} · ${d.parameter}: ${d.current_value} → ${d.proposed_value} — ${d.rationale || ''}`;
             deltasEl.appendChild(row);
         });
+        const proxyNote = document.createElement('div');
+        proxyNote.className = 'text-muted';
+        proxyNote.textContent = 'Methodology note: daily walk-forward tests trailing_stop_vwap_ext_pct using a daily EMA-20 proxy (not intraday VWAP).';
+        deltasEl.appendChild(proxyNote);
     }
     card.hidden = false;
 }
@@ -807,7 +826,10 @@ function renderRegimeHmmCard(data) {
     const barsEl = document.getElementById('colab-hmm-bars');
     const cardSummary = document.getElementById('colab-meta-regime_hmm');
     if (!card || !kpisEl || !barsEl) return;
-    if (!data || !data.current_state || !data.state_probs) {
+    if (!data || !data.current_state || !data.state_probs || Number(data.sessions_used || 0) <= 0) {
+        if (cardSummary && data && Number(data.sessions_used || 0) <= 0) {
+            cardSummary.textContent = 'Insufficient history (0 sessions) — HMM unavailable.';
+        }
         card.hidden = true;
         return;
     }
@@ -907,7 +929,15 @@ function renderTailRiskCard(data) {
         const pathsStr = data.n_paths ? `${Number(data.n_paths).toLocaleString()} paths` : '';
         const devStr = data.device_used ? String(data.device_used) : '';
         const dfStr = Number.isFinite(Number(p.effective_df)) ? `df=${Number(p.effective_df).toFixed(1)}` : '';
-        metaEl.textContent = [pathsStr, devStr, dfStr].filter(Boolean).join(' · ');
+        const wb = String(data.weight_basis || '').toUpperCase();
+        const wbStr = wb === 'MARKET_VALUE'
+            ? 'market-value weights'
+            : (wb === 'COST_BASIS_FALLBACK'
+                ? '⚠ cost-basis fallback'
+                : (wb === 'EQUAL_WEIGHT_FALLBACK' ? '⚠ equal-weight fallback' : ''));
+        const unpList = Array.isArray(data.unpriced_excluded) ? data.unpriced_excluded.filter(Boolean) : [];
+        const unpStr = unpList.length ? `Excluded (unpriced): ${unpList.join(', ')}` : '';
+        metaEl.textContent = [pathsStr, devStr, dfStr, wbStr, unpStr].filter(Boolean).join(' · ');
     }
     kpisEl.textContent = '';
     const kpiDefs = [
@@ -1142,7 +1172,8 @@ async function launchColabJob(jobType, btnEl) {
     const dColabOpenOppsBtn = document.getElementById('colab-open-opportunities-btn');
     if (dColabOpenOppsBtn) {
         dColabOpenOppsBtn.addEventListener('click', () => {
-            if (typeof setActiveView === 'function') setActiveView('opportunities');
+            if (typeof showStockIdeas === 'function') showStockIdeas();
+            else if (typeof setWorkspaceView === 'function') setWorkspaceView('opportunities');
         });
     }
     const dColabAutoSchedToggle = document.getElementById('colab-auto-schedule-toggle');

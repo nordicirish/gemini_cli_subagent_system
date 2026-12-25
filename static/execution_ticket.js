@@ -134,7 +134,9 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             ? await peakRes.value.json()
             : null;
         if (run !== _execModalRun) return;
-        const updatedHtml = `<div id="exec-updated" class="text-muted" style="font-size:0.82rem;">Updated ${new Date().toLocaleTimeString()}. Refreshes while open.</div>`;
+        const marketStatus = String((plan.regime && plan.regime.market_status) || '').toUpperCase();
+        const isClosed = marketStatus === 'CLOSED';
+        const updatedHtml = `<div id="exec-updated" class="text-muted" style="font-size:0.82rem;">Updated ${new Date().toLocaleTimeString()}.${isClosed ? ' Market is closed — paused rapid polling.' : ' Refreshes while open.'}</div>`;
         const positions = Array.isArray(plan.positions) ? plan.positions : [];
         const pos = positions.find((p) => String(p.ticker || '').toUpperCase() === sym) || (sym ? null : positions[0]);
         const cash = plan.cash_reconciliation || {};
@@ -166,6 +168,12 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
 
         const stopPriceStr = stop.effective_stop_price != null ? `$${Number(stop.effective_stop_price).toFixed(2)}` : '—';
         const anchorStr = stop.anchor_price != null ? `$${Number(stop.anchor_price).toFixed(2)}` : '—';
+        const anchorSrcMap = { vwap: 'VWAP', prev_close: 'Prev close', live: 'Live' };
+        const anchorSrcLabel = anchorSrcMap[String(stop.anchor_source || '').toLowerCase()] || '';
+        const anchorDisplayLabel = anchorSrcLabel ? `Anchor (${anchorSrcLabel})` : 'Anchor';
+        const distFromAnchorStr = (stop.pct_distance_from_anchor != null && Number.isFinite(Number(stop.pct_distance_from_anchor)))
+            ? `${Number(stop.pct_distance_from_anchor).toFixed(2)}%`
+            : '—';
         const armStopBtn = stop.effective_stop_price != null
             ? `<button type="button" class="exec-mini-btn arm" data-plan-action="arm" data-ticker="${pSym}" data-op="&lt;=" data-price="${Number(stop.effective_stop_price)}" data-label="Trailing Stop">🔔 Arm Stop (${stopPriceStr})</button>`
             : '';
@@ -208,9 +216,14 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     ? '<span title="Current price is already above today\'s predicted Peak Zone — use Trailing Stop, Scale-Out Targets, or Defensive Trim below">Early sell limit: <strong>Above Peak Zone</strong></span>'
                     : '<span title="Sell limit set 0.25% below the predicted peak so it fills before the top">Early sell limit: <strong>—</strong></span>');
 
+            const peakInactive = isClosed || peakData.session_active === false;
+            const peakBannerHtml = peakInactive
+                ? '<div class="text-muted" style="margin-top:4px;font-size:0.82rem;">Historical 60d profile — market closed (intraday exhaustion timing inactive).</div>'
+                : '';
             peakHtml = `
                 <div class="exec-ticket-section">
                     <div class="quant-section-title">When does ${pSym} usually top out today? <span class="rule-ref-tag" title="Daily peak window &amp; exhaustion predictor, from ${Number(prof.sessions_analyzed || 0)} days of 5-minute regular-hours bars">${Number(prof.sessions_analyzed || 0)}d history</span></div>
+                    ${peakBannerHtml}
                     <div class="peak-stat-grid">
                         <div><span>Typical high of day</span><strong>${_etEscHtml(prof.median_peak_time_et || '—')} ET</strong></div>
                         <div><span>Peak Window</span><strong>${_etEscHtml(prof.peak_window_start_et || '—')}–${_etEscHtml(prof.peak_window_end_et || '—')}</strong></div>
@@ -222,19 +235,22 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     <div class="exec-kv-row" style="margin-top:6px;">
                         <span>Peak Zone: <strong>${zoneTxt}</strong></span>
                         ${earlyLimitHtml}
-                        <span title="0–100: how close today's move is to running out of steam">Exhaustion: <strong>${exScore}/100 (${_etEscHtml(exState)})</strong></span>
+                        <span title="0–100 heuristic score: how close today's move is to running out of steam (not a probability)">Exhaustion: <strong>${peakInactive ? 'Inactive (closed)' : `${exScore}/100 (${_etEscHtml(exState)})`}</strong></span>
                     </div>
-                    <div class="peak-meter-track"><div class="peak-meter-fill ${exCls}" style="width:${Math.max(4, Math.min(100, exScore))}%"></div></div>
+                    <div class="peak-meter-track"><div class="peak-meter-fill ${exCls}" style="width:${peakInactive ? 0 : Math.max(4, Math.min(100, exScore))}%"></div></div>
                     ${sigChips ? `<div class="peak-signal-chips">${sigChips}</div>` : ''}
                     ${peakBtns}
                 </div>`;
         }
 
-        const needsLivePrice = pos.price == null
-            || (peakData && peakData.status === 'ok' && peakData.front_run_sell_limit_usd == null && !peakZoneExceeded);
-        const awaitingLabel = (needsLivePrice && _retryAttempt < 8)
+        const needsLivePrice = !isClosed && (
+            pos.price == null
+            || (peakData && peakData.status === 'ok' && peakData.front_run_sell_limit_usd == null && !peakZoneExceeded)
+        );
+        const closedMsg = isClosed ? 'Market closed — live targets and trims activate when regular trading opens.' : null;
+        const awaitingLabel = closedMsg || ((needsLivePrice && _retryAttempt < 8)
             ? 'Awaiting live price — auto-refreshing...'
-            : null;
+            : null);
 
         // Nordea's trading and currency fees; a sale that loses 1% or more to fees is flagged.
         const afterFees = (f) => {
@@ -297,6 +313,9 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         if (macroCal.shield_active) summaryParts.push('Stop is tightened ahead of a major macro event.');
         const planBuyLimit = _newBuyLimitText(plan.new_buy_limits);
         if (planBuyLimit) summaryParts.push(_etEscHtml(planBuyLimit));
+        if (isClosed && pos.price == null) {
+            summaryParts.push('Market is closed — live scale-out limits and defensive sweep trims activate during regular hours.');
+        }
         const summaryHtml = `
             <div class="exec-plan-summary">
                 ${summaryParts.length ? `<div>${summaryParts.join(' ')}</div>` : ''}
@@ -312,8 +331,8 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             <div class="exec-ticket-section">
                 <div class="quant-section-title">🛡️ Trailing stop protection${macroCal.shield_active ? ' <span class="rule-ref-tag" title="Macro shield: stop distance cut by 50% before a major economic release">stop tightened 50%</span>' : ''}</div>
                 <div class="exec-kv-row">
-                    <span title="Price the trailing stop is measured from">Anchor: <strong>${anchorStr}</strong></span>
-                    <span>Distance from anchor: <strong>${stop.pct_distance_from_anchor != null ? `${Number(stop.pct_distance_from_anchor).toFixed(2)}%` : '—'}</strong></span>
+                    <span title="Price the trailing stop is measured from">${anchorDisplayLabel}: <strong>${anchorStr}</strong></span>
+                    <span>Distance from anchor: <strong>${distFromAnchorStr}</strong></span>
                     <span>Stop (${stop.effective_stop_pct || 2.0}%): <strong>${stopPriceStr}</strong></span>
                     ${armStopBtn}
                 </div>
@@ -335,7 +354,8 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
             </div>
         `;
         _loadBuybackCheck(sym || String(pos.ticker || ''));
-        if (needsLivePrice && _retryAttempt < 8) nextRefreshMs = 4000;
+        if (isClosed) nextRefreshMs = 60000;
+        else if (needsLivePrice && _retryAttempt < 8) nextRefreshMs = 4000;
     } catch (e) {
         if (run !== _execModalRun) return;
         const updatedEl = document.getElementById('exec-updated');

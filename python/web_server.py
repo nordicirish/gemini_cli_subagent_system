@@ -1155,14 +1155,11 @@ def _build_chat_recommendation_meta(
     Uses only already-captured decision-time market state and authoritative precomputed
     analytics (never triggers new market-data fetches and never copies SSOT or cash balances).
     """
-    from datetime import datetime as _dt, timezone as _tz
-
-    now_utc = _dt.now(_tz.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     raw_meta = live_state.get("_meta") if isinstance(live_state, collections.abc.Mapping) else None
     snap_ts = _canonical_aware_iso(raw_meta.get("timestamp_utc")) if isinstance(raw_meta, collections.abc.Mapping) else None
     if snap_ts and snap_ts.endswith("+00:00"):
         snap_ts = snap_ts[:-6] + "Z"
-    as_of_utc = snap_ts or now_utc
+    as_of_utc = snap_ts
 
     snapshot_view = _market_only_snapshot_view(live_state)
     market_status = str(snapshot_view.get("status") or "UNKNOWN").strip() or "UNKNOWN"
@@ -1173,13 +1170,16 @@ def _build_chat_recommendation_meta(
     actionable_obs = _live_spot_observations(live_state=snapshot_view)
     spy_obs = actionable_obs.get("SPY")
 
-    # Overall market freshness from observed snapshot rows without inventing freshness.
-    if actionable_obs:
-        fresh_set = {obs["freshness"] for obs in actionable_obs.values()}
-        market_freshness = "CURRENT" if "CURRENT" in fresh_set else "DELAYED"
-    elif raw_rows_by_ticker:
+    # Overall market freshness from ALL observed snapshot rows without masking stale/missing tickers.
+    if raw_rows_by_ticker:
         row_fresh = {str(r.get("freshness") or "UNAVAILABLE").strip().upper() for r in raw_rows_by_ticker.values()}
-        if "HISTORICAL" in row_fresh:
+        non_live = row_fresh - {"CURRENT", "DELAYED"}
+        if actionable_obs and not non_live:
+            fresh_set = {obs["freshness"] for obs in actionable_obs.values()}
+            market_freshness = "CURRENT" if "CURRENT" in fresh_set else "DELAYED"
+        elif actionable_obs and non_live:
+            market_freshness = "PARTIAL"
+        elif "HISTORICAL" in row_fresh:
             market_freshness = "HISTORICAL"
         elif "STALE" in row_fresh:
             market_freshness = "STALE"
@@ -4396,7 +4396,8 @@ def get_daily_peak_prediction(ticker: str):
         None,
     )
     tracker = ANALYTICS_ENGINE._get_tracker_snapshot(sym)
-    return predict_daily_peak(sym, live_row=live_row, tracker=tracker, ny_dt=ny_dt)
+    eff_market_status = str(live_state.get("status") or "").strip().upper() if isinstance(live_state, collections.abc.Mapping) else None
+    return predict_daily_peak(sym, live_row=live_row, tracker=tracker, ny_dt=ny_dt, market_status=eff_market_status or None)
 
 
 @app.get("/api/analytics/buyback/{ticker}")

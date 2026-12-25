@@ -1562,8 +1562,23 @@ class AnalyticsEngine:
             rsi_val = _safe_float(row.get("rsi")) or 50.0
             tracker = pos.get("tracker") if isinstance(pos.get("tracker"), dict) else {}
 
-            anchor_val = vwap_val if (vwap_val is not None and vwap_val > 0) else (prev_close_val if (prev_close_val is not None and prev_close_val > 0) else price_val)
-            pct_dist = round(((price_val - anchor_val) / anchor_val) * 100.0, 2) if (price_val and anchor_val and anchor_val > 0) else 0.0
+            if vwap_val is not None and vwap_val > 0:
+                anchor_val = vwap_val
+                anchor_source = "vwap"
+            elif prev_close_val is not None and prev_close_val > 0:
+                anchor_val = prev_close_val
+                anchor_source = "prev_close"
+            elif price_val is not None and price_val > 0:
+                anchor_val = price_val
+                anchor_source = "live"
+            else:
+                anchor_val = None
+                anchor_source = None
+            pct_dist = (
+                round(((price_val - anchor_val) / anchor_val) * 100.0, 2)
+                if (price_val is not None and price_val > 0 and anchor_val is not None and anchor_val > 0)
+                else None
+            )
 
             tighten_factor = 0.5 if (macro_cal.get("shield_active") or tracker.get("gamma_flicker_overbought")) else 1.0
             eff_stop_pct = round(2.0 * tighten_factor, 2)
@@ -1574,22 +1589,23 @@ class AnalyticsEngine:
                 stop_price = float(stop_dec)
 
             trig_cond = "ACTIVE_HOLDING"
-            if rsi_val > 70.0 and pct_dist > 2.0:
+            if rsi_val > 70.0 and pct_dist is not None and pct_dist > 2.0:
                 trig_cond = "BOTH"
             elif rsi_val > 70.0:
                 trig_cond = "RSI > 70"
-            elif pct_dist > 2.0:
+            elif pct_dist is not None and pct_dist > 2.0:
                 trig_cond = "VWAP_DIST > 2%"
 
             stop_audit = {
                 "ticker": sym,
                 "anchor_price": round(anchor_val, 2) if anchor_val else None,
+                "anchor_source": anchor_source,
                 "current_price": price_val,
                 "pct_distance_from_anchor": pct_dist,
                 "stop_tighten_factor": tighten_factor,
                 "effective_stop_pct": eff_stop_pct,
                 "effective_stop_price": stop_price,
-                "extended_vwap_sweep": pct_dist > 4.0,
+                "extended_vwap_sweep": bool(pct_dist is not None and pct_dist > 4.0),
                 "trigger_condition": trig_cond,
             }
             if price_val is not None:
@@ -1720,12 +1736,12 @@ class AnalyticsEngine:
             if (p.get("shares") or 0) > 0
         ]
         agreement = compute_agreement_score(votes) if votes else {
-            "agreement_score": 1.0,
+            "agreement_score": None,
             "fragile": False,
-            "status": "ALIGNED",
-            "dominant_stance": "HOLD",
-            "total_weight": 1.0,
-            "buckets": {"BULLISH": 0.0, "HOLD": 1.0, "BEARISH": 0.0},
+            "status": "UNAVAILABLE",
+            "dominant_stance": None,
+            "total_weight": 0.0,
+            "buckets": {"BULLISH": 0.0, "HOLD": 0.0, "BEARISH": 0.0},
         }
         active_mandates = sorted({
             str(m.get("rule_id"))

@@ -193,8 +193,14 @@ class TestColabCalibrationAndStageD(unittest.TestCase):
             def _scoped_status():
                 return orig_status(calibration_path=cal_path)
 
+            mock_svc = MagicMock()
+            mock_svc.get_portfolio_basket.return_value = {"portfolio": []}
+            mock_svc.get_watchlist.return_value = []
+            mock_svc.get_decision_log.return_value = []
+
             with patch.object(web_server, "import_colab_calibration", side_effect=_scoped_import), \
-                 patch.object(web_server, "get_calibration_status", side_effect=_scoped_status):
+                 patch.object(web_server, "get_calibration_status", side_effect=_scoped_status), \
+                 patch.object(web_server, "get_persistence_service", return_value=mock_svc):
                 exp_resp = client.get("/api/calibration/export")
                 self.assertEqual(exp_resp.status_code, 200)
                 self.assertIn("gem_colab_export.json", exp_resp.headers.get("content-disposition", ""))
@@ -234,6 +240,38 @@ class TestColabCalibrationAndStageD(unittest.TestCase):
         self.assertFalse(os.path.exists("scratch"))
         fetch_stocks.compile_master_document()
         self.assertFalse(os.path.exists(os.path.join("scratch", "master_trading_knowledge.md")))
+
+    def test_export_colab_bundle_prefers_market_value_weights_and_excludes_unpriced(self):
+        mock_svc = MagicMock()
+        mock_svc.get_portfolio_basket.return_value = {
+            "portfolio": [
+                {"ticker": "DFTX", "shares": 100, "wac": 4.0},
+                {"ticker": "UMAC", "shares": 100, "wac": 12.0},
+                {"ticker": "NOQUOTE", "shares": 50, "wac": 10.0},
+            ],
+            "unallocated_cash_eur": 5000.0,
+        }
+        mock_svc.get_watchlist.return_value = []
+        mock_svc.get_decision_log.return_value = []
+
+        with tempfile.TemporaryDirectory() as td:
+            daily_path = Path(td) / "daily_cache.json"
+            daily_path.write_text(
+                json.dumps({"history": {"DFTX": {"columns": ["Close"], "data": [[36.0]]}}}),
+                encoding="utf-8",
+            )
+            bundle = colab_calibration.export_colab_bundle(
+                service=mock_svc,
+                daily_cache_path=str(daily_path),
+                peak_cache_path=str(Path(td) / "missing_peaks.json"),
+                live_prices={"UMAC": 12.0},
+            )
+
+        self.assertEqual(bundle["portfolio_weight_basis"], "MARKET_VALUE")
+        self.assertEqual(bundle["portfolio_weights_unpriced"], ["NOQUOTE"])
+        # DFTX = 100*36 = 3600 (75%), UMAC = 100*12 = 1200 (25%); NOQUOTE excluded.
+        self.assertEqual(bundle["portfolio_weights_pct"], {"DFTX": 75.0, "UMAC": 25.0})
+        self.assertNotIn("5000.0", json.dumps(bundle))
 
 
 if __name__ == "__main__":

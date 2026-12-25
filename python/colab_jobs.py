@@ -308,7 +308,35 @@ class ColabJobManager:
 
     def _build_job_inputs(self, job_type: str, options: Dict[str, Any], service: Optional[Any]) -> Dict[str, Any]:
         eff_service = service if service is not None else self._service_provider()
-        bundle = export_colab_bundle(service=eff_service)
+        live_prices: Dict[str, float] = {}
+        try:
+            try:
+                import fetch_stocks
+            except ImportError:
+                from python import fetch_stocks
+            snap = fetch_stocks.get_global_state_snapshot()
+            tickers = snap.get("tickers") if hasattr(snap, "get") else None
+            if isinstance(tickers, (list, tuple)):
+                for row in tickers:
+                    if not hasattr(row, "get"):
+                        continue
+                    sym = str(row.get("ticker") or "").strip().upper()
+                    if not sym or sym.startswith("^"):
+                        continue
+                    for key in ("price", "regular_close"):
+                        raw_px = row.get(key)
+                        if raw_px is None or isinstance(raw_px, bool):
+                            continue
+                        try:
+                            px = float(raw_px)
+                        except (TypeError, ValueError):
+                            continue
+                        if px > 0.0 and px == px and px != float("inf"):
+                            live_prices[sym] = px
+                            break
+        except Exception:
+            live_prices = {}
+        bundle = export_colab_bundle(service=eff_service, live_prices=live_prices or None)
         symbols = list(bundle.get("symbols", []))
         if options.get("tickers"):
             symbols = list(options["tickers"])
@@ -325,6 +353,13 @@ class ColabJobManager:
             "options": options,
             "requested_at_utc": _utc_now_iso(),
         }
+        if job_type == "tail_risk":
+            wb = bundle.get("portfolio_weight_basis")
+            if wb in {"MARKET_VALUE", "COST_BASIS_FALLBACK"}:
+                payload["weight_basis"] = wb
+            unp = bundle.get("portfolio_weights_unpriced")
+            if isinstance(unp, list) and unp:
+                payload["unpriced_excluded"] = list(unp)
         if job_type == "walk_forward":
             payload["decision_log_summary"] = bundle.get("decision_log_summary", [])
         if job_type == "sec_nlp":

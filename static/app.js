@@ -451,9 +451,16 @@ function renderIndicesModal() {
                 <div class="index-gap text-muted">Awaiting data</div>
             </div>`;
 
-        const changeVal = d.session_change_pct || d.gap_percent || 0;
-        const changeStr = (changeVal > 0 ? '+' : '') + changeVal.toFixed(2) + '%';
-        const changeColor = changeVal >= 0 ? 'text-green' : 'text-red';
+        const rawPx = d.price;
+        const hasPx = rawPx !== null && rawPx !== undefined && rawPx !== '' && Number.isFinite(Number(rawPx));
+        const pxStr = hasPx ? Number(rawPx).toFixed(2) : '—';
+        const rawChg = d.session_change_pct !== null && d.session_change_pct !== undefined && d.session_change_pct !== ''
+            ? d.session_change_pct
+            : d.gap_percent;
+        const hasChg = rawChg !== null && rawChg !== undefined && rawChg !== '' && Number.isFinite(Number(rawChg));
+        const cleanChg = hasChg ? (Math.abs(Number(rawChg)) < 0.005 ? 0 : Number(rawChg)) : null;
+        const changeStr = cleanChg === null ? '—' : `${cleanChg > 0 ? '+' : ''}${cleanChg.toFixed(2)}%`;
+        const changeColor = cleanChg === null ? 'text-muted' : (cleanChg > 0 ? 'text-green' : (cleanChg < 0 ? 'text-red' : 'text-white'));
 
         let detailsArr = [];
         if (d.rsi !== undefined && d.rsi !== null) detailsArr.push(`RSI ${d.rsi.toFixed(1)}`);
@@ -470,7 +477,7 @@ function renderIndicesModal() {
         return `
             <div class="index-card">
                 <div class="index-name">${safeTitle}</div>
-                <div class="index-price">${(d.price || 0).toFixed(2)}</div>
+                <div class="index-price">${pxStr}</div>
                 <div class="index-gap ${changeColor}">${changeStr}${trendStr}</div>
                 <div class="index-details">${_escAlertHtml(detailsArr.join(' · '))}</div>
             </div>`;
@@ -997,13 +1004,19 @@ async function pollData(options = {}) {
                     
                     if (row) {
                         latestMacroData[tickerStr] = row;
-                        const changeVal = Number(row.session_change_pct) || 0;
-                        const changeGlyph = changeVal > 0 ? '▲ ' : (changeVal < 0 ? '▼ ' : '');
-                        const changeStr = changeGlyph + (changeVal > 0 ? '+' : '') + changeVal.toFixed(2) + '%';
+                        const hasPrice = row.price !== null && row.price !== undefined && row.price !== '' && Number.isFinite(Number(row.price));
+                        const priceText = hasPrice ? Number(row.price).toFixed(2) : '—';
+                        const hasChg = row.session_change_pct !== null && row.session_change_pct !== undefined && row.session_change_pct !== '' && Number.isFinite(Number(row.session_change_pct));
+                        const cleanChg = hasChg ? (Math.abs(Number(row.session_change_pct)) < 0.005 ? 0 : Number(row.session_change_pct)) : null;
+                        const changeGlyph = cleanChg === null ? '' : (cleanChg > 0 ? '▲ ' : (cleanChg < 0 ? '▼ ' : ''));
+                        const changeStr = cleanChg === null ? '—' : `${changeGlyph}${cleanChg > 0 ? '+' : ''}${cleanChg.toFixed(2)}%`;
                         const isInvertedRiskMacro = symUpper === '^VIX' || symUpper === '^VVIX' || symUpper === 'VIXY';
-                        const changeColor = isInvertedRiskMacro
-                            ? (changeVal > 0 ? 'text-red' : (changeVal < 0 ? 'text-green' : 'text-muted'))
-                            : (changeVal > 0 ? 'text-green' : (changeVal < 0 ? 'text-red' : 'text-muted'));
+                        const changeColor = cleanChg === null
+                            ? 'text-muted'
+                            : (isInvertedRiskMacro
+                                ? (cleanChg > 0 ? 'text-red' : (cleanChg < 0 ? 'text-green' : 'text-muted'))
+                                : (cleanChg > 0 ? 'text-green' : (cleanChg < 0 ? 'text-red' : 'text-muted')));
+                        const macroFresh = typeof _priceFreshnessMeta === 'function' ? _priceFreshnessMeta(row) : { tagHtml: '', title: '' };
                         
                         const INDEX_GEX_TICKERS = new Set(['SPY', 'QQQ', 'IWM', 'DIA']);
                         let gexLine = '';
@@ -1033,10 +1046,10 @@ async function pollData(options = {}) {
                         }
 
                         hudHtml += `
-                            <div class="macro-card glass-panel${isMacroVeto ? ' macro-card-alert' : ''}" id="macro-card-${tickerStr.replace(/[^a-zA-Z0-9]/g, '')}">
+                            <div class="macro-card glass-panel${isMacroVeto ? ' macro-card-alert' : ''}" id="macro-card-${tickerStr.replace(/[^a-zA-Z0-9]/g, '')}"${macroFresh.title ? ` title="${_escAlertHtml(macroFresh.title)}"` : ''}>
                                 ${headerHtml}
                                 <div class="macro-metrics">
-                                    <div class="macro-val">${(row.price || 0).toFixed(2)}</div>
+                                    <div class="macro-val${hasPrice ? '' : ' text-muted'}">${priceText}${macroFresh.tagHtml}</div>
                                     <div class="macro-gap ${changeColor}"><span>${changeStr}</span></div>
                                 </div>
                                 ${gexLine}

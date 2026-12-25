@@ -190,12 +190,22 @@ function renderAlertRules(rules) {
         const tgt = r.target_ref ? _amEscHtml(String(r.target_ref).toUpperCase()) : (r.target != null ? Number(r.target).toFixed(2) : '—');
         const enabled = r.enabled !== false;
         const toggleLabel = enabled ? 'Pause' : 'Arm';
+        let farFromSpotHtml = '';
+        if (enabled && String(r.metric || 'price').toLowerCase() === 'price' && !r.target_ref && r.target != null) {
+            const symKey = String(r.ticker || '').trim().toUpperCase();
+            const qRow = (typeof latestTickersMap !== 'undefined' && latestTickersMap && latestTickersMap[symKey]) || null;
+            const spot = qRow && qRow.price != null ? Number(qRow.price) : NaN;
+            const tgtNum = Number(r.target);
+            if (Number.isFinite(spot) && spot > 0 && Number.isFinite(tgtNum) && (tgtNum < spot * 0.5 || tgtNum > spot * 2.0)) {
+                farFromSpotHtml = ` <span class="alert-source-pill warning" title="Target ($${tgtNum.toFixed(2)}) is far from current price ($${spot.toFixed(2)}) — verify this is not a mistyped level">⚠ Far from spot</span>`;
+            }
+        }
         return `
             <div class="alert-rule-row${enabled ? '' : ' disabled'}" data-rule-id="${id}">
                 <div class="alert-rule-meta">
                     <div class="alert-rule-title" title="${label}">
                         <span>${ticker}</span>
-                        <span class="alert-source-pill ${src}">${src}</span>
+                        <span class="alert-source-pill ${src}">${src}</span>${farFromSpotHtml}
                         <span>${label}</span>
                     </div>
                     <div class="alert-rule-sub">${metric} ${op} ${tgt}${r.trigger_count ? ` · fired ${r.trigger_count}x` : ''}</div>

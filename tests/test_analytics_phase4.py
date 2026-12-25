@@ -486,6 +486,8 @@ class TestPhase4ExecutionAndRouter(unittest.TestCase):
         res = json.loads(raw)
         self.assertEqual(res["source"], "python_deterministic")
         self.assertEqual(res["Consensus_Status"], "VERIFIED")
+        self.assertIsNone(res["Agreement_Score_Sa"])
+        self.assertEqual(res["Agreement_Status"], "UNAVAILABLE")
         ep = res["EXECUTION_PAYLOAD"]
         syms = [p["ticker"] for p in ep["portfolio_snapshot"]]
         self.assertEqual(syms, ["UMAC"])  # ENH_99 zero-share ticker pruned

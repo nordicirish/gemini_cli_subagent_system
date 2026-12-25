@@ -43,7 +43,14 @@ function _renderChartInspector(symbol) {
     const rsi = num(row && row.rsi);
     const atr = num(row && row.atr_percent);
     const score = num(row && row.score);
-    const gex = row ? _displayGexFor(row).value : null;
+    const gexInfo = row ? _displayGexFor(row) : { value: null, fromColab: false, unit: 'ratio' };
+    const gex = gexInfo.value;
+    const gexText = gex === null
+        ? '—'
+        : `${gex > 0 ? '+' : ''}${Math.abs(gex) < 0.001 && gex !== 0 ? gex.toFixed(4) : gex.toFixed(3)}${gexInfo.fromColab ? 'M <span class="inspector-sub">Colab $M</span>' : ' <span class="inspector-sub">ratio</span>'}`;
+    const gexHint = gexInfo.fromColab
+        ? 'Options dealer gamma (Colab multi-expiry fallback in $M per 1% move — different unit from live volume-normalized ratio)'
+        : 'Options dealer gamma (live volume-normalized ratio): positive tends to calm swings, negative tends to amplify them';
     const sig = _plainSignalFor(row || {});
     const signed = (v, d = 2) => (v === null ? '—' : `${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${v.toFixed(d)}%`);
     const metric = (label, value, hint, cls = '') =>
@@ -63,8 +70,7 @@ function _renderChartInspector(symbol) {
         metric('RSI', rsi === null ? '—' : `${rsi.toFixed(1)}${rsi >= 70 ? ' <span class="inspector-sub">stretched</span>' : (rsi <= 30 ? ' <span class="inspector-sub">oversold</span>' : '')}`,
             'Momentum 0–100: above 70 stretched, below 30 oversold'),
         metric('ATR %', atr === null ? '—' : `${atr.toFixed(2)}%`, 'Typical daily swing — higher means wider stops'),
-        metric('Dealer (GEX)', gex === null ? '—' : `${gex > 0 ? '+' : ''}${Math.abs(gex) < 0.001 && gex !== 0 ? gex.toFixed(4) : gex.toFixed(3)}`,
-            'Options dealer gamma: positive tends to calm swings, negative tends to amplify them'),
+        metric('Dealer (GEX)', gexText, gexHint),
         metric('Signal', `${_siEscHtml(sig.text)}${score === null ? '' : ` <span class="inspector-sub">${score > 0 ? '+' : ''}${score}</span>`}`,
             'GEM combined setup score (−6 to +6)'),
     ].join('');

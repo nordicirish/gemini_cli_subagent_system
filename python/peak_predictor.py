@@ -317,6 +317,20 @@ def _thaw_value(obj: Any) -> Any:
     return obj
 
 
+def _is_regular_trading_day(ny_dt: datetime) -> bool:
+    """True on Mon-Fri non-holiday US equity sessions."""
+    if ny_dt.weekday() >= 5:
+        return False
+    try:
+        try:
+            from fetch_stocks import is_market_holiday
+        except ImportError:
+            from python.fetch_stocks import is_market_holiday
+        return not bool(is_market_holiday(ny_dt.date()))
+    except Exception:
+        return True
+
+
 def predict_daily_peak(
     ticker: str,
     live_row: Optional[Dict[str, Any]] = None,
@@ -325,6 +339,7 @@ def predict_daily_peak(
     ny_dt: Optional[datetime] = None,
     cache_path: Optional[str] = DEFAULT_PEAK_CACHE_PATH,
     calibration_path: Optional[str] = None,
+    market_status: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Combines 60d empirical RTH profile + live telemetry (and optional Colab priors) into peak price & exhaustion score."""
     sym = str(ticker or "").strip().upper()
@@ -333,6 +348,14 @@ def predict_daily_peak(
         now_ny = now_ny.replace(tzinfo=NY_TZ)
     else:
         now_ny = now_ny.astimezone(NY_TZ)
+
+    cur_min = float((now_ny.hour * 60 + now_ny.minute) - (9 * 60 + 30))
+    if market_status is not None and str(market_status).strip():
+        eff_market_status = str(market_status).strip().upper()
+        is_session_open = eff_market_status == "OPEN"
+    else:
+        is_session_open = _is_regular_trading_day(now_ny) and (0.0 <= cur_min <= 390.0)
+        eff_market_status = "OPEN" if is_session_open else "CLOSED"
 
     thawed_row = _thaw_value(live_row)
     thawed_trk = _thaw_value(tracker)
@@ -408,8 +431,8 @@ def predict_daily_peak(
             peak_low, peak_high = p75_peak, max(p75_peak, round(anchor * (1.0 + p90_up * scale / 100.0), 2))
 
         # Never above what is still reachable in the time left (about 1 day in 10 climbs further).
-        mins_left = 390.0 - float((now_ny.hour * 60 + now_ny.minute) - (9 * 60 + 30))
-        if price and atr and 0.0 <= mins_left <= 390.0:
+        mins_left = 390.0 - cur_min
+        if is_session_open and price and atr and 0.0 <= mins_left <= 390.0:
             reach = max(price + REACHABLE_ATR * atr * math.sqrt(mins_left / 390.0), hod_now or 0.0)
             peak_low, peak_high = round(min(peak_low, reach), 2), round(min(peak_high, reach), 2)
 
@@ -432,9 +455,8 @@ def predict_daily_peak(
     # Exhaustion Score (0-100)
     score = 0
     signals: List[str] = []
-    cur_min = float((now_ny.hour * 60 + now_ny.minute) - (9 * 60 + 30))
 
-    if profile.get("status") == "ok" and 0.0 <= cur_min <= 390.0:
+    if is_session_open and profile.get("status") == "ok" and 0.0 <= cur_min <= 390.0:
         win_start = float(profile.get("p25_minute_from_open", 15.0))
         win_end = float(profile.get("p75_minute_from_open", 90.0))
         in_morning_spike = (5.0 <= cur_min <= 75.0 and float(profile.get("pct_peaking_before_1030", 0.0)) >= 35.0)
@@ -500,6 +522,8 @@ def predict_daily_peak(
         "status": profile.get("status", "unavailable"),
         "ticker": sym,
         "as_of_ny": now_ny.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "market_status": eff_market_status,
+        "session_active": is_session_open,
         "anchor_open_usd": round(anchor, 2) if anchor else None,
         "current_price_usd": round(price, 2) if price else None,
         "p50_peak_usd": p50_peak,

@@ -1399,6 +1399,7 @@ const ModernChat = {
         }
         const spot = Number(row.price);
         if (!Number.isFinite(spot) || spot <= 0) return null;
+        if (targetPrice < spot * 0.5 || targetPrice > spot * 2.0) return null;
         if (targetPrice > spot) return '>=';
         if (targetPrice < spot) return '<=';
         return null;

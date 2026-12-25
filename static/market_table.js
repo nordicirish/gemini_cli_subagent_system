@@ -384,9 +384,9 @@ function _displayGexFor(row) {
     const liveKnown = live !== null && live !== 0;
     const colabKnown = colab !== null && colab !== 0;
     if (!liveKnown && colabKnown) {
-        return { value: colab, fromColab: true, vs };
+        return { value: colab, fromColab: true, unit: '$M', vs };
     }
-    return { value: liveKnown ? live : null, fromColab: false, vs };
+    return { value: liveKnown ? live : null, fromColab: false, unit: 'ratio', vs };
 }
 
 // Plain-English setup label for a row's composite score (shared by the table and the Stock
@@ -622,7 +622,16 @@ function renderTable(tickers, state) {
     // show "—" instead of throwing, which used to abort the whole table render.
     const isNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
     const fmt = (v, digits) => (isNum(v) ? Number(v).toFixed(digits) : '—');
-    const fmtSigned = (v, digits) => (isNum(v) ? `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(digits)}%` : '—');
+    const _cleanSignedZero = (v, digits) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return null;
+        return Object.is(n, -0) || Math.abs(n) < 0.5 * Math.pow(10, -digits) ? 0 : n;
+    };
+    const fmtSigned = (v, digits) => {
+        if (!isNum(v)) return '—';
+        const clean = _cleanSignedZero(v, digits);
+        return `${clean > 0 ? '+' : ''}${clean.toFixed(digits)}%`;
+    };
     // Small ▲/▼ cue next to signed moves so direction never relies on red/green alone.
     const _dirGlyph = (v) => {
         if (!isNum(v) || Number(v) === 0) return '';
@@ -643,7 +652,8 @@ function renderTable(tickers, state) {
             prevPrices[sym] = pNum;
         }
 
-        let gapColor = row.gap_percent > 0 ? 'text-green' : (row.gap_percent < 0 ? 'text-red' : 'text-white');
+        const cleanGap = isNum(row.gap_percent) ? _cleanSignedZero(row.gap_percent, 2) : null;
+        let gapColor = cleanGap > 0 ? 'text-green' : (cleanGap < 0 ? 'text-red' : 'text-white');
         let rsiColor = 'text-white';
         if (row.rsi >= 70) rsiColor = 'text-red';
         else if (row.rsi <= 30) rsiColor = 'text-green';
@@ -871,35 +881,48 @@ function renderTable(tickers, state) {
                     }
 
                     let dpClass = 'dealer-neutral';
-                    if (displayGex > 0.0005) dpClass = 'dealer-long';
-                    else if (displayGex < -0.0005) dpClass = 'dealer-short';
+                    // Source-appropriate neutral band: Colab multi-expiry GEX is in $M per 1% move;
+                    // live GEX is a dimensionless volume-normalized ratio.
+                    const neutralBand = fromColab ? 1.0 : 0.0005;
+                    if (displayGex > neutralBand) dpClass = 'dealer-long';
+                    else if (displayGex < -neutralBand) dpClass = 'dealer-short';
 
                     const gexMeaning = displayGex > 0
                         ? 'Positive GEX: dealer hedging tends to calm price swings.'
                         : (displayGex < 0 ? 'Negative GEX: dealer hedging tends to amplify moves.' : 'Neutral dealer positioning.');
-                    let vsTitleAttr = ` title="${gexMeaning}"`;
+                    const unitNote = fromColab
+                        ? ' Unit: $M per 1% move (Colab multi-expiry fallback — different scale from live volume-normalized ratio).'
+                        : ' Unit: volume-normalized ratio (live intraday).';
+                    let vsTitleAttr = ` title="${gexMeaning}${unitNote}"`;
                     let vsTagHtml = '';
+                    let gexUnitHtml = fromColab
+                        ? `<span class="vol-surface-tag gex-unit-tag" title="Colab multi-expiry GEX in $M per 1% move (different unit from live ratio)">Colab $M</span>`
+                        : '';
                     if (vs) {
+                        const fmtOpt = (val, d = 2, suffix = '') => (val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val)) ? `${Number(val).toFixed(d)}${suffix}` : '—');
                         const staleTxt = vs.stale ? ' [STALE]' : '';
-                        const srcNote = fromColab ? ' · using Colab multi-expiry GEX pre-market' : '';
-                        const tip = `${gexMeaning} Vol Surface (${vs.dealer_flow_regime || 'NEUTRAL'}${staleTxt}): Flip $${Number(vs.gamma_flip_multi_expiry || 0).toFixed(2)} | Vanna ${Number(vs.vanna_exposure || 0).toFixed(2)} | Charm ${Number(vs.charm_decay_bias || 0).toFixed(2)} | 25d Skew ${Number(vs.svi_skew_25d || 0).toFixed(2)}%${srcNote}`;
+                        const flipTxt = vs.gamma_flip_multi_expiry !== null && vs.gamma_flip_multi_expiry !== undefined && Number.isFinite(Number(vs.gamma_flip_multi_expiry)) ? `$${Number(vs.gamma_flip_multi_expiry).toFixed(2)}` : '—';
+                        const tip = `${gexMeaning}${unitNote} Vol Surface (${vs.dealer_flow_regime || 'NEUTRAL'}${staleTxt}): Flip ${flipTxt} | Vanna ${fmtOpt(vs.vanna_exposure, 2)} | Charm ${fmtOpt(vs.charm_decay_bias, 2)} | 25d Skew ${fmtOpt(vs.svi_skew_25d, 2, '%')}`;
                         vsTitleAttr = ` title="${_mtEscHtml(tip)}"`;
-                        const vannaUp = Number(vs.vanna_exposure || 0) >= 0;
+                        const vannaVal = (vs.vanna_exposure !== null && vs.vanna_exposure !== undefined && vs.vanna_exposure !== '' && Number.isFinite(Number(vs.vanna_exposure))) ? Number(vs.vanna_exposure) : null;
                         // Only show a STALE badge when the cell itself is displaying the stale Colab
                         // fallback GEX; fresh live GEX keeps the stale Vol Surface note in the tooltip.
-                        if (!vs.stale) {
+                        if (!vs.stale && vannaVal !== null) {
+                            const vannaUp = vannaVal >= 0;
                             const tagLabel = vannaUp ? 'V+' : 'V-';
                             const tagTip = `Vanna flow ${vannaUp ? 'positive' : 'negative'}: how dealer hedging shifts as options volatility changes (from the Colab volatility surface)`;
                             vsTagHtml = `<span class="vol-surface-tag" title="${tagTip}">${tagLabel}</span>`;
-                        } else if (fromColab) {
-                            vsTagHtml = `<span class="vol-surface-tag is-stale" title="Using cached Colab volatility-surface GEX (out of date)">STALE</span>`;
+                        } else if (vs.stale && fromColab) {
+                            gexUnitHtml = `<span class="vol-surface-tag is-stale" title="Using cached Colab volatility-surface GEX in $M per 1% move (out of date)">Colab $M · STALE</span>`;
                         }
                     }
 
-                    const gexText = (Math.abs(displayGex) > 0 && Math.abs(displayGex) < 0.001)
-                        ? displayGex.toFixed(4)
-                        : displayGex.toFixed(3);
-                    return `<span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span>${vsTagHtml}`;
+                    const gexText = fromColab
+                        ? `${displayGex > 0 ? '+' : ''}${displayGex.toFixed(2)}M`
+                        : ((Math.abs(displayGex) > 0 && Math.abs(displayGex) < 0.001)
+                            ? displayGex.toFixed(4)
+                            : displayGex.toFixed(3));
+                    return `<span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span>${vsTagHtml}${gexUnitHtml}`;
                 })()}</td>
                 <td class="score-col">
                     <span class="signal-plain-pill ${plainSig.cls}" title="Composite Signal Score: ${scoreStr} (scale -6 to +6)">${plainSig.text}${hasScore ? ` <span class="signal-score">${scoreStr}</span>` : ''}</span>${noteHtml}
@@ -938,6 +961,18 @@ function renderTable(tickers, state) {
         return [...rows].sort((a, b) => {
             if (key === 'ticker') {
                 return String(a.ticker || '').localeCompare(String(b.ticker || '')) * mult;
+            }
+            if (key === 'dealer_gex') {
+                // Keep live volume-normalized ratios grouped separately from Colab $M fallbacks.
+                const gA = _displayGexFor(a);
+                const gB = _displayGexFor(b);
+                const validA = gA.value !== null && Number.isFinite(gA.value);
+                const validB = gB.value !== null && Number.isFinite(gB.value);
+                if (!validA && !validB) return 0;
+                if (!validA) return 1;
+                if (!validB) return -1;
+                if (gA.fromColab !== gB.fromColab) return gA.fromColab ? 1 : -1;
+                return (gA.value - gB.value) * mult;
             }
             const rawA = _sortValueFor(a, key);
             const rawB = _sortValueFor(b, key);

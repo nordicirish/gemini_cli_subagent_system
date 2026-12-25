@@ -124,10 +124,14 @@ function _buildSecNlpBadgeHtml(sym) {
         ? _lastQuantAnalytics.colab_sec_nlp.tickers[key]
         : null;
     if (!info || typeof info !== 'object') return '';
-    const dilution = Number(info.dilution_risk_score || 0);
+    const rawDilution = info.dilution_risk_score;
+    const hasDilution = rawDilution !== null && rawDilution !== undefined && rawDilution !== '' && Number.isFinite(Number(rawDilution));
+    const dilution = hasDilution ? Number(rawDilution) : null;
     const sentiment = Number(info.catalyst_sentiment || 0);
     const overhang = Boolean(info.offering_overhang_flag);
     const goingConcern = Boolean(info.going_concern_flag);
+    const dismissal = info.owner_dismissal && typeof info.owner_dismissal === 'object' ? info.owner_dismissal : null;
+    if (dilution === null && !overhang && !goingConcern && !dismissal && !(sentiment >= 0.35)) return '';
     const staleTxt = info.stale ? ' [STALE]' : '';
     const snippets = Array.isArray(info.evidence_snippets) ? info.evidence_snippets : [];
     const snipPreview = snippets.length ? ` | ${String(snippets[0])}` : '';
@@ -135,13 +139,12 @@ function _buildSecNlpBadgeHtml(sym) {
     const model = String((_lastQuantAnalytics.colab_sec_nlp && _lastQuantAnalytics.colab_sec_nlp.model_used) || info.model_used || 'FinBERT');
     const aiRead = _aiFilingRead(info);
 
-    const dismissal = info.owner_dismissal && typeof info.owner_dismissal === 'object' ? info.owner_dismissal : null;
     let cls = 'sec-nlp-badge';
-    let label = `Filing risk ${dilution.toFixed(0)}`;
+    let label = dilution !== null ? `Filing risk ${dilution.toFixed(0)}` : 'Filing risk flag';
     if (dismissal) {
         cls += ' is-dismissed';
         label += ' · dismissed';
-    } else if (goingConcern || overhang || dilution >= 60) {
+    } else if (goingConcern || overhang || (dilution !== null && dilution >= 60)) {
         cls += ' risk-high';
     } else if (sentiment >= 0.35) {
         cls += ' catalyst-pos';
@@ -150,7 +153,8 @@ function _buildSecNlpBadgeHtml(sym) {
     if (info.stale) cls += ' is-stale';
 
     const flags = [overhang ? 'share-offering overhang' : '', goingConcern ? 'going-concern warning' : ''].filter(Boolean).join(', ');
-    const tip = `SEC filing analysis: dilution risk ${dilution.toFixed(1)}/100 (higher = more likely to issue new shares)`
+    const riskText = dilution !== null ? `dilution risk ${dilution.toFixed(1)}/100 (higher = more likely to issue new shares)` : 'dilution risk score unavailable';
+    const tip = `SEC filing analysis: ${riskText}`
         + ` · catalyst tone ${sentiment.toFixed(2)}${flags ? ` · flags: ${flags}` : ''}`
         + ` · model ${model}${staleTxt}${snipPreview}`
         + (aiRead ? ` || ${aiRead.text}` : '')

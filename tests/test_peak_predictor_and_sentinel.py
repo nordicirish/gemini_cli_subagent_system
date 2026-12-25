@@ -374,6 +374,23 @@ class TestIntradayRhythm(unittest.TestCase):
         self.assertEqual(by_slot["10:00-10:30"]["pct_down_days"], 100.0)
         self.assertGreater(by_slot["09:30-10:00"]["avg_return_pct"], 0)
 
+    def test_closed_market_suppresses_time_window_and_reachability_clamp(self):
+        df = _build_synthetic_5m_rth(20)
+        row = {"ticker": "UMAC", "open": 10.00, "price": 10.10, "atr": 0.70, "vwap": 10.10, "rsi": 50.0}
+        # 2026-12-25 10:10 ET is Christmas Day (holiday) during RTH clock hours
+        pred_holiday = predict_daily_peak("UMAC", live_row=row, bars_df=df, ny_dt=datetime(2026, 12, 25, 10, 10, tzinfo=NY_TZ), cache_path=None)
+        self.assertFalse(pred_holiday["session_active"])
+        self.assertFalse(any("TIME_WINDOW" in s for s in pred_holiday["signals"]))
+        # Explicit market_status='CLOSED' also disables TIME_WINDOW on a regular weekday
+        pred_closed = predict_daily_peak("UMAC", live_row=row, bars_df=df, ny_dt=datetime(2026, 11, 25, 10, 10, tzinfo=NY_TZ), cache_path=None, market_status="CLOSED")
+        self.assertFalse(pred_closed["session_active"])
+        self.assertEqual(pred_closed["market_status"], "CLOSED")
+        self.assertFalse(any("TIME_WINDOW" in s for s in pred_closed["signals"]))
+        # Explicit market_status='OPEN' enables TIME_WINDOW
+        pred_open = predict_daily_peak("UMAC", live_row=row, bars_df=df, ny_dt=datetime(2026, 11, 25, 10, 10, tzinfo=NY_TZ), cache_path=None, market_status="OPEN")
+        self.assertTrue(pred_open["session_active"])
+        self.assertTrue(any("TIME_WINDOW" in s for s in pred_open["signals"]))
+
 
 if __name__ == "__main__":
     unittest.main()

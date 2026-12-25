@@ -17,7 +17,7 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 try:
     from atomic_io import atomic_write_json
@@ -263,10 +263,63 @@ def validate_colab_calibration(payload: Any) -> Dict[str, Any]:
     return validated
 
 
+def _resolve_market_price_usd(
+    sym: str,
+    live_prices: Optional[Mapping[str, Any]],
+    daily_history: Mapping[str, Any],
+) -> Optional[float]:
+    """Resolve a positive USD market price from live quotes, falling back to latest cached daily close."""
+    if isinstance(live_prices, Mapping):
+        raw_live = live_prices.get(sym)
+        if raw_live is not None and not isinstance(raw_live, bool):
+            try:
+                val = float(raw_live)
+                if math.isfinite(val) and val > 0.0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+    hist = daily_history.get(sym) if isinstance(daily_history, Mapping) else None
+    if isinstance(hist, dict):
+        cols = hist.get("columns")
+        data = hist.get("data")
+        if isinstance(cols, list) and isinstance(data, list) and data:
+            close_idx = None
+            for target_col in ("Close", "close", "Adj Close"):
+                if target_col in cols:
+                    close_idx = cols.index(target_col)
+                    break
+            if close_idx is not None:
+                for row in reversed(data):
+                    if isinstance(row, (list, tuple)) and close_idx < len(row):
+                        raw_c = row[close_idx]
+                        if raw_c is not None and not isinstance(raw_c, bool):
+                            try:
+                                val = float(raw_c)
+                                if math.isfinite(val) and val > 0.0:
+                                    return val
+                            except (TypeError, ValueError):
+                                continue
+    elif isinstance(hist, list) and hist:
+        for bar in reversed(hist):
+            if not isinstance(bar, dict):
+                continue
+            for key in ("Close", "close", "adj_close"):
+                raw_c = bar.get(key)
+                if raw_c is not None and not isinstance(raw_c, bool):
+                    try:
+                        val = float(raw_c)
+                        if math.isfinite(val) and val > 0.0:
+                            return val
+                    except (TypeError, ValueError):
+                        continue
+    return None
+
+
 def export_colab_bundle(
     service: Optional[Any] = None,
     daily_cache_path: str = DEFAULT_DAILY_CACHE_PATH,
     peak_cache_path: str = DEFAULT_PEAK_CACHE_PATH,
+    live_prices: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Exports a portable, zero-secret quantitative bundle for offline Colab notebooks.
@@ -283,10 +336,24 @@ def export_colab_bundle(
             seen.add(sym)
             symbols.append(sym)
 
+    daily_history: Dict[str, Any] = {}
+    if daily_cache_path and os.path.exists(daily_cache_path):
+        try:
+            with open(daily_cache_path, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            if isinstance(cached, dict) and isinstance(cached.get("history"), dict):
+                daily_history = cached["history"]
+        except Exception:
+            daily_history = {}
+
     portfolio_weights_pct: Dict[str, float] = {}
+    portfolio_weight_basis = "UNAVAILABLE"
+    portfolio_weights_unpriced: List[str] = []
     try:
         basket = eff_service.get_portfolio_basket()
-        raw_vals: Dict[str, float] = {}
+        market_vals: Dict[str, float] = {}
+        cost_vals: Dict[str, float] = {}
+        unpriced_syms = set()
         for pos in basket.get("portfolio", []):
             if not isinstance(pos, dict):
                 continue
@@ -296,15 +363,34 @@ def export_colab_bundle(
                 wac = float(pos.get("wac") or 0.0)
             except (TypeError, ValueError):
                 continue
-            if sym and shares > 0 and wac > 0:
-                _add_sym(sym)
-                raw_vals[sym] = raw_vals.get(sym, 0.0) + (shares * wac)
-        total_val = sum(raw_vals.values())
-        if total_val > 0:
+            if not sym or not math.isfinite(shares) or shares <= 0.0:
+                continue
+            _add_sym(sym)
+            mkt_px = _resolve_market_price_usd(sym, live_prices, daily_history)
+            if mkt_px is not None:
+                market_vals[sym] = market_vals.get(sym, 0.0) + (shares * mkt_px)
+            else:
+                unpriced_syms.add(sym)
+            if math.isfinite(wac) and wac > 0.0:
+                cost_vals[sym] = cost_vals.get(sym, 0.0) + (shares * wac)
+
+        total_mkt = sum(market_vals.values())
+        if total_mkt > 0.0:
             portfolio_weights_pct = {
-                s: round((v / total_val) * 100.0, 2)
-                for s, v in sorted(raw_vals.items())
+                s: round((v / total_mkt) * 100.0, 2)
+                for s, v in sorted(market_vals.items())
             }
+            portfolio_weight_basis = "MARKET_VALUE"
+            portfolio_weights_unpriced = sorted(s for s in unpriced_syms if s not in market_vals)
+        else:
+            total_cost = sum(cost_vals.values())
+            if total_cost > 0.0:
+                portfolio_weights_pct = {
+                    s: round((v / total_cost) * 100.0, 2)
+                    for s, v in sorted(cost_vals.items())
+                }
+                portfolio_weight_basis = "COST_BASIS_FALLBACK"
+                portfolio_weights_unpriced = []
     except Exception:
         pass
 
@@ -314,17 +400,8 @@ def export_colab_bundle(
     except Exception:
         pass
 
-    daily_history: Dict[str, Any] = {}
-    if daily_cache_path and os.path.exists(daily_cache_path):
-        try:
-            with open(daily_cache_path, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-            if isinstance(cached, dict) and isinstance(cached.get("history"), dict):
-                daily_history = cached["history"]
-                for sym in daily_history.keys():
-                    _add_sym(sym)
-        except Exception:
-            daily_history = {}
+    for sym in daily_history.keys():
+        _add_sym(sym)
 
     decision_log_summary: List[Dict[str, Any]] = []
     try:
@@ -355,6 +432,8 @@ def export_colab_bundle(
         "exported_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "symbols": symbols,
         "portfolio_weights_pct": portfolio_weights_pct,
+        "portfolio_weight_basis": portfolio_weight_basis,
+        "portfolio_weights_unpriced": portfolio_weights_unpriced,
         "daily_history": daily_history,
         "decision_log_summary": decision_log_summary,
         "current_peak_profiles": current_peak_profiles,
@@ -1100,12 +1179,32 @@ def _validate_news_digest_artifact(payload: Any) -> Dict[str, Any]:
 validate_news_digest_artifact = _validate_news_digest_artifact
 
 
+_VALID_WEIGHT_BASES = frozenset({"MARKET_VALUE", "COST_BASIS_FALLBACK", "EQUAL_WEIGHT_FALLBACK"})
+
+
 def validate_tail_risk_artifact(payload: Any) -> Dict[str, Any]:
     """Fail-closed validation for Schema v2.0 Fat-Tail Monte Carlo / CVaR & Stop-Slippage artifact."""
     out = _validate_v2_envelope(
         payload,
-        frozenset({"device_used", "n_paths", "sessions_used", "portfolio", "tickers"}),
+        frozenset({"device_used", "n_paths", "sessions_used", "portfolio", "tickers", "weight_basis", "unpriced_excluded"}),
     )
+    if "weight_basis" in payload and payload["weight_basis"] is not None:
+        wb = str(payload["weight_basis"]).strip().upper()
+        if wb not in _VALID_WEIGHT_BASES:
+            raise ValueError(f"tail_risk.weight_basis must be one of {sorted(_VALID_WEIGHT_BASES)}, got {wb!r}.")
+        out["weight_basis"] = wb
+    if "unpriced_excluded" in payload and payload["unpriced_excluded"] is not None:
+        raw_unp = payload["unpriced_excluded"]
+        if not isinstance(raw_unp, list) or len(raw_unp) > 100:
+            raise ValueError("tail_risk.unpriced_excluded must be a list of at most 100 ticker symbols.")
+        clean_unp: List[str] = []
+        for raw_sym in raw_unp:
+            sym = str(raw_sym or "").strip().upper()
+            if not _TICKER_RE.match(sym) or sym.startswith("^"):
+                raise ValueError(f"Invalid ticker symbol in tail_risk.unpriced_excluded: {raw_sym!r}")
+            if sym not in clean_unp:
+                clean_unp.append(sym)
+        out["unpriced_excluded"] = sorted(clean_unp)
     dev_str = str(payload.get("device_used") or "").strip()[:64]
     if not dev_str:
         raise ValueError("tail_risk.device_used must be a non-empty string.")
