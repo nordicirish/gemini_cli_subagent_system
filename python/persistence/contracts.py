@@ -383,8 +383,13 @@ class PersistenceAdapter(ABC):
     # --- Decision Log Operations ---
 
     @abstractmethod
-    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
-        """Returns the chronological decision history records."""
+    def get_decision_log(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Returns retained chronological decision history records oldest first.
+
+        When ``limit`` is ``None`` (default), returns the complete retained log.
+        When a positive integer ``limit`` is supplied, returns the newest
+        ``limit`` records ordered oldest first.
+        """
         pass
 
     @abstractmethod

@@ -187,7 +187,7 @@ class PersistenceService:
     ) -> List[Dict[str, Any]]:
         return self._adapter.save_trade_lessons(lessons=lessons, caller_role=caller_role)
 
-    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
+    def get_decision_log(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         return self._adapter.get_decision_log(limit=limit)
 
     def append_decision_log(

@@ -1156,5 +1156,262 @@ class TestStage37FinancialPrecisionAndCompositeAtomicity(unittest.TestCase):
             self.assertEqual(len(self.json_adapter.get_trade_lessons()), 2)
 
 
+class TestDecisionLogRetrievalCompleteness(unittest.TestCase):
+    """Regression suite proving default decision-log retrieval does not silently truncate at 1,000 rows."""
+
+    def setUp(self):
+        reset_persistence_service()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, "retrieval_completeness.db")
+        self.db_manager = DatabaseManager(self.db_path, profile=PRIMARY_FINANCIAL_PROFILE)
+        with self.db_manager.connection() as conn:
+            SchemaMigrator.initialize_core_schema(conn)
+        self.sqlite_adapter = SqlitePersistenceAdapter(self.db_manager)
+        self.sqlite_service = PersistenceService(adapter=self.sqlite_adapter)
+        self.json_adapter = JsonPersistenceAdapter(base_dir=self.temp_dir.name)
+        self.json_service = PersistenceService(adapter=self.json_adapter)
+
+    def tearDown(self):
+        reset_persistence_service()
+        self.sqlite_service.close()
+        self.json_service.close()
+        self.temp_dir.cleanup()
+
+    def _seed_sqlite_over_1000_rows(self):
+        """Inserts 1,050 mixed rows (SESSION, Council, Alert Sentinel) across >50 trading sessions.
+
+        Layout (oldest -> newest, 0-indexed):
+          - 0..19    (20 rows):  SESSION transcript rows (beyond old 1,000-row cutoff)
+          - 20..49   (30 rows):  Council UMAC BUY recommendations on distinct mature sessions (beyond old cutoff)
+          - 50..149  (100 rows): SESSION transcript rows
+          - 150..169 (20 rows):  Council UMAC BUY recommendations on distinct mature sessions
+          - 170..1049 (880 rows): Alert Sentinel rows across mature sessions
+        Total: 1,050 rows (120 SESSION, 50 Council, 880 Alert Sentinel).
+        """
+        import pandas as pd
+        from python.database.repositories.unit_of_work import UnitOfWork
+
+        trading_days = pd.bdate_range("2026-07-01", periods=100, tz="America/New_York")
+        with execution_role_context("Terminal Orchestrator"):
+            with UnitOfWork(self.db_manager, auto_commit=True) as uow:
+                for idx in range(1050):
+                    session_id = f"sess_{idx:04d}"
+                    if idx < 20:
+                        day = trading_days[0]
+                        uow.decision_log.append_decision(
+                            session_id=session_id,
+                            ticker="SESSION",
+                            action_proposed="HOLD",
+                            decision_outcome="AUTO_LOGGED",
+                            votes={"source": "chat_session"},
+                            transcript_text=f"session transcript {idx}",
+                            timestamp_utc=f"{day.strftime('%Y-%m-%d')}T15:{idx:02d}:00Z",
+                            caller_role="Terminal Orchestrator",
+                        )
+                    elif idx < 50:
+                        day = trading_days[idx - 20]
+                        uow.decision_log.append_decision(
+                            session_id=session_id,
+                            ticker="UMAC",
+                            action_proposed="BUY",
+                            decision_outcome="LOGGED",
+                            votes={
+                                "source": "chat_recommendation",
+                                "agreement_score_sa": 0.80,
+                                "agreement_score_status": "VALID",
+                            },
+                            transcript_text=f"council early rec {idx}",
+                            timestamp_utc=f"{day.strftime('%Y-%m-%d')}T15:30:00Z",
+                            caller_role="Terminal Orchestrator",
+                        )
+                    elif idx < 150:
+                        day = trading_days[30]
+                        minute = (idx - 50) % 60
+                        hour = 15 + ((idx - 50) // 60)
+                        uow.decision_log.append_decision(
+                            session_id=session_id,
+                            ticker="SESSION",
+                            action_proposed="HOLD",
+                            decision_outcome="AUTO_LOGGED",
+                            votes={"source": "chat_session"},
+                            transcript_text=f"session transcript {idx}",
+                            timestamp_utc=f"{day.strftime('%Y-%m-%d')}T{hour:02d}:{minute:02d}:00Z",
+                            caller_role="Terminal Orchestrator",
+                        )
+                    elif idx < 170:
+                        day = trading_days[31 + (idx - 150)]
+                        uow.decision_log.append_decision(
+                            session_id=session_id,
+                            ticker="UMAC",
+                            action_proposed="BUY",
+                            decision_outcome="LOGGED",
+                            votes={
+                                "source": "chat_recommendation",
+                                "agreement_score_sa": 0.75,
+                                "agreement_score_status": "VALID",
+                            },
+                            transcript_text=f"council later rec {idx}",
+                            timestamp_utc=f"{day.strftime('%Y-%m-%d')}T15:30:00Z",
+                            caller_role="Terminal Orchestrator",
+                        )
+                    else:
+                        alert_offset = idx - 170
+                        day = trading_days[55 + (alert_offset % 30)]
+                        uow.decision_log.append_decision(
+                            session_id=session_id,
+                            ticker="UMAC",
+                            action_proposed="ALERT_FIRED",
+                            decision_outcome="MANDATORY_25PCT_SWEEP_TRIM",
+                            votes={
+                                "source": "alert_sentinel",
+                                "rule_id": "MANDATE_52",
+                                "action": "MANDATORY_25PCT_SWEEP_TRIM",
+                                "severity": "critical",
+                            },
+                            transcript_text=f"alert fired {idx}",
+                            timestamp_utc=f"{day.strftime('%Y-%m-%d')}T16:00:00Z",
+                            caller_role="Terminal Orchestrator",
+                        )
+        return trading_days
+
+    def test_sqlite_default_retrieval_returns_complete_population_over_1000_records(self):
+        self._seed_sqlite_over_1000_rows()
+
+        adapter_rows = self.sqlite_adapter.get_decision_log()
+        service_rows = self.sqlite_service.get_decision_log()
+        explicit_none_rows = self.sqlite_service.get_decision_log(limit=None)
+
+        # Complete retained population (> 1,000 rows) returned without silent truncation
+        self.assertEqual(len(adapter_rows), 1050)
+        self.assertEqual(len(service_rows), 1050)
+        self.assertEqual(service_rows, adapter_rows)
+        self.assertEqual(explicit_none_rows, adapter_rows)
+
+        # Strict oldest-first ordering and preservation of records beyond the former 1,000-row boundary
+        self.assertEqual([r["session_id"] for r in service_rows], [f"sess_{i:04d}" for i in range(1050)])
+        self.assertEqual(service_rows[0]["ticker"], "SESSION")
+        self.assertEqual(service_rows[20]["ticker"], "UMAC")
+        self.assertEqual(service_rows[20]["votes"]["source"], "chat_recommendation")
+        self.assertEqual(service_rows[49]["session_id"], "sess_0049")
+        self.assertEqual(service_rows[-1]["votes"]["source"], "alert_sentinel")
+
+        # All record categories preserved without filtering
+        session_count = sum(1 for r in service_rows if r["ticker"] == "SESSION")
+        council_count = sum(1 for r in service_rows if (r.get("votes") or {}).get("source") == "chat_recommendation")
+        alert_count = sum(1 for r in service_rows if (r.get("votes") or {}).get("source") == "alert_sentinel")
+        self.assertEqual(session_count, 120)
+        self.assertEqual(council_count, 50)
+        self.assertEqual(alert_count, 880)
+
+        # Explicit positive limit returns the newest N records ordered oldest-first
+        limited_25 = self.sqlite_service.get_decision_log(limit=25)
+        self.assertEqual(len(limited_25), 25)
+        self.assertEqual([r["session_id"] for r in limited_25], [f"sess_{i:04d}" for i in range(1025, 1050)])
+
+        limited_above = self.sqlite_service.get_decision_log(limit=1500)
+        self.assertEqual(len(limited_above), 1050)
+        self.assertEqual(limited_above, service_rows)
+
+        # Invalid explicit limits fail closed across service, adapter, and repository
+        for bad_limit in (0, -5, True, False, 1.5, "10"):
+            with self.assertRaises(PersistenceValidationError):
+                self.sqlite_service.get_decision_log(limit=bad_limit)
+            with self.assertRaises(PersistenceValidationError):
+                self.sqlite_adapter.get_decision_log(limit=bad_limit)
+        with self.db_manager.connection() as conn:
+            from python.database.repositories.governance import DecisionLogRepository
+            repo = DecisionLogRepository(conn)
+            for bad_limit in (0, -1, True, False, "10"):
+                with self.assertRaises(ValidationError):
+                    repo.list_decisions(limit=bad_limit)
+
+    def test_json_and_sqlite_adapter_parity_over_1000_records(self):
+        rows_1050 = [
+            {
+                "session_id": f"sess_{i:04d}",
+                "ticker": "SESSION" if i < 20 else ("UMAC" if i < 70 else "UMAC"),
+                "action_proposed": "HOLD" if i < 20 else ("BUY" if i < 70 else "ALERT_FIRED"),
+                "decision_outcome": "AUTO_LOGGED",
+                "votes": {"source": "chat_session" if i < 20 else ("chat_recommendation" if i < 70 else "alert_sentinel")},
+                "timestamp": "2026-08-03T15:30:00Z",
+            }
+            for i in range(1050)
+        ]
+        # Fail closed on invalid limits even before file exists
+        for bad_limit in (0, -3, True, False, "25"):
+            with self.assertRaises(PersistenceValidationError):
+                self.json_service.get_decision_log(limit=bad_limit)
+
+        os.makedirs(os.path.dirname(self.json_adapter.decision_log_path), exist_ok=True)
+        with open(self.json_adapter.decision_log_path, "w", encoding="utf-8") as f:
+            json.dump(rows_1050, f)
+
+        all_json = self.json_service.get_decision_log()
+        self.assertEqual(len(all_json), 1050)
+        self.assertEqual([r["session_id"] for r in all_json], [f"sess_{i:04d}" for i in range(1050)])
+
+        tail_40 = self.json_service.get_decision_log(limit=40)
+        self.assertEqual(len(tail_40), 40)
+        self.assertEqual([r["session_id"] for r in tail_40], [f"sess_{i:04d}" for i in range(1010, 1050)])
+
+        for bad_limit in (0, -3, True, False, 2.5, "25"):
+            with self.assertRaises(PersistenceValidationError):
+                self.json_service.get_decision_log(limit=bad_limit)
+
+    def test_downstream_backtest_reconciles_complete_population_separately_from_review_limit(self):
+        import pandas as pd
+        from decision_backtester import backtest_alert_log, backtest_decision_log
+
+        trading_days = self._seed_sqlite_over_1000_rows()
+        retrieved_log = self.sqlite_service.get_decision_log()
+        self.assertEqual(len(retrieved_log), 1050)
+
+        # Deterministic upward price history covering all 100 trading sessions (no network)
+        closes = [10.0 + 0.1 * i for i in range(len(trading_days))]
+        umac_bars = pd.DataFrame(
+            {
+                "Open": closes,
+                "High": [c + 0.2 for c in closes],
+                "Low": [c - 0.1 for c in closes],
+                "Close": closes,
+            },
+            index=trading_days,
+        )
+        spy_bars = pd.DataFrame({"Close": [100.0] * len(trading_days)}, index=trading_days)
+        provider = {"UMAC": umac_bars, "SPY": spy_bars}.get
+
+        # 1. Explicit 25-entry review/backtest evaluation limit stays separate from complete retrieval
+        bt_25 = backtest_decision_log(retrieved_log, history_provider=provider, max_entries=25)
+        rec_25 = bt_25["reconciliation"]
+        self.assertEqual(rec_25["total_raw_log_rows"], 1050)
+        self.assertEqual(rec_25["session_level_rows_ignored"], 120)
+        self.assertEqual(rec_25["alert_rows_isolated"], 880)
+        self.assertEqual(rec_25["total_logged"], 50)
+        self.assertEqual(rec_25["eligible_after_dedupe"], 50)
+        self.assertEqual(bt_25["evaluated_count"], 25)
+        self.assertEqual(rec_25["evaluation_limit"], 25)
+        self.assertEqual(rec_25["unexamined_due_to_limit"], 25)
+        self.assertFalse(rec_25["fully_examined"])
+        self.assertTrue(rec_25["reconciled"])
+        self.assertTrue(bt_25["evidence_coverage"]["is_subset_of_logged"])
+
+        # 2. Raising max_entries evaluates all 50 Council rows including the 30 beyond the former 1,000-row boundary
+        bt_full = backtest_decision_log(retrieved_log, history_provider=provider, max_entries=100)
+        rec_full = bt_full["reconciliation"]
+        self.assertEqual(rec_full["total_raw_log_rows"], 1050)
+        self.assertEqual(rec_full["total_logged"], 50)
+        self.assertEqual(bt_full["evaluated_count"], 50)
+        self.assertEqual(rec_full["unexamined_due_to_limit"], 0)
+        self.assertTrue(rec_full["fully_examined"])
+        self.assertTrue(rec_full["reconciled"])
+
+        # 3. Alert backtester also sees all 880 Alert Sentinel rows in the retrieved population
+        alert_bt = backtest_alert_log(retrieved_log, history_provider=provider, max_entries=25)
+        self.assertEqual(alert_bt["total_logged"], 880)
+        self.assertEqual(alert_bt["evaluated_count"], 25)
+        self.assertEqual(alert_bt["reconciliation"]["unexamined_due_to_limit"], 5)
+        self.assertTrue(alert_bt["reconciliation"]["reconciled"])
+
+
 if __name__ == "__main__":
     unittest.main()

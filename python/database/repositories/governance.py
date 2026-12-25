@@ -541,8 +541,8 @@ class DecisionLogRepository(BaseRepository):
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY id DESC"
         if limit is not None:
-            if limit <= 0:
-                raise ValidationError("Limit must be positive")
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+                raise ValidationError("Limit must be a positive integer")
             query += " LIMIT ?"
             params.append(limit)
 

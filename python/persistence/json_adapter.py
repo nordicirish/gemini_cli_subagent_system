@@ -788,8 +788,18 @@ class JsonPersistenceAdapter(PersistenceAdapter):
     # Decision Log Operations
     # -----------------------------------------------------------------------
 
-    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
-        """Reads decision records from decision_log.json."""
+    def get_decision_log(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Reads retained decision records from decision_log.json, oldest first.
+
+        When ``limit`` is ``None`` (default), returns the complete retained log.
+        When an explicit positive integer ``limit`` is provided, returns the newest
+        ``limit`` records ordered oldest first.
+        """
+        eff_limit: Optional[int] = None
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+                raise PersistenceValidationError("Decision log limit must be a positive integer")
+            eff_limit = limit
         if not os.path.exists(self.decision_log_path):
             return []
         try:
@@ -800,10 +810,11 @@ class JsonPersistenceAdapter(PersistenceAdapter):
                 rows = list(data)
             else:
                 return []
-            if limit is not None:
-                eff_limit = max(1, int(limit))
+            if eff_limit is not None:
                 return rows[-eff_limit:]
             return rows
+        except PersistenceError:
+            raise
         except Exception as e:
             raise PersistenceError(f"Failed to read decision log from JSON: {e}") from e
 

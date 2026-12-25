@@ -1572,10 +1572,19 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
     # Decision Log Operations
     # -----------------------------------------------------------------------
 
-    def get_decision_log(self, limit: int = 1000) -> List[Dict[str, Any]]:
-        """Reads the latest decision records from decision_log table, oldest first like the JSON adapter."""
+    def get_decision_log(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Reads retained decision records from decision_log table, oldest first like the JSON adapter.
+
+        When ``limit`` is ``None`` (default), returns the complete retained log without
+        truncation. When an explicit positive integer ``limit`` is provided, returns the
+        newest ``limit`` records ordered oldest first.
+        """
+        eff_limit: Optional[int] = None
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+                raise PersistenceValidationError("Decision log limit must be a positive integer")
+            eff_limit = limit
         try:
-            eff_limit = max(1, int(limit)) if limit is not None else 1000
             with UnitOfWork(self._db_manager, auto_commit=False) as uow:
                 recs = uow.decision_log.list_decisions(limit=eff_limit)
                 return [
@@ -1590,6 +1599,10 @@ class SqlitePersistenceAdapter(PersistenceAdapter):
                     }
                     for r in reversed(recs)
                 ]
+        except PersistenceError:
+            raise
+        except ValidationError as ve:
+            raise PersistenceValidationError(f"Invalid decision log query: {ve}") from ve
         except Exception as e:
             raise PersistenceError(f"Failed to read decision log from SQLite: {e}") from e
 
