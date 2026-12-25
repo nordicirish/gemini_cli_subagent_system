@@ -753,7 +753,11 @@ async function main() {
         'positions_analytics.js',
         'execution_ticket.js',
         'stock_inspector.js',
+        'watchlist_scout.js',
+        'macro_analytics.js',
+        'action_brief.js',
         'research_digest.js',
+        'market_table.js',
         'app.js',
         'sector_rotation.js',
         'modern_ui.js',
@@ -767,8 +771,8 @@ async function main() {
         try { fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name} - ${e.message}`); }
     };
 
-    check('all nine scripts load without errors', () => assert.deepStrictEqual(errors, []));
-    check('modular ownership: AlertsMonitor, PositionsAnalytics, ExecutionTicket & StockInspector expose frozen APIs without app.js duplication', () => {
+    check('all thirteen scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('modular ownership: extracted modules expose frozen APIs without app.js duplication', () => {
         const appSrc = read(path.join(staticDir, 'app.js'));
         const specs = [
             [
@@ -795,6 +799,30 @@ async function main() {
                 ['openStockDetails', 'closeStockDetails'],
                 ['function _renderChartInspector(', 'function _filingRiskDismissAction(', 'function openStockDetails(', 'function closeStockDetails('],
             ],
+            [
+                'WatchlistScout',
+                ['getWatchlistSet', 'getLastWatchlistItems', 'getActiveScoutCategories', 'fetchWatchlist', 'renderWatchlist', 'addToWatchlist', 'deleteFromWatchlist', 'saveWatchlist', 'fetchScoutCategories', 'renderScoutCategories', 'toggleScoutCategory', 'saveScoutCategories', 'fetchScoutConfig', 'saveScoutConfig', 'runScout'],
+                ['fetchWatchlist', 'renderWatchlist', 'saveWatchlist', 'deleteFromWatchlist', 'toggleScoutCategory', 'runScout'],
+                ['function fetchWatchlist(', 'function renderWatchlist(', 'function saveWatchlist(', 'function fetchScoutCategories(', 'function toggleScoutCategory(', 'function runScout('],
+            ],
+            [
+                'MacroAnalytics',
+                ['getLastAnalytics', 'getLastBacktest', 'getLastError', 'updateVolatilityRegimePill', 'updateMacroCalendarPill', 'updateBondStressPill', 'refreshBondStressPill', 'prefetchSecDilutionBadges', 'refreshQuantAnalyticsLive', 'fetchAnalyticsAndBacktest', 'renderAnalyticsErrorState'],
+                ['updateVolatilityRegimePill', 'updateMacroCalendarPill', 'updateBondStressPill', 'refreshBondStressPill', 'prefetchSecDilutionBadges', 'refreshQuantAnalyticsLive', 'fetchAnalyticsAndBacktest'],
+                ['function updateVolatilityRegimePill(', 'function updateMacroCalendarPill(', 'function updateBondStressPill(', 'function refreshQuantAnalyticsLive(', 'function fetchAnalyticsAndBacktest('],
+            ],
+            [
+                'ActionBrief',
+                ['isExpanded', 'renderActionBrief', 'briefActionClick', 'showStockIdeas'],
+                ['renderActionBrief', 'showStockIdeas'],
+                ['function _briefActionClick(', 'function renderActionBrief(', 'function showStockIdeas('],
+            ],
+            [
+                'MarketTable',
+                ['getLastTickers', 'getLastState', 'getTickerOrder', 'getFilterState', 'getSortState', 'renderTable', 'rerenderCurrentTable', 'applyTableView', 'applyTableDensity', 'initTableToolbarAndShortcuts', 'initRowDragging', 'inTickerOrder', 'formatVol', 'displayGexFor', 'plainSignalFor', 'renderSnapshotTimestamp', 'priceFreshnessMeta'],
+                ['renderTable', 'formatVol'],
+                ['function renderTable(', 'function _writeTableBody(', 'function _initRowDragging(', 'function _initTableToolbarAndShortcuts(', 'function _displayGexFor(', 'function _renderSnapshotTimestamp('],
+            ],
         ];
         for (const [ns, methods, aliases, forbiddenInApp] of specs) {
             assert(window[ns] && Object.isFrozen(window[ns]), `frozen window.${ns} missing`);
@@ -803,10 +831,20 @@ async function main() {
             for (const sig of forbiddenInApp) assert(!appSrc.includes(sig), `app.js must not duplicate ${sig}`);
         }
         assert.strictEqual(window._renderChartInspector, window.StockInspector.renderInspector);
+        assert.strictEqual(window._renderAnalyticsErrorState, window.MacroAnalytics.renderAnalyticsErrorState);
+        assert.strictEqual(window._briefActionClick, window.ActionBrief.briefActionClick);
+        assert.strictEqual(window._displayGexFor, window.MarketTable.displayGexFor);
+        assert.strictEqual(window._renderSnapshotTimestamp, window.MarketTable.renderSnapshotTimestamp);
         assert(Array.isArray(window.AlertsMonitor.getAlertRules()) && window.AlertsMonitor.getAlertRules().length >= 1,
             'AlertsMonitor.getAlertRules() should reflect fetched alert rules');
         assert(Array.isArray(window.PositionsAnalytics.getPositionsInput()) && window.PositionsAnalytics.getPositionsInput().length >= 1,
             'PositionsAnalytics.getPositionsInput() should reflect rendered positions');
+        assert(window.WatchlistScout.getWatchlistSet() instanceof window.Set,
+            'WatchlistScout.getWatchlistSet() should return a Set');
+        assert(window.MacroAnalytics.getLastAnalytics() && typeof window.MacroAnalytics.getLastAnalytics() === 'object',
+            'MacroAnalytics.getLastAnalytics() should reflect fetched analytics');
+        assert(Array.isArray(window.MarketTable.getLastTickers()) && window.MarketTable.getLastTickers().length >= 1,
+            'MarketTable.getLastTickers() should reflect rendered market table tickers');
     });
     check('one research digest module: window.ResearchDigest comes from research_digest.js, preserves aliases, and app.js holds no duplicate', () => {
         assert(window.ResearchDigest && Object.isFrozen(window.ResearchDigest), 'frozen window.ResearchDigest missing');

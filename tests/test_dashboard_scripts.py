@@ -21,7 +21,7 @@ class TestDashboardScripts(unittest.TestCase):
         with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
             html = f.read()
         order = re.findall(
-            r'<script src="(portfolio|alerts_monitor|positions_analytics|execution_ticket|stock_inspector|research_digest|app|sector_rotation|modern_ui)\.js\?v=',
+            r'<script src="(portfolio|alerts_monitor|positions_analytics|execution_ticket|stock_inspector|watchlist_scout|macro_analytics|action_brief|research_digest|market_table|app|sector_rotation|modern_ui)\.js\?v=',
             html,
         )
         self.assertEqual(
@@ -32,11 +32,80 @@ class TestDashboardScripts(unittest.TestCase):
                 "positions_analytics",
                 "execution_ticket",
                 "stock_inspector",
+                "watchlist_scout",
+                "macro_analytics",
+                "action_brief",
                 "research_digest",
+                "market_table",
                 "app",
                 "sector_rotation",
                 "modern_ui",
             ],
+        )
+
+    def test_market_table_module_extracted(self):
+        self._assert_module_extracted(
+            "market_table.js",
+            "MarketTable",
+            (
+                "function _applyTableView(",
+                "function _applyTableDensity(",
+                "function _initRowDragging(",
+                "function _initTableToolbarAndShortcuts(",
+                "function _displayGexFor(",
+                "function _plainSignalFor(",
+                "function _renderSnapshotTimestamp(",
+                "function _priceFreshnessMeta(",
+                "function renderTable(",
+                "function _writeTableBody(",
+            ),
+        )
+
+    def test_watchlist_scout_module_extracted(self):
+        self._assert_module_extracted(
+            "watchlist_scout.js",
+            "WatchlistScout",
+            (
+                "function fetchWatchlist(",
+                "function renderWatchlist(",
+                "function addToWatchlist(",
+                "function deleteFromWatchlist(",
+                "function saveWatchlist(",
+                "function fetchScoutCategories(",
+                "function renderScoutCategories(",
+                "function toggleScoutCategory(",
+                "function saveScoutCategories(",
+                "function fetchScoutConfig(",
+                "function saveScoutConfig(",
+                "function runScout(",
+            ),
+        )
+
+    def test_macro_analytics_module_extracted(self):
+        self._assert_module_extracted(
+            "macro_analytics.js",
+            "MacroAnalytics",
+            (
+                "function updateVolatilityRegimePill(",
+                "function updateMacroCalendarPill(",
+                "function updateBondStressPill(",
+                "function refreshBondStressPill(",
+                "function prefetchSecDilutionBadges(",
+                "function refreshQuantAnalyticsLive(",
+                "function fetchAnalyticsAndBacktest(",
+                "function _renderAnalyticsErrorState(",
+            ),
+        )
+
+    def test_action_brief_module_extracted(self):
+        self._assert_module_extracted(
+            "action_brief.js",
+            "ActionBrief",
+            (
+                "function _briefActionClick(",
+                "function renderActionBrief(",
+                "function showStockIdeas(",
+            ),
         )
 
     def _assert_module_extracted(self, filename, namespace, functions):
