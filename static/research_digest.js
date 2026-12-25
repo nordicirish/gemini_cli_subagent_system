@@ -137,6 +137,14 @@ async function fetchNewsDigest() {
     } catch (_) {}
 }
 
+function _newsDigestIsFallback(digestObj) {
+    if (!digestObj || typeof digestObj !== 'object') return false;
+    const model = String(digestObj.model_used || '').toLowerCase();
+    if (model.includes('fallback') || model.includes('lexicon')) return true;
+    const tks = digestObj.tickers && typeof digestObj.tickers === 'object' ? Object.values(digestObj.tickers) : [];
+    return tks.length > 0 && tks.every((e) => e && e.llm_reviewed === false);
+}
+
 function renderNewsDigestMeta(status) {
     const el = document.getElementById('colab-news-digest-meta');
     if (!el) return;
@@ -148,7 +156,9 @@ function renderNewsDigestMeta(status) {
     const fr = status.freshness || {};
     const age = Number.isFinite(Number(fr.age_hours)) && fr.age_hours !== null ? `${Number(fr.age_hours).toFixed(1)}h ago` : 'age unknown';
     const model = (_lastNewsDigest && _lastNewsDigest.model_used) || '';
-    el.textContent = `News digest: ${fr.stale ? 'Stale' : 'Fresh'} · ${age} · ${Number(status.item_count || 0)} tickers${model ? ` · ${model}` : ''}`;
+    const isFb = _newsDigestIsFallback(_lastNewsDigest);
+    const fbTag = isFb ? ' · Lexicon/FinBERT fallback — no LLM' : '';
+    el.textContent = `News digest: ${fr.stale ? 'Stale' : 'Fresh'} · ${age} · ${Number(status.item_count || 0)} tickers${model ? ` · ${model}` : ''}${fbTag}`;
     el.className = `colab-digest-meta ${fr.stale ? 'is-stale' : 'is-fresh'}`;
 }
 
@@ -174,7 +184,8 @@ function renderUniverseCatalysts() {
     box.hidden = false;
     if (meta) {
         const gen = _lastNewsDigest.generated_at_utc ? String(_lastNewsDigest.generated_at_utc).replace('T', ' ').replace('Z', ' UTC') : '';
-        meta.textContent = `${_lastNewsDigest._stale ? 'Stale · ' : ''}${gen}`;
+        const fbTxt = _newsDigestIsFallback(_lastNewsDigest) ? 'Lexicon/FinBERT fallback — no LLM · ' : '';
+        meta.textContent = `${_lastNewsDigest._stale ? 'Stale · ' : ''}${fbTxt}${gen}`;
     }
     list.innerHTML = rows.map(({ sym, e }) => {
         const cat = Object.prototype.hasOwnProperty.call(NEWS_CATALYST_LABELS, e.catalyst_type) ? NEWS_CATALYST_LABELS[e.catalyst_type] : '';
@@ -552,7 +563,13 @@ function renderColabCardBadges(artifacts) {
                     : 'cached';
                 if (key === 'vol_surface') meta.textContent = `${cnt} ticker vol surfaces cached (${ageTxt}).`;
                 else if (key === 'sec_nlp') meta.textContent = `${cnt} held/watched ticker filing scans (${ageTxt}).`;
-                else if (key === 'quant_scout') meta.textContent = `${cnt} ranked candidates scanned (${ageTxt}).`;
+                else if (key === 'quant_scout') {
+                    const screened = Number((_lastQuantScoutMeta && _lastQuantScoutMeta.universe_size) || 0);
+                    meta.textContent = screened > 0
+                        ? `${cnt} ranked from ${screened} screened (${ageTxt}).`
+                        : `${cnt} ranked candidates scanned (${ageTxt}).`;
+                    meta.title = '500+ target universe narrowed by liquidity, history length, and data-availability filters.';
+                }
             }
         }
     });

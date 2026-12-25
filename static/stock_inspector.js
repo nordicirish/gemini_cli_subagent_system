@@ -45,13 +45,24 @@ function _renderChartInspector(symbol) {
     const score = num(row && row.score);
     const gexInfo = row ? _displayGexFor(row) : { value: null, fromColab: false, unit: 'ratio' };
     const gex = gexInfo.value;
+    const vs = (_lastQuantAnalytics && _lastQuantAnalytics.colab_vol_surface && _lastQuantAnalytics.colab_vol_surface.tickers)
+        ? _lastQuantAnalytics.colab_vol_surface.tickers[sym] : null;
+    const gammaFlip = num(row && row.gamma_flip_price) ?? num(vs && vs.gamma_flip_multi_expiry);
+    const gexFlipSub = gammaFlip !== null && gammaFlip > 0 ? ` <span class="inspector-sub">Flip $${gammaFlip.toFixed(2)}</span>` : '';
     const gexText = gex === null
         ? '—'
-        : `${gex > 0 ? '+' : ''}${Math.abs(gex) < 0.001 && gex !== 0 ? gex.toFixed(4) : gex.toFixed(3)}${gexInfo.fromColab ? 'M <span class="inspector-sub">Colab $M</span>' : ' <span class="inspector-sub">ratio</span>'}`;
+        : `${gex > 0 ? '+' : ''}${Math.abs(gex) < 0.001 && gex !== 0 ? gex.toFixed(4) : gex.toFixed(3)}${gexInfo.fromColab ? 'M <span class="inspector-sub">Colab $M</span>' : ' <span class="inspector-sub">ratio</span>'}${gexFlipSub}`;
     const gexHint = gexInfo.fromColab
         ? 'Options dealer gamma (Colab multi-expiry fallback in $M per 1% move — different unit from live volume-normalized ratio)'
         : 'Options dealer gamma (live volume-normalized ratio): positive tends to calm swings, negative tends to amplify them';
     const sig = _plainSignalFor(row || {});
+    const sigDrivers = [];
+    if (price !== null && vwap !== null) sigDrivers.push(`VWAP ${price >= vwap ? 'above' : 'below'}`);
+    if (rvol !== null) sigDrivers.push(`rVol ${rvol.toFixed(2)}x`);
+    if (rsi !== null) sigDrivers.push(`RSI ${rsi.toFixed(0)}`);
+    if (gex !== null) sigDrivers.push(`GEX ${gex >= 0 ? '+' : '−'}`);
+    if (row && row.note) sigDrivers.push(String(row.note));
+    const sigHint = `GEM combined setup score (−6 to +6)${sigDrivers.length ? ` · Drivers: ${sigDrivers.join(', ')}` : ''}`;
     const signed = (v, d = 2) => (v === null ? '—' : `${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${v.toFixed(d)}%`);
     const metric = (label, value, hint, cls = '') =>
         `<div class="inspector-metric" title="${_siEscHtml(hint)}"><dt>${label}</dt><dd class="${cls}">${value}</dd></div>`;
@@ -72,7 +83,7 @@ function _renderChartInspector(symbol) {
         metric('ATR %', atr === null ? '—' : `${atr.toFixed(2)}%`, 'Typical daily swing — higher means wider stops'),
         metric('Dealer (GEX)', gexText, gexHint),
         metric('Signal', `${_siEscHtml(sig.text)}${score === null ? '' : ` <span class="inspector-sub">${score > 0 ? '+' : ''}${score}</span>`}`,
-            'GEM combined setup score (−6 to +6)'),
+            sigHint),
     ].join('');
 
     const safeSym = _siEscHtml(sym);
@@ -152,24 +163,54 @@ async function _loadInspectorRhythm(sym) {
     });
 }
 
+// Trim ragged mid-word snippet fragments on word boundaries for cleaner display (F-14).
+function _cleanFilingSnippet(raw) {
+    let s = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    let prefix = '';
+    const formMatch = s.match(/^(\[[^\]]+\]\s*)/);
+    if (formMatch) {
+        prefix = formMatch[1];
+        s = s.slice(prefix.length).trim();
+    }
+    if (s && /^[a-z]/.test(s)) {
+        const sp = s.indexOf(' ');
+        if (sp > 0 && sp < s.length - 12) s = '…' + s.slice(sp + 1);
+    }
+    if (s.length > 20 && /[a-zA-Z0-9]$/.test(s) && !/[.!?…)]$/.test(s)) {
+        const lastSp = s.lastIndexOf(' ');
+        if (lastSp > 12) s = s.slice(0, lastSp) + '…';
+    }
+    return prefix + s;
+}
+
 // Filing-risk review row in the Stock Inspector: dismiss an out-of-context flag (reason required) or restore it.
 function _filingRiskInspectorHtml(sym, info) {
     if (!info || typeof info !== 'object') return '';
     const safeSym = _siEscHtml(sym);
     const score = Number(info.dilution_risk_score || 0);
     const dismissal = info.owner_dismissal && typeof info.owner_dismissal === 'object' ? info.owner_dismissal : null;
+    const liveSec = (typeof secDilutionCache === 'object' && secDilutionCache) ? secDilutionCache[sym] : null;
+    const filingDate = info.latest_filing_date || (liveSec && liveSec.filing_date) || null;
+    const dateTxt = filingDate ? ` · Filed ${_siEscHtml(String(filingDate))}` : '';
+    const rawUrl = liveSec && typeof liveSec.url === 'string' ? liveSec.url.trim() : '';
+    const edgarUrl = /^https:\/\/(www\.)?sec\.gov\//i.test(rawUrl)
+        ? rawUrl
+        : `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${encodeURIComponent(sym)}&type=&dateb=&owner=include&count=40`;
+    const edgarLink = `<a class="inspector-edgar-link" href="${_siEscHtml(edgarUrl)}" target="_blank" rel="noopener noreferrer" title="Open SEC EDGAR filings for ${safeSym}">SEC EDGAR ↗</a>`;
     const snippets = Array.isArray(info.evidence_snippets) ? info.evidence_snippets.slice(0, 2) : [];
-    const evidence = snippets.length
-        ? `<span class="inspector-sub">Evidence: ${snippets.map((x) => _siEscHtml(String(x))).join(' · ')}</span>`
+    const cleanedSnips = snippets.map(_cleanFilingSnippet).filter(Boolean);
+    const evidence = cleanedSnips.length
+        ? `<span class="inspector-sub">Evidence: ${cleanedSnips.map((x) => _siEscHtml(x)).join(' · ')}</span>`
         : '';
     if (dismissal) {
-        return `<p class="inspector-filing-note is-dismissed"><strong>Filing risk ${score.toFixed(0)} — dismissed by you:</strong> `
-            + `${_siEscHtml(String(dismissal.reason || ''))} `
+        return `<p class="inspector-filing-note is-dismissed"><strong>Filing risk ${score.toFixed(0)} — dismissed by you${dateTxt}:</strong> `
+            + `${_siEscHtml(String(dismissal.reason || ''))} ${edgarLink} `
             + `<button type="button" class="chart-copy-btn" data-inspector-action="filing-restore" data-ticker="${safeSym}"`
             + ` title="Show this filing risk again">↺ Restore</button></p>`;
     }
     if (score < 30 && !info.offering_overhang_flag && !info.going_concern_flag) return '';
-    return `<p class="inspector-filing-note"><strong>Filing risk ${score.toFixed(0)}/100.</strong> ${evidence} `
+    return `<p class="inspector-filing-note"><strong>Filing risk ${score.toFixed(0)}/100${dateTxt}.</strong> ${evidence} ${edgarLink} `
         + `<button type="button" class="chart-copy-btn" data-inspector-action="filing-dismiss" data-ticker="${safeSym}"`
         + ` title="Hide this flag if it is out of context (e.g. a completed acquisition). It stays dismissed across re-scans of the same filings and returns automatically when a new SEC filing appears.">✕ Dismiss</button></p>`;
 }

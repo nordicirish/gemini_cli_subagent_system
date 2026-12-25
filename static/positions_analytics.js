@@ -227,7 +227,7 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
     const { positions, adjusted } = _positionsWithEditorEdits(basePositions, serverLoaded);
     renderPositionsTable(positions);
     _renderCommandStripPlanButtons(positions);
-    const unsavedNote = adjusted ? ' · includes unsaved holdings edits (Sync to confirm)' : '';
+    const unsavedNote = adjusted ? ' · includes unsaved holdings edits (Save changes to confirm)' : '';
     const cashEurInput = document.getElementById('cash-input-eur');
     const nonLiveBasis = positions.reduce((acc, p) => acc || (p && p._priceBasis ? p._priceBasis : null), null);
     const basisTag = nonLiveBasis === 'LAST_CLOSE' ? ' (close)' : (nonLiveBasis ? ' (last)' : '');
@@ -317,10 +317,19 @@ function refreshCommandStripTotals(positionsArg, serverLoadedArg) {
             eurTxt = cashEurLegacy.textContent.trim();
         }
         const usdTxt = cashUsdEl ? cashUsdEl.textContent.trim() : '';
+        const cashEurNum = cashEurInput && cashEurInput.value !== '' ? Number(cashEurInput.value) : NaN;
+        const fxRate = typeof currentEurUsdRate !== 'undefined' ? Number(currentEurUsdRate) : NaN;
+        const usdFormatted = (Number.isFinite(cashEurNum) && Number.isFinite(fxRate) && fxRate > 0)
+            ? `$${(cashEurNum * fxRate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : (usdTxt && usdTxt !== '—'
+                ? (Number.isFinite(Number(usdTxt.replace(/[^0-9.-]/g, '')))
+                    ? `$${Number(usdTxt.replace(/[^0-9.-]/g, '')).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : usdTxt)
+                : '');
         if (eurTxt && eurTxt !== '—') {
-            cashEl.textContent = usdTxt && usdTxt !== '—' ? `${eurTxt} (${usdTxt})` : eurTxt;
-        } else if (usdTxt && usdTxt !== '—') {
-            cashEl.textContent = usdTxt;
+            cashEl.textContent = usdFormatted ? `${usdFormatted} (${eurTxt})` : eurTxt;
+        } else if (usdFormatted) {
+            cashEl.textContent = usdFormatted;
         } else {
             // Cash not hydrated yet (or portfolio degraded): never show a fabricated €0.00.
             cashEl.textContent = '—';
@@ -336,18 +345,35 @@ function renderPortfolioCommandStrip(analytics) {
     const data = analytics && typeof analytics === 'object' ? analytics : (_lastQuantAnalytics || {});
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const allVetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
-    const vetoes = allVetoes.filter((v) => {
+    const isYieldCaution = (v) => {
         const rid = String((v && v.rule_id) || '').toUpperCase();
         const act = String((v && v.action) || '').toUpperCase();
-        return rid !== 'IEF_YIELD_ALERT' && act !== 'YIELDS_RISING_RISK';
-    });
+        return rid === 'IEF_YIELD_ALERT' || act === 'YIELDS_RISING_RISK';
+    };
+    const vetoes = allVetoes.filter((v) => !isYieldCaution(v));
+    const yieldAlerts = allVetoes.filter(isYieldCaution);
 
     refreshCommandStripTotals(positions, Array.isArray(data.positions));
 
     if (vetoEl) {
-        vetoEl.textContent = String(vetoes.length);
-        vetoEl.className = vetoes.length > 0 ? 'cmd-veto-badge active' : 'cmd-veto-badge clear';
-        vetoEl.title = vetoes.length > 0 ? vetoes.map(v => _stripRuleIds(v.reason || v.action || 'Risk guard active')).join(' | ') : 'No global risk vetoes active';
+        if (vetoes.length > 0) {
+            vetoEl.textContent = String(vetoes.length);
+            vetoEl.className = 'cmd-veto-badge active';
+            const parts = vetoes.map((v) => _stripRuleIds(v.reason || v.action || 'Risk guard active'));
+            if (yieldAlerts.length > 0) {
+                parts.push(`Plus ${yieldAlerts.length} bond/yield caution(s)`);
+            }
+            vetoEl.title = parts.join(' | ');
+        } else if (yieldAlerts.length > 0) {
+            vetoEl.textContent = '0 · Yield warn';
+            vetoEl.className = 'cmd-veto-badge warn';
+            vetoEl.title = `No hard trade vetoes; ${yieldAlerts.length} bond/yield caution active: `
+                + yieldAlerts.map((v) => _stripRuleIds(v.reason || v.action || 'Bond yields rising')).join(' | ');
+        } else {
+            vetoEl.textContent = '0';
+            vetoEl.className = 'cmd-veto-badge clear';
+            vetoEl.title = 'No global risk vetoes active';
+        }
     }
 
     // Plan buttons and the positions table are rendered by refreshCommandStripTotals
@@ -470,6 +496,12 @@ function _renderPositionSectorCell(rawTicker) {
         const delta5 = ti.value;
         const tm = ti.meta;
         const qm = _rotQuadMeta(info.rrg_quadrant);
+        const rotStatus = _getSectorRotationStatus();
+        const heldWarnList = rotStatus && Array.isArray(rotStatus.held_outflow_warnings) ? rotStatus.held_outflow_warnings : [];
+        const has5dOutflowWarn = flowScore >= 0 && heldWarnList.some((w) => String((w && w.sector) || '').toLowerCase() === secRaw.toLowerCase());
+        const outflow5dBadge = has5dOutflowWarn
+            ? '<span class="rot-outflow-5d-badge" title="5D short-term sector outflow warning active even though 40D RRG flow is positive">5D ↓</span>'
+            : '';
         const trendHtml = delta5 === null
             ? ''
             : `<span class="pos-sector-trend ${tm.cls}">${tm.arrow} ${_fmtSignedInt(delta5)}</span>`;
@@ -477,12 +509,13 @@ function _renderPositionSectorCell(rawTicker) {
         const tipEsc = _paEscHtml(
             `${secRaw}${info.etf ? ` (${info.etf})` : ''} · ${pm.label} · Flow ${_fmtSignedInt(flowScore)} (${df.basis === 'scaled' ? `vs own history${qm ? `, ${qm.label}` : ''}` : (df.basis === '3d' ? `3-day avg, today ${_fmtSignedInt(df.raw)}` : 'today only')}; ${flowWord})`
             + `${delta5 === null ? '' : ` · ${ti.kind === 'momentum' ? 'momentum' : '5D trend'} ${tm.word} ${_fmtSignedInt(delta5)}`}`
+            + `${has5dOutflowWarn ? ' · 5D short-term outflow warning active' : ''}`
             + ` · 5D vs SPY ${_fmtSignedPct(info.rs_5d_pct, 2)} · Click to inspect sector rotation`
         );
         return `<td class="pos-sector-cell" title="${tipEsc}">`
             + `<button type="button" class="pos-sector-link" data-pos-sector-jump="${secEsc}"><span class="pos-sector-name">${shortEsc}</span>${etfHtml}</button>`
             + `<span class="pos-sector-strength"><span class="rot-flow-bar pos-sector-bar" aria-hidden="true"><span class="rot-flow-fill ${fillCls}" style="${flowFillStyle}"></span></span>`
-            + `<span class="pos-sector-score ${flowScore > 0 ? 'rot-phase-leading' : (flowScore < 0 ? 'rot-phase-lagging' : 'rot-phase-neutral')}">${_fmtSignedInt(flowScore)}</span>${trendHtml}</span></td>`;
+            + `<span class="pos-sector-score ${flowScore > 0 ? 'rot-phase-leading' : (flowScore < 0 ? 'rot-phase-lagging' : 'rot-phase-neutral')}">${_fmtSignedInt(flowScore)}</span>${trendHtml}${outflow5dBadge}</span></td>`;
     }
     const tipEsc = _paEscHtml(`${secRaw}${info.etf ? ` (${info.etf})` : ''} · Sector rotation data unavailable`);
     return `<td class="pos-sector-cell" title="${tipEsc}">`
@@ -665,8 +698,8 @@ function renderPositionsTable(positions) {
         const weight = f.mv !== null && totalMv > 0 ? (f.mv / totalMv) * 100 : null;
         const unsaved = Boolean(p._unsaved);
         const unsavedTitle = p._new
-            ? 'New holding — not saved yet. Enter a WAC (> 0) and Sync to confirm'
-            : 'Includes unsaved share/WAC edits — Sync to confirm';
+            ? 'New holding — not saved yet. Enter a WAC (> 0) and Save changes to confirm'
+            : 'Includes unsaved share/WAC edits — Save changes to confirm';
         const rowAttrs = unsaved ? ` class="positions-row-unsaved" title="${unsavedTitle}"` : '';
         const unsavedTag = unsaved ? `<span class="positions-unsaved-tag">${p._new ? 'new' : 'unsaved'}</span>` : '';
         const mandList = Array.isArray(p.triggered_mandates) ? p.triggered_mandates : [];
@@ -733,10 +766,18 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         macroRowHtml = `<div class="${cls}" style="margin-top: 4px;">${prefix} · ${_paEscHtml(ne.name)} (${_paEscHtml(String(ne.hours_away))}h)</div>`;
     }
 
+    const isYieldVeto = (v) => {
+        const rid = String((v && v.rule_id) || '').toUpperCase();
+        const act = String((v && v.action) || '').toUpperCase();
+        return rid === 'IEF_YIELD_ALERT' || act === 'YIELDS_RISING_RISK';
+    };
     const vetoesHtml = vetoes.length
         ? vetoes.map((v) => {
             const msg = _paEscHtml(_stripRuleIds(v.reason || _friendlyEnum(v.action) || 'Risk guard active'));
-            return `<div class="quant-veto-item">⚠️ ${msg}</div>`;
+            if (isYieldVeto(v)) {
+                return `<div class="quant-veto-item is-yield-caution">📉 Yield warning: ${msg} <span class="text-muted">(advisory caution)</span></div>`;
+            }
+            return `<div class="quant-veto-item">⚠️ Hard veto: ${msg}</div>`;
         }).join('')
         : '<div class="quant-ok-line">✓ No active global vetoes</div>';
 
@@ -780,7 +821,8 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
 
     const bt = backtest && typeof backtest === 'object' ? backtest : null;
     const _fmtSignedPct = (v) => (v != null && Number.isFinite(Number(v)) ? `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(2)}%` : '—');
-    let btHtml = '<div class="empty-msg">Backtest awaiting logged trades</div>';
+    let btFullHtml = '<div class="empty-msg">Backtest awaiting logged trades</div>';
+    let btSummaryHtml = '<div class="empty-msg">Backtest awaiting logged trades</div>';
     if (bt) {
         const evalCnt = Number(bt.evaluated_count || 0);
         const loggedCnt = Number(bt.total_logged || 0);
@@ -794,6 +836,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         const unexamCnt = Number(recon.unexamined_due_to_limit ?? bt.unexamined_due_to_limit ?? 0);
         const stats = bt.statistical_summary && typeof bt.statistical_summary === 'object' ? bt.statistical_summary : {};
         const fm = bt.friction_model && typeof bt.friction_model === 'object' ? bt.friction_model : {};
+        const dist = bt.return_distribution && typeof bt.return_distribution === 'object' ? bt.return_distribution : {};
 
         const metaParts = [];
         if (bt.eval_date_start && bt.eval_date_end) {
@@ -804,15 +847,48 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             : 'No logged recommendations';
         metaParts.push(scopeLabel);
         metaParts.push(`Pending ${pendCnt} · Excl ${exclCnt}${unexamCnt ? ` · Unexam ${unexamCnt}` : ''}`);
-        const neff = stats.effective_independent_count != null ? ` · Neff=${Number(stats.effective_independent_count)}` : '';
-        const clustersTxt = stats.overlapping_window_clusters != null ? ` (${Number(stats.overlapping_window_clusters)} non-overlapping cluster${Number(stats.overlapping_window_clusters) === 1 ? '' : 's'})` : '';
-        if (Array.isArray(stats.hit_rate_ci95_pct) && stats.hit_rate_ci95_pct.length === 2) {
+        const neffVal = stats.effective_independent_count != null ? Number(stats.effective_independent_count) : null;
+        const clustersVal = stats.overlapping_window_clusters != null ? Number(stats.overlapping_window_clusters) : null;
+        const neff = neffVal != null ? ` · Neff=${neffVal}` : '';
+        const clustersTxt = clustersVal != null ? ` (${clustersVal} non-overlapping cluster${clustersVal === 1 ? '' : 's'})` : '';
+        const hasCi = Array.isArray(stats.hit_rate_ci95_pct) && stats.hit_rate_ci95_pct.length === 2;
+        if (hasCi) {
             const ciTxt = `Hoeffding 95% CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%`;
             const qual = stats.hit_rate_ci95_spans_50 ? ' (spans 50%, small-sample)' : '';
             metaParts.push(`${ciTxt}${qual}${neff}${clustersTxt} (conditional on disjoint-cluster independence; macro autocorrelation may persist)`);
         } else if (evalCnt > 0) {
             metaParts.push(`Hoeffding 95% CI unavailable (insufficient non-overlapping market windows)${neff}${clustersTxt}`);
         }
+
+        // Prominent plain-English sample-sufficiency banner outside <details> (F-10)
+        let cautionHtml = '';
+        if (evalCnt > 0) {
+            if ((neffVal != null && neffVal < 10) || !hasCi) {
+                cautionHtml = `<div class="quant-bt-caution">⚠ Small independent sample (Neff=${neffVal != null ? neffVal : '—'} across ${clustersVal != null ? clustersVal : '—'} non-overlapping window(s)) — historical hit rate is not statistically predictive; ${hasCi ? `95% Hoeffding CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%` : '95% Hoeffding CI unavailable'}.</div>`;
+            } else if (stats.hit_rate_ci95_spans_50) {
+                cautionHtml = `<div class="quant-bt-caution">⚠ 95% Hoeffding CI (${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}%) spans 50% (Neff=${neffVal}) — not distinguishable from chance.</div>`;
+            } else {
+                cautionHtml = `<div class="quant-bt-info">95% Hoeffding CI ${Number(stats.hit_rate_ci95_pct[0]).toFixed(1)}%–${Number(stats.hit_rate_ci95_pct[1]).toFixed(1)}% · Neff=${neffVal}</div>`;
+            }
+        }
+
+        // Risk & return distribution strip outside <details> using existing API fields (F-10)
+        const mfeVal = bt.avg_directional_mfe_pct;
+        const maeVal = bt.avg_directional_mae_pct != null ? bt.avg_directional_mae_pct : bt.avg_mae_pct;
+        const medVal = dist.median_net_directional_5d_pct;
+        const p10Val = dist.p10_net_directional_5d_pct;
+        const p90Val = dist.p90_net_directional_5d_pct;
+        const worstVal = dist.worst_net_directional_5d_pct;
+        const bestVal = dist.best_net_directional_5d_pct;
+        const distHtml = (mfeVal != null || maeVal != null || medVal != null || p10Val != null || worstVal != null)
+            ? `<div class="quant-bt-dist">
+                    <div><span>Avg MFE</span><strong>${_fmtSignedPct(mfeVal)}</strong></div>
+                    <div><span>Avg MAE</span><strong>${_fmtSignedPct(maeVal)}</strong></div>
+                    <div><span>Median Net 5D</span><strong>${_fmtSignedPct(medVal)}</strong></div>
+                    <div><span>P10 / P90</span><strong>${_fmtSignedPct(p10Val)} / ${_fmtSignedPct(p90Val)}</strong></div>
+                    <div><span>Worst / Best</span><strong>${_fmtSignedPct(worstVal)} / ${_fmtSignedPct(bestVal)}</strong></div>
+               </div>`
+            : '';
 
         const coverageParts = [];
         const missingSaLogged = Number(cov.logged_without_valid_sa ?? recon.logged_without_valid_sa ?? 0);
@@ -832,15 +908,15 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             );
         }
 
+        const frictionNote = (fm.us_round_trip_pct != null && Number.isFinite(Number(fm.us_round_trip_pct)))
+            ? `Friction ${Number(fm.us_round_trip_pct).toFixed(2)}% RT (${fm.excludes_min_fee_floor === false ? 'incl. min-fee floor' : 'excl. min-fee floor'})`
+            : '';
         const basisParts = [
             'Hypothetical 5D forward returns (not realized portfolio P&L)',
             `Raw 5D asset ${_fmtSignedPct(bt.avg_ret_5d_pct)}`,
             `Gross Dir 5D ${_fmtSignedPct(bt.avg_gross_directional_ret_5d_pct)}`,
         ];
-        if (fm.us_round_trip_pct != null && Number.isFinite(Number(fm.us_round_trip_pct))) {
-            const floorTxt = fm.excludes_min_fee_floor === false ? 'incl. min-fee floor' : 'excl. min-fee floor';
-            basisParts.push(`Friction ${Number(fm.us_round_trip_pct).toFixed(2)}% RT (${floorTxt})`);
-        }
+        if (frictionNote) basisParts.push(frictionNote);
 
         const byActEntries = bt.by_action && typeof bt.by_action === 'object' ? Object.entries(bt.by_action) : [];
         const byActHtml = byActEntries.length
@@ -853,13 +929,14 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
             : '';
         const coverageHtml = coverageParts.length ? `<div class="empty-msg">${coverageParts.join(' · ')}</div>` : '';
 
-        btHtml = `<div class="quant-backtest-grid">
+        btFullHtml = `${cautionHtml}<div class="quant-backtest-grid">
                 <div><span>Eval / Logged</span><strong>${evalCnt} / ${loggedCnt}</strong></div>
                 <div><span>Hit% vs SPY</span><strong>${bt.hit_rate_pct != null ? `${Number(bt.hit_rate_pct).toFixed(1)}%` : '—'}</strong></div>
                 <div><span>Dir 5D vs SPY</span><strong>${_fmtSignedPct(bt.avg_directional_vs_spy_5d_pct)}</strong></div>
                 <div><span>Net Dir 5D</span><strong>${_fmtSignedPct(bt.avg_net_directional_ret_5d_pct)}</strong></div>
            </div>
-           <div class="quant-bt-disclaimer">Hypothetical 5D forward returns (not realized portfolio P&amp;L) · ${scopeLabel}</div>
+           ${distHtml}
+           <div class="quant-bt-disclaimer">Hypothetical 5D forward returns (not realized portfolio P&amp;L) · ${scopeLabel}${frictionNote ? ` · ${frictionNote}` : ''} · S_A measures council consensus, not win probability</div>
            <details class="quant-bt-details">
                 <summary>Statistical methodology, coverage &amp; S_A notes</summary>
                 <div class="empty-msg">${metaParts.join(' · ')}</div>
@@ -867,7 +944,16 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                 <div class="empty-msg">${basisParts.join(' · ')}</div>
                 ${byActHtml}
            </details>`;
+
+        const hitSummary = bt.hit_rate_pct != null ? `${Number(bt.hit_rate_pct).toFixed(1)}%` : '—';
+        btSummaryHtml = `<div class="quant-bt-summary-row">
+                <span>Eval ${evalCnt}/${loggedCnt} · Hit ${hitSummary} vs SPY · Net Dir 5D ${_fmtSignedPct(bt.avg_net_directional_ret_5d_pct)}${neff}</span>
+                <button type="button" class="glow-btn outline mini" data-open-backtest-research="1">Open Decision Backtest in Research →</button>
+           </div>`;
     }
+
+    const researchBtBody = document.getElementById('research-decision-backtest-body');
+    if (researchBtBody) researchBtBody.innerHTML = btFullHtml;
 
     const risk = data.portfolio_risk && typeof data.portfolio_risk === 'object' ? data.portfolio_risk : null;
     let riskHtml = `<div class="empty-msg">${_paEscHtml((risk && risk.reason) || 'Portfolio risk not loaded yet')}</div>`;
@@ -975,7 +1061,7 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         </div>
         <div class="quant-section quant-bottom-section">
             <div class="quant-section-title">Decision Backtest</div>
-            ${btHtml}
+            ${btSummaryHtml}
         </div>
     `;
     if (typeof renderActionBrief === 'function') renderActionBrief(typeof _lastRenderState !== 'undefined' ? _lastRenderState : null, data);
@@ -986,7 +1072,13 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         const btn = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sort]') : null;
         if (btn) { cyclePositionsSort(btn.dataset.posSort); return; }
         const secJump = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sector-jump]') : null;
-        if (secJump) openSectorRotationView(secJump.getAttribute('data-pos-sector-jump'));
+        if (secJump) { openSectorRotationView(secJump.getAttribute('data-pos-sector-jump')); return; }
+        const btJump = ev.target && ev.target.closest ? ev.target.closest('[data-open-backtest-research]') : null;
+        if (btJump) {
+            if (typeof setWorkspaceView === 'function') setWorkspaceView('research');
+            const target = document.getElementById('research-decision-backtest-card');
+            if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+        }
     });
 })();
 

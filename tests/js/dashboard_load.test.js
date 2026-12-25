@@ -1259,24 +1259,28 @@ async function main() {
     });
     check('Phase 3 UI: Quant & Backtest panel and SEC 72h dilution badge render cleanly', () => {
         const quantPanel = window.document.getElementById('analytics-quant-panel');
+        const btBody = window.document.getElementById('research-decision-backtest-body');
         assert(quantPanel, 'analytics-quant-panel missing');
+        assert(btBody, 'research-decision-backtest-body missing');
         assert(quantPanel.textContent.includes('Elevated volatility') && !quantPanel.textContent.includes('ELEVATED_VOLATILITY'), 'plain-English regime missing from quant panel');
         assert(quantPanel.textContent.includes('VIX >= 20 new-risk long veto') && !quantPanel.textContent.includes('ENH_72'), 'global veto should show its reason without the rule ID');
         assert(quantPanel.textContent.includes('NVDA') && quantPanel.textContent.includes('2sh'), 'NVDA trim sizing missing from quant panel');
-        assert(quantPanel.textContent.includes('60.0%'), 'backtest hit rate missing from quant panel');
-        assert(!quantPanel.textContent.includes('5D Avg'), 'unqualified 5D Avg label must not appear in quant panel');
-        assert(quantPanel.textContent.includes('Dir 5D vs SPY') && quantPanel.textContent.includes('+1.85%'), 'directional vs SPY return missing from quant panel');
-        assert(quantPanel.textContent.includes('Net Dir 5D') && quantPanel.textContent.includes('+2.15%'), 'net directional return missing from quant panel');
-        assert(quantPanel.textContent.includes('Raw 5D asset +2.45%'), 'raw vs directional distinction missing from quant panel');
-        assert(quantPanel.textContent.includes('Hypothetical 5D forward returns (not realized portfolio P&L)'), 'hypothetical forward-return disclaimer missing from quant panel');
-        assert(quantPanel.textContent.includes('Subset (5/8 logged)'), 'subset vs full logged population distinction missing from quant panel');
-        assert(quantPanel.textContent.includes('Pending 2') && quantPanel.textContent.includes('Excl 1'), 'pending/excluded counts missing from quant panel');
-        assert(quantPanel.textContent.includes('Missing/invalid S_A: 2'), 'missing S_A count missing from quant panel');
-        assert(quantPanel.textContent.includes('S_A consensus stratification n=3 (consensus strength, not win probability)'), 'S_A consensus strength clarification missing from quant panel');
-        assert(quantPanel.textContent.includes('Context snapshots: 2 complete · 1 partial · 2 unavailable'), 'market context snapshot coverage missing from quant panel');
-        assert(quantPanel.textContent.includes('95% CI 23.1%') && quantPanel.textContent.includes('Neff=3'), 'statistical uncertainty missing from quant panel');
-        assert(quantPanel.textContent.includes('excl. min-fee floor'), 'friction min-fee-floor note missing from quant panel');
-        assert(quantPanel.textContent.includes('BUY (n=3)') && quantPanel.textContent.includes('TRIM (n=2)'), 'action-level breakdown missing from quant panel');
+        assert(quantPanel.textContent.includes('60.0%'), 'backtest hit rate summary missing from quant panel');
+        assert(quantPanel.querySelector('[data-open-backtest-research]'), 'Research jump link missing from quant panel');
+        assert(!btBody.textContent.includes('5D Avg'), 'unqualified 5D Avg label must not appear in backtest card');
+        assert(btBody.textContent.includes('Dir 5D vs SPY') && btBody.textContent.includes('+1.85%'), 'directional vs SPY return missing from backtest card');
+        assert(btBody.textContent.includes('Net Dir 5D') && btBody.textContent.includes('+2.15%'), 'net directional return missing from backtest card');
+        assert(btBody.textContent.includes('Raw 5D asset +2.45%'), 'raw vs directional distinction missing from backtest card');
+        assert(btBody.textContent.includes('Hypothetical 5D forward returns (not realized portfolio P&L)'), 'hypothetical forward-return disclaimer missing from backtest card');
+        assert(btBody.textContent.includes('Subset (5/8 logged)'), 'subset vs full logged population distinction missing from backtest card');
+        assert(btBody.textContent.includes('Pending 2') && btBody.textContent.includes('Excl 1'), 'pending/excluded counts missing from backtest card');
+        assert(btBody.textContent.includes('Missing/invalid S_A: 2'), 'missing S_A count missing from backtest card');
+        assert(btBody.textContent.includes('S_A consensus stratification n=3 (consensus strength, not win probability)'), 'S_A consensus strength clarification missing from backtest card');
+        assert(btBody.textContent.includes('Context snapshots: 2 complete · 1 partial · 2 unavailable'), 'market context snapshot coverage missing from backtest card');
+        assert(btBody.textContent.includes('95% Hoeffding CI 23.1%') || btBody.textContent.includes('95% CI 23.1%'), 'statistical uncertainty missing from backtest card');
+        assert(btBody.textContent.includes('Neff=3'), 'Neff missing from backtest card');
+        assert(btBody.textContent.includes('excl. min-fee floor'), 'friction min-fee-floor note missing from backtest card');
+        assert(btBody.textContent.includes('BUY (n=3)') && btBody.textContent.includes('TRIM (n=2)'), 'action-level breakdown missing from backtest card');
         const riskText = window.document.getElementById('quant-portfolio-risk').textContent;
         assert(riskText.includes('40% of value · 70% of risk') && riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
 
@@ -4412,6 +4416,162 @@ async function main() {
             assert.strictEqual(good, '>=', `expected >= for valid target above spot, got ${good}`);
         });
         void armDirBad; void armDirGood;
+    })();
+
+    // 7. Stage 2 analytical clarity, signal consistency & brief routing checks (F-07..F-10, F-14, F-16, F-18)
+    (() => {
+        // F-07: Sector Rotation horizon disagreement sub-label & 5D outflow badge in Positions
+        window.renderSectorRotationPanel({
+            available: true,
+            as_of_date: '2026-12-24',
+            benchmark: { ret_5d_pct: 0.4 },
+            rotation_index: 55,
+            intensity_label: 'MODERATE',
+            macro_tilt: 'BALANCED',
+            held_outflow_warnings: [{ sector: 'Biotech', etf: 'XBI', rs_5d_pct: -2.5, strength_score: 62, tickers: ['DFTX'] }],
+            sectors: [
+                { sector: 'Biotech', short_label: 'Biotech', etf: 'XBI', phase: 'LEADING', rrg_quadrant: 'WEAKENING', flow_scaled: 27, strength_score: 62, rs_5d_pct: -2.5, rs_20d_pct: 3.1, rvol_5d: 1.2, held_tickers: ['DFTX'], watchlist_tickers: [], available: true },
+            ],
+        });
+        window.renderPositionsTable([{ ticker: 'DFTX', shares: 10, price: 20, wac: 10, market_value_usd: 200, market_value_eur: 180 }]);
+        const rotRow = window.document.querySelector('#sector-rotation-tbody tr[data-rot-sector="Biotech"]');
+        const rotExpSub = window.document.getElementById('rot-kpi-exposure-sub')?.textContent || '';
+        const dftxBadge = window.document.querySelector('#portfolio-positions-body .rot-outflow-5d-badge');
+        check('Stage 2 F-07: Sector Rotation clarifies 5D/20D phase vs 40D RRG flow and flags 5D outflow on held row', () => {
+            assert(rotRow && rotRow.textContent.includes('RRG: Weakening'), `expected RRG: Weakening sub-label, got ${rotRow && rotRow.textContent}`);
+            assert(rotExpSub.includes('Outflow (5D):'), `expected Outflow (5D): label, got ${rotExpSub}`);
+            assert(dftxBadge && dftxBadge.textContent.includes('5D'), 'expected 5D ↓ badge on held row with positive 40D flow');
+        });
+
+        // F-08: IEF_YIELD_ALERT reconciles as Yield warning (not hard veto / Risk guard active)
+        window.renderPortfolioCommandStrip({
+            positions: [],
+            global_vetoes: [{ rule_id: 'IEF_YIELD_ALERT', action: 'YIELDS_RISING_RISK', reason: '10Y yields spiking' }],
+        });
+        const yieldCmdTxt = window.document.getElementById('cmd-vetoes-val')?.textContent || '';
+        window.renderActionBrief({ tickers: [] }, {
+            positions: [],
+            global_vetoes: [{ rule_id: 'IEF_YIELD_ALERT', action: 'YIELDS_RISING_RISK', reason: '10Y yields spiking' }],
+        });
+        const yieldBriefTxt = window.document.getElementById('action-brief-list')?.textContent || '';
+        check('Stage 2 F-08: IEF_YIELD_ALERT renders as Bond / Yield warning and reconciles with Command Strip', () => {
+            assert.strictEqual(yieldCmdTxt.trim(), '0 · Yield warn', `expected 0 · Yield warn, got ${yieldCmdTxt}`);
+            assert(yieldBriefTxt.includes('Bond / Yield warning') && !yieldBriefTxt.includes('Risk guard active'), `unexpected brief text: ${yieldBriefTxt}`);
+        });
+
+        // F-09: Multi-ticker Filing Risk Notice lists all tickers & routes to Stock Inspector; Inspect macro pre-fills chat
+        const s2SavedWatch = window.eval('_currentWatchlistSet');
+        window.__s2Watch = s2SavedWatch;
+        window.eval('_currentWatchlistSet = new Set(["AKAM"]);');
+        window.renderActionBrief({ tickers: [] }, {
+            positions: [{ ticker: 'GOOG', shares: 5 }],
+            global_vetoes: [],
+            macro_calendar: { shield_active: true, next_event: { name: 'FOMC', hours_away: 12 } },
+            colab_sec_nlp: {
+                tickers: {
+                    GOOG: { dilution_risk_score: 75, offering_overhang_flag: true },
+                    AKAM: { dilution_risk_score: 65, offering_overhang_flag: true },
+                },
+            },
+        });
+        const briefEl = window.document.getElementById('action-brief-list');
+        const filingBtn = briefEl.querySelector('button[data-brief-arg="GOOG"]');
+        const filingAction = filingBtn ? filingBtn.getAttribute('data-brief-action') : '';
+        const filingText = briefEl.textContent || '';
+        const macroBtn = Array.from(briefEl.querySelectorAll('button[data-brief-action="chat"]')).find((b) => /Inspect macro/i.test(b.textContent));
+        const macroArg = macroBtn ? macroBtn.getAttribute('data-brief-arg') : '';
+        if (macroBtn) macroBtn.click();
+        const chatPrefilled = (window.document.getElementById('chat-input') || {}).value || '';
+        window.eval('_currentWatchlistSet = window.__s2Watch; delete window.__s2Watch;');
+        check('Stage 2 F-09: Filing Risk lists all tickers, routes to Stock Inspector, and Inspect macro pre-fills chat', () => {
+            assert(filingText.includes('GOOG') && filingText.includes('AKAM'), `expected both tickers in filing notice: ${filingText}`);
+            assert.strictEqual(filingAction, 'details', `expected details action for Review GOOG, got ${filingAction}`);
+            assert(macroArg.includes('FOMC') && chatPrefilled.includes('FOMC'), `expected FOMC prompt pre-filled in chat, got ${chatPrefilled}`);
+        });
+
+        // F-10: Decision Backtest mounts in Research with Neff caution + MFE/MAE & distribution strip + jump button
+        window.renderQuantAnalyticsPanel({
+            regime: { volatility_state: 'NORMAL', permissions: {} },
+            global_vetoes: [],
+            positions: [],
+            watchlist_signals: [],
+        }, {
+            evaluated_count: 25,
+            total_logged: 30,
+            pending_count: 5,
+            hit_rate_pct: 48.0,
+            avg_directional_vs_spy_5d_pct: -0.5,
+            avg_net_directional_ret_5d_pct: -0.84,
+            avg_directional_mfe_pct: 3.1,
+            avg_directional_mae_pct: -2.4,
+            return_distribution: { median_net_directional_5d_pct: -0.4, p10_net_directional_5d_pct: -4.2, p90_net_directional_5d_pct: 3.9, worst_net_directional_5d_pct: -7.1, best_net_directional_5d_pct: 6.3 },
+            statistical_summary: { effective_independent_count: 1, overlapping_window_clusters: 1, hit_rate_ci95_pct: null },
+            friction_model: { us_round_trip_pct: 0.28, excludes_min_fee_floor: true },
+        });
+        const btBody2 = window.document.getElementById('research-decision-backtest-body');
+        const btJumpBtn = window.document.querySelector('#analytics-quant-panel [data-open-backtest-research]');
+        if (btJumpBtn) btJumpBtn.click();
+        const researchShown = !window.document.getElementById('view-research').hidden;
+        window.setWorkspaceView('today');
+        check('Stage 2 F-10: Decision Backtest surfaces Neff=1 caution, distribution strip, and jumps from Portfolio Health to Research', () => {
+            const txt = btBody2 ? btBody2.textContent : '';
+            assert(txt.includes('Small independent sample (Neff=1'), `expected Neff=1 caution outside details: ${txt}`);
+            assert(txt.includes('Avg MFE') && txt.includes('+3.10%') && txt.includes('P10 / P90') && txt.includes('-4.20% / +3.90%'), `expected distribution strip: ${txt}`);
+            assert(btJumpBtn && researchShown, 'expected Research jump button to open Research view');
+        });
+
+        // F-14: Stock Inspector cleaned SEC snippet, filing date, EDGAR link & gamma_flip
+        window.eval(`latestTickersMap['TESTSEC'] = { ticker: 'TESTSEC', price: 50, gamma_flip_price: 48.5, net_gex_total: 0.012 };
+            _lastQuantAnalytics = Object.assign({}, _lastQuantAnalytics || {}, {
+                colab_sec_nlp: { tickers: { TESTSEC: { dilution_risk_score: 72, latest_filing_date: '2026-12-10', evidence_snippets: ['[S-3] offering of shares may result in dilution to'] } } }
+            });`);
+        window._renderChartInspector('TESTSEC');
+        const inspEl = window.document.getElementById('chart-inspector-strip');
+        const edgarA = inspEl ? inspEl.querySelector('a.inspector-edgar-link') : null;
+        check('Stage 2 F-14: Stock Inspector shows gamma_flip, filing date, cleaned snippet, and safe SEC EDGAR link', () => {
+            const txt = inspEl ? inspEl.textContent : '';
+            assert(txt.includes('Flip $48.50'), `expected Flip $48.50 in Stock Inspector: ${txt}`);
+            assert(txt.includes('Filed 2026-12-10'), `expected filing date: ${txt}`);
+            assert(edgarA && /^https:\/\/www\.sec\.gov\//.test(edgarA.getAttribute('href') || ''), 'expected safe sec.gov EDGAR link');
+        });
+
+        // F-16: Command Strip cash order ($USD (€EUR)) with commas, Save changes hint, Trade Journal fee tooltip
+        const cIn = window.document.getElementById('cash-input-eur');
+        const savedC = cIn ? cIn.value : '';
+        const savedR = window.eval('currentEurUsdRate');
+        window.eval('currentEurUsdRate = 1.1;');
+        if (cIn) cIn.value = '2000';
+        window.refreshCommandStripTotals([], true);
+        const cashOrderTxt = window.document.getElementById('cmd-cash-val')?.textContent || '';
+        window.eval(`currentEurUsdRate = ${JSON.stringify(savedR)};`);
+        if (cIn) cIn.value = savedC;
+        window.renderTrades([{ trade_id: 'a'.repeat(32), side: 'BUY', ticker: 'NVDA', shares: 1, price_usd: '100', executed_at_utc: '2026-12-01T15:00:00Z', fee: null }]);
+        const feeCellTitle = window.document.querySelector('#trades-body td.num[title*="fee"]')?.getAttribute('title') || '';
+        check('Stage 2 F-16: Command Strip cash uses $USD (€EUR) with commas and trade journal — fee has tooltip', () => {
+            assert.strictEqual(cashOrderTxt, '$2,200.00 (€2,000.00)', `expected $2,200.00 (€2,000.00), got ${cashOrderTxt}`);
+            assert(feeCellTitle.includes('No broker fee recorded'), `expected fee tooltip, got ${feeCellTitle}`);
+        });
+
+        // F-18: News Digest fallback disclosure & News Monitor hit deduplication + Torque tooltip
+        window.ResearchDigest.renderNewsDigestMeta({ loaded: true, item_count: 50, freshness: { fresh: true, stale: false, age_hours: 1.0 } });
+        window.eval(`window.ResearchDigest.fetchNewsDigest;`);
+        window.renderNewsMonitorStatus({
+            config: { enabled: true, interval_sec: 900, use_llm: false },
+            api_key_configured: false,
+            last_poll: { finished_at_utc: '2026-12-25T12:00:00Z', new: 2, alerts_emitted: 1 },
+            recent_hits: [
+                { category: 'macro', torque_score: 8, one_line_summary: 'Fed holds rates', url: 'https://example.com/fed', affected_tickers: ['SPY'] },
+                { category: 'macro', torque_score: 8, one_line_summary: 'Fed holds rates', url: 'https://example.com/fed', affected_tickers: ['SPY'] },
+            ],
+        });
+        const dupBadge = window.document.querySelector('#news-monitor-hits .news-hit-dup');
+        const torqueTip = window.document.querySelector('#news-monitor-hits .news-hit-torque')?.getAttribute('title') || '';
+        const scoutMetaTitle = window.document.getElementById('colab-meta-quant_scout')?.getAttribute('title') || '';
+        check('Stage 2 F-18: News Monitor deduplicates identical hits with ×2 badge and explains Torque score', () => {
+            assert(dupBadge && dupBadge.textContent === '×2', `expected ×2 dup badge, got ${dupBadge && dupBadge.textContent}`);
+            assert(torqueTip.includes('7+ triggers high-priority alerts'), `expected expanded Torque tooltip, got ${torqueTip}`);
+            assert(scoutMetaTitle.includes('500+ target universe'), `expected 500+ explanation tooltip, got ${scoutMetaTitle}`);
+        });
     })();
 
     window.close();

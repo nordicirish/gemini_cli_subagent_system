@@ -475,8 +475,8 @@ async function addToPortfolio() {
     });
     updatePortfolioTotals();
     const wacHint = hasLivePrice
-        ? `Live EUR/USD FX unavailable — enter EUR WAC (> 0) for ${ticker} and press Enter or SYNC to save.`
-        : `Enter WAC (> 0) for ${ticker} and press Enter or SYNC to save.`;
+        ? `Live EUR/USD FX unavailable — enter EUR WAC (> 0) for ${ticker} and press Enter or click Save changes.`
+        : `Enter WAC (> 0) for ${ticker} and press Enter or click Save changes.`;
     setPortfolioHint(wacHint, 'text-yellow');
     if (dPortfolioBody) {
         const draftRow = dPortfolioBody.querySelector('tr.portfolio-item-row[data-draft="true"]:last-of-type')
@@ -972,7 +972,7 @@ function _tradeRowHtml(t) {
             <td class="num">${_tradeEsc(t.shares)}</td>
             <td class="num">${money(price, '$')}</td>
             <td class="num" title="${mktTitle}">${mktTxt}</td>
-            <td class="num">${feeTxt}</td>
+            <td class="num" title="${feeN === null ? 'No broker fee recorded for this trade' : 'Broker commission / fee recorded'}">${feeTxt}</td>
             <td class="num trade-pnl-cell"><span class="${pnlCls}">${pnlTxt}</span>${editBtn}</td>
         </tr>${hasId && t.trade_id === _tradeEditingId ? _tradeEditRowHtml(t) : ''}`;
 }

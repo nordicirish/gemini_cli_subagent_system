@@ -112,14 +112,32 @@ function renderNewsMonitorStatus(nm) {
         if (!hits.length) {
             hitsEl.innerHTML = '<span class="empty-msg">No market-moving headlines yet.</span>';
         } else {
-            hitsEl.innerHTML = hits.map((h) => {
+            // Deduplicate identical summary/title + url hits, showing a ×N badge for repeats (F-18).
+            const deduped = [];
+            const seenHits = new Map();
+            for (const h of hits) {
+                const key = `${String(h.one_line_summary || h.title || '').trim().toLowerCase()}|${String(h.url || '').trim().toLowerCase()}`;
+                if (seenHits.has(key)) {
+                    seenHits.get(key)._dupCount += 1;
+                } else {
+                    const entry = { ...h, _dupCount: 1 };
+                    seenHits.set(key, entry);
+                    deduped.push(entry);
+                }
+            }
+            hitsEl.innerHTML = deduped.map((h) => {
                 const catKey = Object.prototype.hasOwnProperty.call(NEWS_CATEGORY_LABELS, h.category) ? h.category : 'sector';
                 const url = _safeHttpUrl(h.url);
                 const text = _amEscHtml(h.one_line_summary || h.title || '');
                 const body = url ? `<a href="${_amEscHtml(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
                 const tks = Array.isArray(h.affected_tickers) && h.affected_tickers.length ? ` <span class="news-hit-tickers">${_amEscHtml(h.affected_tickers.slice(0, 3).join(', '))}</span>` : '';
                 const grp = h.grouped ? ' <span class="news-hit-grouped" title="Same story as an earlier alert — grouped, no new alert">↳ related</span>' : '';
-                return `<div class="news-hit-row${h.grouped ? ' is-grouped' : ''}"><span class="news-cat-pill ${catKey}">${NEWS_CATEGORY_LABELS[catKey]}</span><span class="news-hit-torque" title="Torque score (1-10)">${Number(h.torque_score) || '–'}</span><span class="news-hit-text">${body}${tks}${grp}</span></div>`;
+                const dup = h._dupCount > 1 ? ` <span class="news-hit-dup" title="${h._dupCount} identical headline entries collapsed">×${h._dupCount}</span>` : '';
+                const torqueNum = Number(h.torque_score);
+                const torqueTitle = Number.isFinite(torqueNum) && torqueNum > 0
+                    ? `Torque ${torqueNum}/10 — headline urgency & market-impact score (1 low – 10 severe; 7+ triggers high-priority alerts)`
+                    : 'Torque score (1 low – 10 severe) — not scored for this headline';
+                return `<div class="news-hit-row${h.grouped ? ' is-grouped' : ''}"><span class="news-cat-pill ${catKey}">${NEWS_CATEGORY_LABELS[catKey]}</span><span class="news-hit-torque" title="${torqueTitle}">${Number.isFinite(torqueNum) && torqueNum > 0 ? torqueNum : '–'}</span><span class="news-hit-text">${body}${tks}${grp}${dup}</span></div>`;
             }).join('');
         }
     }

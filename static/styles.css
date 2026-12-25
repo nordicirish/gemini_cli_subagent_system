@@ -6225,3 +6225,91 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     line-height: 1.45;
     padding: 4px 0 6px;
 }
+
+/* Stage 2: analytical clarity & horizon/provenance labels */
+.rot-quad-sub {
+    display: block;
+    font-size: var(--text-xs, 0.75rem);
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.rot-outflow-5d-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-size: var(--text-xs, 0.75rem);
+    font-weight: 600;
+    color: #facc15;
+    background: rgba(234, 179, 8, 0.14);
+    border: 1px solid rgba(234, 179, 8, 0.35);
+}
+
+.quant-bt-caution {
+    margin: 6px 0 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: var(--text-xs, 0.75rem);
+    color: #facc15;
+    background: rgba(234, 179, 8, 0.10);
+    border: 1px solid rgba(234, 179, 8, 0.35);
+}
+
+.quant-bt-info {
+    margin: 6px 0 8px;
+    font-size: var(--text-xs, 0.75rem);
+    color: var(--text-muted);
+}
+
+.quant-bt-dist {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    margin: 8px 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    font-size: var(--text-xs, 0.75rem);
+}
+
+.quant-bt-dist > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.quant-bt-dist span {
+    color: var(--text-muted);
+}
+
+.quant-bt-summary-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--text-xs, 0.75rem);
+}
+
+.quant-veto-item.is-yield-caution {
+    color: #facc15;
+}
+
+.inspector-edgar-link {
+    font-size: var(--text-xs, 0.75rem);
+    color: var(--accent);
+    text-decoration: underline;
+    white-space: nowrap;
+}
+
+.news-hit-dup {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: var(--text-xs, 0.75rem);
+    color: var(--text-muted);
+    background: rgba(255, 255, 255, 0.08);
+}

@@ -635,7 +635,7 @@ function renderSectorRotationPanel(status) {
     }
     if (expSubEl) {
         const parts = [];
-        if (heldWarn.length > 0) parts.push(`Outflow: ${heldWarn.map((w) => w.sector).slice(0, 2).join(', ')}`);
+        if (heldWarn.length > 0) parts.push(`Outflow (5D): ${heldWarn.map((w) => w.sector).slice(0, 2).join(', ')}`);
         if (unavailHeld.length > 0) parts.push(`Unavailable held: ${unavailHeld.slice(0, 2).join(', ')}`);
         if (watchLead.length > 0) parts.push(`Watchlist inflow: ${watchLead.map((w) => w.tickers.join('/')).slice(0, 2).join(', ')}`);
         if (!parts.length) parts.push('No held sectors currently rotating out.');
@@ -649,6 +649,7 @@ function renderSectorRotationPanel(status) {
         renderSectorRotationTuningDrawer(data);
         return;
     }
+    const heldWarnSectors = new Set(heldWarn.map((w) => String((w && w.sector) || '').toLowerCase()).filter(Boolean));
 
     tbody.innerHTML = filtered.map((item) => {
         const secRaw = String(item.sector || '');
@@ -664,6 +665,14 @@ function renderSectorRotationPanel(status) {
         const flowFillStyle = flowScore >= 0 ? `left: 50%; width: ${flowHalfPct}%;` : `right: 50%; width: ${flowHalfPct}%;`;
         const conviction = _escAlertHtml(String(item.conviction || (strength >= 65 ? 'STRONG' : (strength >= 35 ? 'MODERATE' : 'MILD'))));
         const qm = _rotQuadMeta(item.rrg_quadrant);
+        const phaseDisagrees = qm && (
+            (item.phase === 'LEADING' && item.rrg_quadrant !== 'LEADING')
+            || (item.phase === 'LAGGING' && item.rrg_quadrant !== 'LAGGING')
+            || (heldWarnSectors.has(secRaw.toLowerCase()) && flowScore > 0)
+        );
+        const quadSubHtml = phaseDisagrees
+            ? `<span class="rot-quad-sub" title="40-session RRG map quadrant differs from the 5D/20D phase">RRG: ${_escAlertHtml(qm.label)}</span>`
+            : '';
         const flowBasis = df.basis === 'scaled'
             ? `vs its own last 40 sessions · RS-Ratio ${item.rs_ratio} · ${qm ? qm.label : '—'}`
             : (df.basis === '3d' ? `3-day avg; today ${_fmtSignedInt(df.raw)}` : 'today only, not enough history to average');
@@ -694,7 +703,7 @@ function renderSectorRotationPanel(status) {
                     ${expRow}
                 </div>
             </td>
-            <td data-value="${_escAlertHtml(pm.label)}"><span class="rot-phase-pill ${pm.cls}">${pm.label}</span></td>
+            <td data-value="${_escAlertHtml(pm.label)}"><span class="rot-phase-pill ${pm.cls}">${pm.label}</span>${quadSubHtml}</td>
             <td class="num" data-value="${flowScore}" title="${flowTip}"><span class="rot-str-cell"><span class="rot-flow-bar" aria-hidden="true"><span class="rot-flow-fill ${fillCls}" style="${flowFillStyle}"></span></span><strong class="rot-flow-val ${_signedPctClass(flowScore)}">${_fmtSignedInt(flowScore)}</strong></span></td>
             <td class="num" data-value="${delta5 === null ? '' : delta5}" title="${trendTip}"><span class="rot-trend-cell">${_rotSparklineSvg(ti.history, sparkCls)}<span class="rot-trend-val ${tm.cls}">${tm.arrow ? `${tm.arrow} ` : ''}${_fmtSignedInt(delta5)}</span></span></td>
             <td class="num ${_signedPctClass(item.rs_5d_pct)}" data-value="${Number.isFinite(Number(item.rs_5d_pct)) ? Number(item.rs_5d_pct) : ''}">${_fmtSignedPct(item.rs_5d_pct, 2)}</td>

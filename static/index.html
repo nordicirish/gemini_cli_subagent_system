@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.36">
+    <link rel="stylesheet" href="styles.css?v=19.37">
     <link rel="stylesheet" href="modern_ui.css?v=18.73">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -399,7 +399,7 @@
                                 </svg>
                                 Positions &amp; holdings
                             </h3>
-                            <span class="card-hint">$ with € below · click a heading to sort</span>
+                            <span class="card-hint">$ with € below (Avg cost: € with $ below) · click a heading to sort</span>
                         </div>
                         <button type="button" id="edit-holdings-toggle-btn" class="glow-btn outline mini"
                             aria-expanded="false" aria-controls="holdings-editor-panel">Edit holdings</button>
@@ -644,8 +644,8 @@
                             <thead>
                                 <tr>
                                     <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="sector" aria-description="Sortable">Sector<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="phase" aria-description="Sortable">Phase<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed flow score −100…+100: relative strength vs SPY compared with the sector's own last 40 sessions (±100 ≈ 3 standard deviations). Positive = rotating in, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" data-type="text" title="Short-term sector phase based on 5D/20D relative strength vs SPY"><button type="button" class="rot-sort-btn" data-rot-sort="phase" aria-description="Sortable">Phase (5D/20D)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed 40-session RRG flow score −100…+100: relative strength vs SPY compared with the sector's own last 40 sessions (±100 ≈ 3 standard deviations). Positive = rotating in, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow (40D RRG)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number" title="Line: Flow over the last 10 sessions. Number: momentum −100…+100, how fast Flow is improving (+) or deteriorating (−)"><button type="button" class="rot-sort-btn" data-rot-sort="momentum" aria-description="Sortable">Momentum<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_5d_pct" aria-description="Sortable">5D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
                                     <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_20d_pct" aria-description="Sortable">20D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
@@ -1047,7 +1047,7 @@
                                                 <span id="colab-status-tail_risk" class="colab-state-pill">Not run</span>
                                             </div>
                                         </header>
-                                        <p id="colab-meta-tail_risk" class="colab-card-meta">100k-path Student-t + Merton jump CVaR, VIX&gt;30 stress &amp; gap-stop odds.</p>
+                                        <p id="colab-meta-tail_risk" class="colab-card-meta">100k-path <span title="Fat-tailed distribution capturing extreme market swings better than a normal bell curve">Student-t</span> + <span title="Sudden price-gap shock model">Merton jump</span> <span title="Conditional Value at Risk: average loss in the worst tail scenarios">CVaR</span>, VIX&gt;30 stress &amp; gap-stop odds.</p>
                                         <footer class="colab-card-footer">
                                             <span class="colab-card-cadence">Auto: 2×/day</span>
                                             <button id="colab-run-tail-risk-btn" type="button" class="glow-btn outline mini"
@@ -1063,7 +1063,7 @@
                                                 <span id="colab-status-regime_hmm" class="colab-state-pill">Not run</span>
                                             </div>
                                         </header>
-                                        <p id="colab-meta-regime_hmm" class="colab-card-meta">4-state macro/sector HMM transition odds &amp; correlation-spike early warning.</p>
+                                        <p id="colab-meta-regime_hmm" class="colab-card-meta">4-state macro/sector <span title="Hidden Markov Model: infers latent market regimes and transition probabilities from price/vol history">HMM</span> transition odds &amp; correlation-spike early warning.</p>
                                         <footer class="colab-card-footer">
                                             <span class="colab-card-cadence">Auto: 2×/day</span>
                                             <button id="colab-run-regime-hmm-btn" type="button" class="glow-btn outline mini"
@@ -1080,7 +1080,7 @@
                                             </div>
                                         </header>
                                         <div class="colab-card-body">
-                                            <p id="colab-meta-quant_scout" class="colab-card-meta">500+ ticker momentum, PEAD &amp; correlation scan.</p>
+                                            <p id="colab-meta-quant_scout" class="colab-card-meta" title="Targets a 500+ liquid stock universe; final screened count can be lower after liquidity and data-history filters">500+ ticker momentum, <span title="Post-Earnings Announcement Drift: tendency of stocks to continue moving after earnings surprises">PEAD</span> &amp; correlation scan.</p>
                                             <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
                                         </div>
                                         <footer class="colab-card-footer">
@@ -1180,6 +1180,14 @@
                                             <tbody id="colab-tail-risk-tbody"></tbody>
                                         </table>
                                     </div>
+                                </section>
+
+                                <section id="research-decision-backtest-card" class="colab-detail-card" aria-label="Decision Backtest">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">📊 Decision Backtest (Historical Advisory Log)</span>
+                                        <span class="colab-tail-risk-meta">Hypothetical 5D forward returns · <span title="Out-of-sample / logged recommendation forward evaluation">OOS</span> advisory log</span>
+                                    </div>
+                                    <div id="research-decision-backtest-body"><span class="empty-msg">Backtest awaiting logged trades</span></div>
                                 </section>
 
                                 <details class="colab-offline-details">
@@ -1421,18 +1429,18 @@
         </div>
     </div>
 
-    <script src="portfolio.js?v=18.84"></script>
-    <script src="alerts_monitor.js?v=19.75"></script>
-    <script src="positions_analytics.js?v=19.74"></script>
+    <script src="portfolio.js?v=18.85"></script>
+    <script src="alerts_monitor.js?v=19.76"></script>
+    <script src="positions_analytics.js?v=19.75"></script>
     <script src="execution_ticket.js?v=19.75"></script>
-    <script src="stock_inspector.js?v=19.75"></script>
+    <script src="stock_inspector.js?v=19.76"></script>
     <script src="watchlist_scout.js?v=19.75"></script>
     <script src="macro_analytics.js?v=19.76"></script>
-    <script src="action_brief.js?v=19.75"></script>
-    <script src="research_digest.js?v=19.74"></script>
+    <script src="action_brief.js?v=19.76"></script>
+    <script src="research_digest.js?v=19.75"></script>
     <script src="market_table.js?v=19.77"></script>
     <script src="app.js?v=19.77"></script>
-    <script src="sector_rotation.js?v=19.72"></script>
+    <script src="sector_rotation.js?v=19.73"></script>
     <script src="modern_ui.js?v=18.97"></script>
 </body>
 

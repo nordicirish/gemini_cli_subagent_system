@@ -47,6 +47,13 @@ function _briefActionClick(actionType, arg) {
             const btn = document.getElementById('launch-chat-btn');
             if (btn) btn.click();
         }
+        if (arg) {
+            const input = document.getElementById('chat-input');
+            if (input) {
+                input.value = String(arg);
+                if (typeof input.focus === 'function') input.focus();
+            }
+        }
     } else if (actionType === 'plan' && arg) {
         openExecutionPlanModal(arg);
     } else if (actionType === 'details' && arg) {
@@ -80,9 +87,16 @@ function renderActionBrief(state, analytics) {
     const heldSet = new Set(positions.map((p) => String(p.ticker || '').toUpperCase()).filter(Boolean));
     const items = [];
 
-    // 1. Global Risk Vetoes
+    // 1. Global Risk Vetoes (separate hard trade vetoes from bond/yield cautions — F-08)
     const vetoes = Array.isArray(data.global_vetoes) ? data.global_vetoes : [];
-    vetoes.slice(0, 2).forEach((v) => {
+    const isYieldCaution = (v) => {
+        const rid = String((v && v.rule_id) || '').toUpperCase();
+        const act = String((v && v.action) || '').toUpperCase();
+        return rid === 'IEF_YIELD_ALERT' || act === 'YIELDS_RISING_RISK';
+    };
+    const hardVetoes = vetoes.filter((v) => !isYieldCaution(v));
+    const yieldVetoes = vetoes.filter((v) => isYieldCaution(v));
+    hardVetoes.slice(0, 2).forEach((v) => {
         const msg = _abEscHtml(_stripRuleIds(v.reason || _friendlyEnum(v.action) || 'Market risk guard is active — review stops before adding risk.'));
         items.push({
             rank: 1,
@@ -94,12 +108,25 @@ function renderActionBrief(state, analytics) {
             arg: 'portfolio',
         });
     });
+    yieldVetoes.slice(0, 1).forEach((v) => {
+        const msg = _abEscHtml(_stripRuleIds(v.reason || _friendlyEnum(v.action) || 'Bond yields rising — caution on rate-sensitive entries.'));
+        items.push({
+            rank: 1.5,
+            severity: 'severity-warn',
+            title: 'Bond / Yield warning',
+            desc: `${msg} (Advisory caution — not a hard trade veto.)`,
+            btnLabel: 'Review risk',
+            action: 'view',
+            arg: 'portfolio',
+        });
+    });
 
     // 2. Tier-1 Macro Calendar Shield
     const macroCal = data.macro_calendar && typeof data.macro_calendar === 'object' ? data.macro_calendar : null;
     if (macroCal && macroCal.shield_active && macroCal.next_event) {
         const ne = macroCal.next_event;
-        const evName = _abEscHtml(ne.name || 'Major Economic Release');
+        const evNameRaw = String(ne.name || 'Major Economic Release');
+        const evName = _abEscHtml(evNameRaw);
         const hrsTxt = ne.hours_away != null ? ` in ${Number(ne.hours_away).toFixed(0)}h` : '';
         items.push({
             rank: 2,
@@ -108,7 +135,7 @@ function renderActionBrief(state, analytics) {
             desc: 'Major news window ahead — trailing stops tighten automatically by 50% to protect gains.',
             btnLabel: 'Inspect macro',
             action: 'chat',
-            arg: '',
+            arg: `Explain the upcoming ${evNameRaw}${hrsTxt} and how the current volatility regime affects my holdings.`,
         });
     }
 
@@ -156,16 +183,21 @@ function renderActionBrief(state, analytics) {
         });
     }
     if (riskSyms.length > 0) {
-        const top = riskSyms.sort((a, b) => b.score - a.score)[0];
+        const sortedRisk = riskSyms.sort((a, b) => b.score - a.score);
+        const top = sortedRisk[0];
         const safeSym = _abEscHtml(top.sym);
+        const allSymsEsc = sortedRisk.map((x) => _abEscHtml(x.sym)).join(', ');
+        const filingDesc = sortedRisk.length === 1
+            ? `${safeSym} shows dilution or financing filing risk. Review filings before sizing up.`
+            : `${allSymsEsc} — ${sortedRisk.length} stock(s) show dilution or financing filing risk. Review filings before sizing up.`;
         items.push({
             rank: 3,
             severity: 'severity-warn',
             title: `Filing Risk Notice (${safeSym})`,
-            desc: `${riskSyms.length} stock(s) show dilution or financing filing risk. Review filings before sizing up.`,
+            desc: filingDesc,
             btnLabel: `Review ${safeSym}`,
-            action: heldSet.has(top.sym) ? 'plan' : 'details',
-            arg: safeSym,
+            action: 'details',
+            arg: top.sym,
         });
     }
 
@@ -181,7 +213,7 @@ function renderActionBrief(state, analytics) {
                 rank: 3.5,
                 severity: 'severity-warn',
                 title: `Sector outflow warning (${safeSec})`,
-                desc: `${safeSec} (${_abEscHtml(topW.etf || '')}) is ${_fmtSignedPct(topW.rs_5d_pct, 1)} vs SPY (5D, strength ${Number(topW.strength_score || 0)}) — affects held ${safeSyms}.`,
+                desc: `5D short-term outflow: ${safeSec} (${_abEscHtml(topW.etf || '')}) is ${_fmtSignedPct(topW.rs_5d_pct, 1)} vs SPY (5D, strength ${Number(topW.strength_score || 0)}) — affects held ${safeSyms}.`,
                 btnLabel: 'View rotation',
                 action: 'rotation',
                 arg: String(topW.sector || ''),
