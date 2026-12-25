@@ -6437,3 +6437,31 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     color: var(--text-secondary);
     margin-top: 2px;
 }
+
+/* Pro (14) Dealer (GEX) vertical stack & non-sticky Signal so GEX tags are never clipped */
+.gex-cell-stack {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+
+.gex-tag-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+}
+
+.gex-tag-row .vol-surface-tag {
+    margin-left: 0;
+}
+
+#main-data-table-container:not(.view-simple) #data-table th.score-col,
+#main-data-table-container:not(.view-simple) #data-table td.score-col {
+    position: static;
+    right: auto;
+    border-left: none;
+    box-shadow: none;
+    padding: 6px 8px;
+}

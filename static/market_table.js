@@ -926,7 +926,10 @@ function renderTable(tickers, state) {
                         : ((Math.abs(displayGex) > 0 && Math.abs(displayGex) < 0.001)
                             ? displayGex.toFixed(4)
                             : displayGex.toFixed(3));
-                    return `<span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span>${vsTagHtml}${gexUnitHtml}`;
+                    const tagsHtml = `${vsTagHtml}${gexUnitHtml}`;
+                    return tagsHtml
+                        ? `<div class="gex-cell-stack"><span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span><span class="gex-tag-row">${tagsHtml}</span></div>`
+                        : `<span class="dealer-badge ${dpClass}"${vsTitleAttr}>${gexText}${chevron}</span>`;
                 })()}</td>
                 <td class="score-col">
                     <span class="signal-plain-pill ${plainSig.cls}" title="Composite Signal Score: ${scoreStr} (scale -6 to +6)">${plainSig.text}${hasScore ? ` <span class="signal-score">${scoreStr}</span>` : ''}</span>${noteHtml}

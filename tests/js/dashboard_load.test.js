@@ -4672,6 +4672,27 @@ async function main() {
         assert(html.includes('Exhaustion (Heuristic)'), 'expected Exhaustion (Heuristic) label');
     });
 
+    // Pro (14) Dealer (GEX) stack & non-sticky Signal column regression check
+    (() => {
+        const fsMod = require('fs');
+        const pathMod = require('path');
+        const stylesCss = fsMod.readFileSync(pathMod.join(__dirname, '..', '..', 'static', 'styles.css'), 'utf8');
+        window.eval(`_lastQuantAnalytics = Object.assign({}, _lastQuantAnalytics || {}, {
+            colab_vol_surface: { tickers: { GEXSTACK: { net_gex_multi_expiry: 10.02, vanna_exposure: 0.5, stale: false, dealer_flow_regime: 'POSITIVE_GAMMA' } } }
+        });`);
+        window.renderTable(
+            [{ ticker: 'GEXSTACK', price: 100, session_change_pct: 1.0, net_gex_total: 0, score: 0 }],
+            { watchlist: ['GEXSTACK'], local_storage_state: { mutable_state: { portfolio_snapshot: [], watched_tickers: ['GEXSTACK'] } } }
+        );
+        const stackEl = window.document.querySelector('#table-body tr[data-ticker="GEXSTACK"] .gex-cell-stack');
+        const tagRowEl = stackEl ? stackEl.querySelector('.gex-tag-row') : null;
+        check('Pro (14) Dealer (GEX): stacks badge above V+/Colab $M tags and unsticks Signal column', () => {
+            assert(stackEl && tagRowEl, 'expected .gex-cell-stack with .gex-tag-row for Colab GEX + Vanna');
+            assert(tagRowEl.textContent.includes('V+') && tagRowEl.textContent.includes('Colab $M'), `unexpected tag row: ${tagRowEl.textContent}`);
+            assert(stylesCss.includes('#main-data-table-container:not(.view-simple) #data-table td.score-col'), 'Pro mode non-sticky Signal rule missing');
+        });
+    })();
+
     window.close();
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.startsWith('FAIL')).length;
