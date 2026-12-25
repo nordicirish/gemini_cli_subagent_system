@@ -1821,7 +1821,9 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertEqual(st_nj["overlapping_same_ticker_count"], 0)
         self.assertEqual(st_nj["overlapping_cross_ticker_count"], 0)
         self.assertEqual(st_nj["effective_independent_count"], 3)
-        self.assertEqual(st_nj["ci_method"], "cluster_kish_wilson_t_95")
+        self.assertEqual(st_nj["ci_method"], "cluster_weighted_hoeffding_95")
+        self.assertEqual(st_nj["ci_assumption"], "conditional_on_independence_between_disjoint_clusters")
+        self.assertIn("autocorrelation", st_nj["ci_limitation"])
         self.assertIsNotNone(st_nj["hit_rate_ci95_pct"])
         self.assertIsNone(st_nj["hit_rate_ci95_unavailable_reason"])
         self.assertTrue(st_nj["hit_rate_ci95_spans_50"])
@@ -1899,6 +1901,138 @@ class TestBacktesterAndSecEdgar(unittest.TestCase):
         self.assertGreater(st_2w["hit_rate_ci95_pct"][1], 90.0)
         self.assertTrue(st_2w["hit_rate_ci95_spans_50"])
         self.assertTrue(st_2w["small_sample_warning"])
+
+    def test_cluster_weighted_hoeffding_ci_formula_concentration_boundaries_and_subgroups(self):
+        """Verify hand-calculated cluster-weighted Hoeffding 95% intervals, concentration widening,
+        0%/100% boundary clipping, order invariance, unavailable reasons, subgroup consistency,
+        and complete removal of the prior Kish/Student-t Wilson construction."""
+        import math
+        import decision_backtester as db
+
+        # 1. Confirm previous unsupported Student-t/Wilson construction is completely removed
+        self.assertFalse(hasattr(db, "_cluster_wilson_ci95_pct"))
+        self.assertFalse(hasattr(db, "_t_crit_975"))
+        self.assertFalse(hasattr(db, "_WILSON_Z_95"))
+        self.assertIn("hoeffding", db._EVALUATION_METHODOLOGY["uncertainty_methodology"])
+        self.assertIn("autocorrelation", db._EVALUATION_METHODOLOGY["uncertainty_limitation"])
+
+        # 2. Hand-calculated equal-cluster Hoeffding examples (alpha = 0.05)
+        #    10 equal clusters of size 2 (n=20, sum w_g^2 = 0.10), p_hat = 0.80:
+        #    eps = sqrt((ln(40) / 2) * 0.10) = 0.4294694... -> [37.1%, 100.0%]
+        eps_10 = math.sqrt((math.log(40.0) / 2.0) * 0.10)
+        eq_10_clusters = [(2, 1.0)] * 8 + [(2, 0.0)] * 2
+        self.assertEqual(
+            db._cluster_weighted_hoeffding_ci95_pct(eq_10_clusters),
+            [round((0.80 - eps_10) * 100.0, 1), 100.0],
+        )
+        self.assertEqual(db._cluster_weighted_hoeffding_ci95_pct(eq_10_clusters), [37.1, 100.0])
+
+        #    25 equal clusters of size 1 (n=25, sum w_g^2 = 0.04), p_hat = 0.80:
+        #    eps = sqrt((ln(40) / 2) * 0.04) = 0.2716203... -> [52.8%, 100.0%]
+        eq_25_clusters = [(1, 1.0)] * 20 + [(1, 0.0)] * 5
+        self.assertEqual(db._cluster_weighted_hoeffding_ci95_pct(eq_25_clusters), [52.8, 100.0])
+
+        # 3. 0% and 100% boundary hit rates (10 equal clusters, sum w_g^2 = 0.10, eps = 0.4294694...)
+        self.assertEqual(db._cluster_weighted_hoeffding_ci95_pct([(1, 0.0)] * 10), [0.0, 42.9])
+        self.assertEqual(db._cluster_weighted_hoeffding_ci95_pct([(1, 1.0)] * 10), [57.1, 100.0])
+
+        # 4. Unequal clusters & concentration widening (same n=40, same G=20, same p_hat=0.50):
+        #    Equal: m = [2]*20 -> sum w_g^2 = 0.05 -> eps = 0.30368 -> [19.6%, 80.4%] (width 60.8pp)
+        #    Concentrated: m = [6, 6] + [2]*10 + [1]*8 -> sum w_g^2 = 120/1600 = 0.075 -> eps = 0.37193 -> [12.8%, 87.2%] (width 74.4pp)
+        equal_40 = [(2, 0.5)] * 20
+        conc_40 = [(6, 0.5), (6, 0.5)] + [(2, 0.5)] * 10 + [(1, 0.5)] * 8
+        ci_eq = db._cluster_weighted_hoeffding_ci95_pct(equal_40)
+        ci_conc = db._cluster_weighted_hoeffding_ci95_pct(conc_40)
+        self.assertEqual(ci_eq, [19.6, 80.4])
+        self.assertEqual(ci_conc, [12.8, 87.2])
+        self.assertGreater(ci_conc[1] - ci_conc[0], ci_eq[1] - ci_eq[0])
+        self.assertLess(ci_conc[0], ci_eq[0])
+        self.assertGreater(ci_conc[1], ci_eq[1])
+
+        # 5. Unavailable / invalid inputs fail closed to None
+        self.assertIsNone(db._cluster_weighted_hoeffding_ci95_pct([]))
+        self.assertIsNone(db._cluster_weighted_hoeffding_ci95_pct([(10, 0.8)]))
+        self.assertIsNone(db._cluster_weighted_hoeffding_ci95_pct([(0, 0.5), (5, 0.5)]))
+        self.assertIsNone(db._cluster_weighted_hoeffding_ci95_pct([(5, 1.2), (5, 0.5)]))
+        self.assertIsNone(db._cluster_weighted_hoeffding_ci95_pct([(5, 0.5), (5, 0.5)], alpha=0.0))
+
+        # 6. End-to-end _effective_independent_stats with 20 disjoint clusters (equal vs concentrated) & reversed order
+        def _make_entries(sizes_and_hits):
+            # Disjoint 5-day windows spaced cleanly by calendar weeks
+            entries = []
+            start_day = pd.Timestamp("2025-01-06")
+            for c_idx, (m_g, hits_g) in enumerate(sizes_and_hits):
+                s = (start_day + pd.Timedelta(days=14 * c_idx)).strftime("%Y-%m-%d")
+                e = (start_day + pd.Timedelta(days=14 * c_idx + 6)).strftime("%Y-%m-%d")
+                for k in range(m_g):
+                    entries.append({
+                        "ticker": f"T{c_idx}_{k}",
+                        "date": s,
+                        "benchmark_start_date": s,
+                        "benchmark_end_date": e,
+                        "hit": k < hits_g,
+                    })
+            return entries
+
+        eq_entries = _make_entries([(2, 1)] * 20)
+        conc_entries = _make_entries([(6, 3), (6, 3)] + [(2, 1)] * 10 + [(1, 1)] * 4 + [(1, 0)] * 4)
+        st_eq = db._effective_independent_stats(eq_entries)
+        st_conc = db._effective_independent_stats(conc_entries)
+        st_conc_rev = db._effective_independent_stats(list(reversed(conc_entries)))
+        self.assertEqual(st_eq["ci_method"], "cluster_weighted_hoeffding_95")
+        self.assertEqual(st_eq["hit_rate_ci95_pct"], [19.6, 80.4])
+        self.assertEqual(st_conc["hit_rate_ci95_pct"], [12.8, 87.2])
+        self.assertEqual(st_conc["effective_independent_count"], round(1600.0 / 120.0, 2))
+        self.assertEqual(st_conc, st_conc_rev)
+
+        # 7. Subgroup consistency (by_action, by_regime, agreement_score_outcome_stratification.buckets)
+        #    10 disjoint weekly windows across 80 business days: BUY appears in all 10 clusters (8/10 hit -> [37.1, 100.0]),
+        #    TRIM appears only in cluster 0 (1 cluster -> CI unavailable).
+        idx_long = pd.bdate_range("2025-01-02", periods=90, tz="America/New_York")
+        up_long = pd.DataFrame({"Close": [10.0 + i * 0.2 for i in range(90)]}, index=idx_long)
+        dn_long = pd.DataFrame({"Close": [50.0 - i * 0.2 for i in range(90)]}, index=idx_long)
+        spy_long = pd.DataFrame({"Close": [100.0] * 90}, index=idx_long)
+        sub_log = []
+        for w in range(10):
+            d_str = idx_long[w * 8].strftime("%Y-%m-%d")
+            sym = f"WIN{w}" if w < 8 else f"LOS{w}"
+            sub_log.append({
+                "session_id": f"sg-{w}",
+                "ticker": sym,
+                "action": "BUY",
+                "date": d_str,
+                "votes": {"agreement_score_sa": 0.85, "regime": "BULL_QUIET"},
+            })
+        sub_log.append({
+            "session_id": "sg-trim-only-1-cluster",
+            "ticker": "LOS8",
+            "action": "TRIM",
+            "date": idx_long[0].strftime("%Y-%m-%d"),
+            "votes": {"agreement_score_sa": 0.65, "regime": "BEAR_QUIET"},
+        })
+
+        def _long_prov(sym):
+            if sym == "SPY":
+                return spy_long
+            return up_long if sym.startswith("WIN") else dn_long
+
+        bt_sg = backtest_decision_log(sub_log, history_provider=_long_prov, max_entries=25)
+        buy_sub = bt_sg["by_action"]["BUY"]
+        self.assertEqual(buy_sub["count"], 10)
+        self.assertEqual(buy_sub["hit_rate_pct"], 80.0)
+        self.assertEqual(buy_sub["ci_method"], "cluster_weighted_hoeffding_95")
+        self.assertEqual(buy_sub["hit_rate_ci95_pct"], [37.1, 100.0])
+
+        trim_sub = bt_sg["by_action"]["TRIM"]
+        self.assertEqual(trim_sub["count"], 1)
+        self.assertEqual(trim_sub["ci_method"], "unavailable")
+        self.assertIsNone(trim_sub["hit_rate_ci95_pct"])
+        self.assertEqual(trim_sub["hit_rate_ci95_unavailable_reason"], "fewer_than_2_non_overlapping_market_window_clusters")
+
+        self.assertEqual(bt_sg["by_regime"]["BULL_QUIET"]["hit_rate_ci95_pct"], [37.1, 100.0])
+        self.assertIsNone(bt_sg["by_regime"]["BEAR_QUIET"]["hit_rate_ci95_pct"])
+        self.assertEqual(bt_sg["agreement_score_outcome_stratification"]["buckets"][">=0.80"]["hit_rate_ci95_pct"], [37.1, 100.0])
+        self.assertIsNone(bt_sg["agreement_score_outcome_stratification"]["buckets"]["0.60-0.79"]["hit_rate_ci95_pct"])
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ import math
 import re
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 BENCHMARK_TICKER = "SPY"
@@ -56,7 +56,8 @@ _EVALUATION_METHODOLOGY: Dict[str, Any] = {
     "directional_excursion_policy": "defensive_actions_invert_mfe_mae_so_upside_is_adverse",
     "recommendation_scoring_scope": "all_valid_non_alert_council_recommendations_regardless_of_sa",
     "agreement_score_interpretation": "consensus_strength_not_probability_of_success",
-    "uncertainty_methodology": "disjoint_market_window_cluster_kish_effective_n_t_wilson_95_requires_ge_2_clusters",
+    "uncertainty_methodology": "cluster_weighted_hoeffding_95_conditional_on_disjoint_cluster_independence",
+    "uncertainty_limitation": "non_overlapping_windows_do_not_prove_independence_macro_autocorrelation_may_persist",
 }
 MARKET_EVIDENCE_SCHEMA_VERSION = "1.0"
 MAX_MARKET_EVIDENCE_BYTES = 4096
@@ -89,7 +90,7 @@ _FORBIDDEN_EVIDENCE_KEYS = frozenset({
 })
 _PRICE_BASIS_MISMATCH_UPPER_RATIO = 1.45
 _PRICE_BASIS_MISMATCH_LOWER_RATIO = 0.68
-_WILSON_Z_95 = 1.959963984540054
+_HOEFFDING_ALPHA_95 = 0.05
 POSITIVE_ACTIONS = {"BUY", "ADD", "EXECUTE", "HOLD", "ACCUMULATE"}
 DEFENSIVE_ACTIONS = {"TRIM", "SELL", "EXIT", "REDUCE", "LIQUIDATE", "REJECT", "AVOID"}
 _OPENING_ORDER_ACTIONS = {"BUY", "ADD", "EXECUTE", "ACCUMULATE"}
@@ -1193,58 +1194,52 @@ def _is_price_basis_mismatch(df: Any, anchor_pos: int, normalized_entry_price: f
     )
 
 
-_T_CRIT_975_TABLE: Dict[int, float] = {
-    1: 12.706205, 2: 4.302653, 3: 3.182446, 4: 2.776445, 5: 2.570582,
-    6: 2.446912, 7: 2.364624, 8: 2.306004, 9: 2.262157, 10: 2.228139,
-    11: 2.200985, 12: 2.178813, 13: 2.160369, 14: 2.144787, 15: 2.131450,
-    16: 2.119905, 17: 2.109816, 18: 2.100922, 19: 2.093024, 20: 2.085963,
-    21: 2.079614, 22: 2.073873, 23: 2.068658, 24: 2.063899, 25: 2.059539,
-    26: 2.055529, 27: 2.051831, 28: 2.048407, 29: 2.045230, 30: 2.042272,
-}
-
-
-def _t_crit_975(df: int) -> Optional[float]:
-    """Two-sided 95% Student-t critical value t_{0.975, df} (exact table <=30, Cornish-Fisher >30)."""
-    if df < 1:
-        return None
-    if df in _T_CRIT_975_TABLE:
-        return _T_CRIT_975_TABLE[df]
-    z = _WILSON_Z_95
-    z3 = z ** 3
-    z5 = z3 * z * z
-    z7 = z5 * z * z
-    return (
-        z
-        + (z3 + z) / (4.0 * df)
-        + (5.0 * z5 + 16.0 * z3 + 3.0 * z) / (96.0 * (df ** 2))
-        + (3.0 * z7 + 19.0 * z5 + 17.0 * z3 - 15.0 * z) / (384.0 * (df ** 3))
-    )
-
-
-def _cluster_wilson_ci95_pct(
-    p_hat: float,
-    effective_n: float,
-    cluster_count: int,
+def _cluster_weighted_hoeffding_ci95_pct(
+    clusters: Sequence[Tuple[int, float]],
+    alpha: float = _HOEFFDING_ALPHA_95,
 ) -> Optional[List[float]]:
-    """Dependence-aware 95% Wilson score interval using conservative Kish cluster effective N and t_{0.975, G-1}.
+    """Distribution-free, cluster-weighted two-sided Hoeffding confidence interval in percentage points.
 
-    Requires at least 2 strictly non-overlapping market-window clusters (df = G - 1 >= 1).
-    Under arbitrary within-cluster correlation (including rho = 1 across tickers sharing an
-    overlapping 5-session market window), Var(p_hat) <= p(1-p) / n_eff_Kish where
-    n_eff_Kish = n^2 / sum(m_g^2) <= G. Using t_{0.975, G-1} reflects finite cluster degrees of
-    freedom without collapsing at boundary hit rates (0% or 100%).
+    Conditional on independence between strictly disjoint market-window clusters g = 1..G:
+      - m_g: number of recommendations in cluster g
+      - p_g: observed hit proportion in cluster g (in [0, 1])
+      - n = sum(m_g), w_g = m_g / n, p_hat = sum(w_g * p_g)
+      - epsilon = sqrt((ln(2 / alpha) / 2) * sum(w_g^2))
+      - interval = [max(0, p_hat - epsilon), min(1, p_hat + epsilon)]
+
+    Requires at least 2 valid disjoint clusters (G >= 2). Non-overlapping calendar windows do not
+    prove statistical independence; persistent market-wide or macroeconomic autocorrelation may
+    remain across disjoint clusters.
     """
-    if cluster_count < 2 or effective_n <= 0.0 or not math.isfinite(p_hat) or not math.isfinite(effective_n):
+    if len(clusters) < 2 or not (math.isfinite(alpha) and 0.0 < alpha < 1.0):
         return None
-    t_crit = _t_crit_975(cluster_count - 1)
-    if t_crit is None:
+    total_n = 0
+    for m_g, p_g in clusters:
+        if (
+            isinstance(m_g, bool)
+            or not isinstance(m_g, int)
+            or m_g <= 0
+            or isinstance(p_g, bool)
+            or not isinstance(p_g, (int, float))
+            or not math.isfinite(float(p_g))
+            or not (0.0 <= float(p_g) <= 1.0)
+        ):
+            return None
+        total_n += m_g
+    if total_n <= 0:
         return None
-    p = max(0.0, min(1.0, float(p_hat)))
-    t2 = t_crit * t_crit
-    denom = 1.0 + (t2 / effective_n)
-    center = (p + t2 / (2.0 * effective_n)) / denom
-    half = (t_crit * math.sqrt((p * (1.0 - p) + t2 / (4.0 * effective_n)) / effective_n)) / denom
-    return [round(max(0.0, (center - half) * 100.0), 1), round(min(100.0, (center + half) * 100.0), 1)]
+
+    p_hat = 0.0
+    sum_w_sq = 0.0
+    for m_g, p_g in clusters:
+        w_g = float(m_g) / float(total_n)
+        p_hat += w_g * float(p_g)
+        sum_w_sq += w_g * w_g
+
+    eps = math.sqrt((math.log(2.0 / alpha) / 2.0) * sum_w_sq)
+    lo = max(0.0, p_hat - eps) * 100.0
+    hi = min(1.0, p_hat + eps) * 100.0
+    return [round(lo, 1), round(hi, 1)]
 
 
 def _percentile(sorted_vals: List[float], q: float) -> Optional[float]:
@@ -1275,42 +1270,51 @@ def _max_non_overlapping_interval_count(intervals: List[Tuple[str, str]]) -> int
     return count
 
 
-def _disjoint_market_window_cluster_sizes(intervals: List[Tuple[str, str]]) -> List[int]:
-    """Partition closed `[start_date, end_date]` windows into strictly non-overlapping connected components.
+def _disjoint_market_window_clusters(
+    items: List[Tuple[str, str, int]],
+) -> List[Tuple[int, float]]:
+    """Partition `(start_date, end_date, hit_int)` records into disjoint market-window clusters.
 
     Two observations fall in the same cluster if their 5-session market evaluation windows intersect
     (directly or transitively), regardless of ticker. Sorting by `(start_date, end_date)` yields a
-    canonical, order-independent partition with zero shared market sessions between distinct clusters.
+    canonical, order-independent partition of `(m_g, p_g)` pairs with zero shared calendar sessions
+    between distinct clusters.
     """
-    if not intervals:
+    if not items:
         return []
-    ordered = sorted(intervals, key=lambda w: (w[0], w[1]))
-    sizes: List[int] = []
+    ordered = sorted(items, key=lambda x: (x[0], x[1]))
+    clusters: List[Tuple[int, float]] = []
     cur_end = ordered[0][1]
     cur_size = 1
-    for s_date, e_date in ordered[1:]:
+    cur_hits = ordered[0][2]
+    for s_date, e_date, hit_int in ordered[1:]:
         if s_date <= cur_end:
             cur_size += 1
+            cur_hits += hit_int
             if e_date > cur_end:
                 cur_end = e_date
         else:
-            sizes.append(cur_size)
+            clusters.append((cur_size, float(cur_hits) / float(cur_size)))
             cur_end = e_date
             cur_size = 1
-    sizes.append(cur_size)
-    return sizes
+            cur_hits = hit_int
+    clusters.append((cur_size, float(cur_hits) / float(cur_size)))
+    return clusters
 
 
 def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Quantify cross-ticker and same-ticker market-window overlap and dependence-aware uncertainty.
+    """Quantify cross-ticker and same-ticker market-window overlap and cluster-weighted Hoeffding uncertainty.
 
     - Partitions all evaluated recommendations across all tickers into strictly non-overlapping
-      market-window clusters (`overlapping_window_clusters = G`).
-    - Computes the conservative Kish unequal-cluster effective sample size
-      `effective_independent_count = n^2 / sum(m_g^2) <= G`, assuming up to 100% correlation
-      within overlapping market windows and independence only across disjoint clusters.
-    - Reports a cluster-adjusted Student-t Wilson 95% CI only when `G >= 2` (df = G - 1 >= 1);
-      otherwise marks `hit_rate_ci95_pct` as `None` with an explicit unavailability reason.
+      market-window clusters (`overlapping_window_clusters = G`) with actual `(m_g, p_g)`.
+    - Reports Kish unequal-cluster effective sample size `n^2 / sum(m_g^2) <= G` as an overlap
+      concentration metric (not substituted directly into a Wilson formula).
+    - Reports a distribution-free, cluster-weighted 95% Hoeffding interval centred on the
+      recommendation-weighted hit rate `p_hat = sum(w_g * p_g)` when `G >= 2`, conditional on
+      independence between disjoint clusters. Non-overlapping calendar windows do not prove
+      independence; persistent market-wide or macroeconomic autocorrelation may remain across
+      disjoint windows.
+    - When `G < 2`, marks `hit_rate_ci95_pct` as `None` with an explicit unavailability reason.
     - Strictly deterministic and independent of input row order.
     """
     n = len(evaluated)
@@ -1326,6 +1330,8 @@ def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, A
             "overlapping_cross_ticker_count": 0,
             "effective_independent_count": 0,
             "ci_method": "unavailable",
+            "ci_assumption": "conditional_on_independence_between_disjoint_clusters",
+            "ci_limitation": "non_overlapping_windows_do_not_prove_independence_macro_autocorrelation_may_persist",
             "hit_rate_ci95_pct": None,
             "hit_rate_ci95_spans_50": None,
             "hit_rate_ci95_unavailable_reason": "no_evaluated_observations",
@@ -1333,10 +1339,10 @@ def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, A
         }
 
     all_intervals: List[Tuple[str, str]] = []
+    cluster_items: List[Tuple[str, str, int]] = []
     by_ticker: Dict[str, List[Tuple[str, str]]] = {}
     distinct_decision_dates: set = set()
     distinct_session_dates: set = set()
-    hits = 0
 
     for e in evaluated:
         tk = str(e.get("ticker") or "").strip().upper()
@@ -1350,13 +1356,14 @@ def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, A
         if s_date:
             distinct_session_dates.add(s_date)
         interval = (s_date, e_date)
+        hit_int = 1 if e.get("hit") else 0
         all_intervals.append(interval)
+        cluster_items.append((s_date, e_date, hit_int))
         by_ticker.setdefault(tk, []).append(interval)
-        if e.get("hit"):
-            hits += 1
 
-    cluster_sizes = _disjoint_market_window_cluster_sizes(all_intervals)
-    cluster_count = len(cluster_sizes)
+    clusters = _disjoint_market_window_clusters(cluster_items)
+    cluster_sizes = [m_g for m_g, _ in clusters]
+    cluster_count = len(clusters)
     max_non_overlap = _max_non_overlapping_interval_count(all_intervals)
     same_ticker_non_overlap = sum(_max_non_overlapping_interval_count(ws) for ws in by_ticker.values())
 
@@ -1366,10 +1373,10 @@ def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, A
     effective_n_out: Any = int(round(eff_rounded)) if abs(eff_rounded - round(eff_rounded)) < 1e-9 else eff_rounded
 
     if cluster_count >= 2:
-        ci95 = _cluster_wilson_ci95_pct(hits / n, kish_effective_n, cluster_count)
+        ci95 = _cluster_weighted_hoeffding_ci95_pct(clusters, alpha=_HOEFFDING_ALPHA_95)
         spans_50: Optional[bool] = bool(ci95[0] <= 50.0 <= ci95[1]) if ci95 is not None else None
-        ci_method = "cluster_kish_wilson_t_95" if ci95 is not None else "unavailable"
-        unavailable_reason: Optional[str] = None if ci95 is not None else "unable_to_compute_cluster_ci"
+        ci_method = "cluster_weighted_hoeffding_95" if ci95 is not None else "unavailable"
+        unavailable_reason: Optional[str] = None if ci95 is not None else "unable_to_compute_cluster_hoeffding_ci"
     else:
         ci95 = None
         spans_50 = None
@@ -1387,6 +1394,8 @@ def _effective_independent_stats(evaluated: List[Dict[str, Any]]) -> Dict[str, A
         "overlapping_cross_ticker_count": max(0, same_ticker_non_overlap - cluster_count),
         "effective_independent_count": effective_n_out,
         "ci_method": ci_method,
+        "ci_assumption": "conditional_on_independence_between_disjoint_clusters",
+        "ci_limitation": "non_overlapping_windows_do_not_prove_independence_macro_autocorrelation_may_persist",
         "hit_rate_ci95_pct": ci95,
         "hit_rate_ci95_spans_50": spans_50,
         "hit_rate_ci95_unavailable_reason": unavailable_reason,
@@ -2010,6 +2019,7 @@ def backtest_decision_log(
         return {
             "effective_independent_count": st["effective_independent_count"],
             "overlapping_window_clusters": st["overlapping_window_clusters"],
+            "ci_method": st["ci_method"],
             "hit_rate_ci95_pct": st["hit_rate_ci95_pct"],
             "hit_rate_ci95_spans_50": st["hit_rate_ci95_spans_50"],
             "hit_rate_ci95_unavailable_reason": st["hit_rate_ci95_unavailable_reason"],
