@@ -20,8 +20,95 @@ class TestDashboardScripts(unittest.TestCase):
     def test_script_order_in_index(self):
         with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
             html = f.read()
-        order = re.findall(r'<script src="(portfolio|research_digest|app|sector_rotation|modern_ui)\.js\?v=', html)
-        self.assertEqual(order, ["portfolio", "research_digest", "app", "sector_rotation", "modern_ui"])
+        order = re.findall(
+            r'<script src="(portfolio|alerts_monitor|positions_analytics|execution_ticket|stock_inspector|research_digest|app|sector_rotation|modern_ui)\.js\?v=',
+            html,
+        )
+        self.assertEqual(
+            order,
+            [
+                "portfolio",
+                "alerts_monitor",
+                "positions_analytics",
+                "execution_ticket",
+                "stock_inspector",
+                "research_digest",
+                "app",
+                "sector_rotation",
+                "modern_ui",
+            ],
+        )
+
+    def _assert_module_extracted(self, filename, namespace, functions):
+        mod_path = os.path.join(ROOT, "static", filename)
+        app_path = os.path.join(ROOT, "static", "app.js")
+        self.assertTrue(os.path.isfile(mod_path), f"static/{filename} must exist")
+        with open(mod_path, encoding="utf-8") as f:
+            mod_src = f.read()
+        with open(app_path, encoding="utf-8") as f:
+            app_src = f.read()
+        for fn in functions:
+            self.assertIn(fn, mod_src, f"{fn} missing from static/{filename}")
+            self.assertNotIn(fn, app_src, f"{fn} should not remain in static/app.js")
+        self.assertIn(f"window.{namespace} = Object.freeze(", mod_src)
+
+    def test_alerts_monitor_module_extracted(self):
+        self._assert_module_extracted(
+            "alerts_monitor.js",
+            "AlertsMonitor",
+            (
+                "function renderNewsMonitorStatus(",
+                "function saveNewsMonitorConfig(",
+                "function runNewsMonitorNow(",
+                "function renderAlertRules(",
+                "function renderSentinelStatus(",
+                "function fetchAlertsAndSentinel(",
+                "function addManualAlertRule(",
+                "function ackAlertEvent(",
+                "function renderAlertTicker(",
+                "function saveSentinelConfig(",
+                "function runSentinelNow(",
+            ),
+        )
+
+    def test_positions_analytics_module_extracted(self):
+        self._assert_module_extracted(
+            "positions_analytics.js",
+            "PositionsAnalytics",
+            (
+                "function refreshCommandStripTotals(",
+                "function renderPortfolioCommandStrip(",
+                "function cyclePositionsSort(",
+                "function renderPositionsTable(",
+                "function renderQuantAnalyticsPanel(",
+            ),
+        )
+
+    def test_execution_ticket_module_extracted(self):
+        self._assert_module_extracted(
+            "execution_ticket.js",
+            "ExecutionTicket",
+            (
+                "function copyExecutionOrderText(",
+                "function armQuickTriggerFromPlan(",
+                "function closeExecutionPlanModal(",
+                "function openExecutionPlanModal(",
+            ),
+        )
+
+    def test_stock_inspector_module_extracted(self):
+        self._assert_module_extracted(
+            "stock_inspector.js",
+            "StockInspector",
+            (
+                "function _renderChartInspector(",
+                "function _rhythmInspectorHtml(",
+                "function _filingRiskInspectorHtml(",
+                "function _filingRiskDismissAction(",
+                "function openStockDetails(",
+                "function closeStockDetails(",
+            ),
+        )
 
     def test_research_digest_module_extracted(self):
         rd_path = os.path.join(ROOT, "static", "research_digest.js")

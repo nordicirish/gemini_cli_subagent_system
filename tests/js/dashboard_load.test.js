@@ -747,7 +747,18 @@ async function main() {
     };
     addScript(read(path.join(nodeModules, 'marked', 'marked.min.js')));
     addScript(read(path.join(nodeModules, 'dompurify', 'dist', 'purify.min.js')));
-    for (const file of ['portfolio.js', 'research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js']) addScript(read(path.join(staticDir, file)));
+    const dashboardScripts = [
+        'portfolio.js',
+        'alerts_monitor.js',
+        'positions_analytics.js',
+        'execution_ticket.js',
+        'stock_inspector.js',
+        'research_digest.js',
+        'app.js',
+        'sector_rotation.js',
+        'modern_ui.js',
+    ];
+    for (const file of dashboardScripts) addScript(read(path.join(staticDir, file)));
     window.dispatchEvent(new window.Event('load'));
     await new Promise((r) => setTimeout(r, 500));
 
@@ -756,7 +767,47 @@ async function main() {
         try { fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name} - ${e.message}`); }
     };
 
-    check('all five scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('all nine scripts load without errors', () => assert.deepStrictEqual(errors, []));
+    check('modular ownership: AlertsMonitor, PositionsAnalytics, ExecutionTicket & StockInspector expose frozen APIs without app.js duplication', () => {
+        const appSrc = read(path.join(staticDir, 'app.js'));
+        const specs = [
+            [
+                'AlertsMonitor',
+                ['getAlertRules', 'getSentinelState', 'getNewsMonitorState', 'renderNewsMonitorStatus', 'saveNewsMonitorConfig', 'runNewsMonitorNow', 'renderAlertRules', 'renderSentinelStatus', 'fetchAlertsAndSentinel', 'addManualAlertRule', 'deleteAlertRule', 'toggleAlertRule', 'ackAlertEvent', 'renderAlertTicker', 'saveSentinelConfig', 'toggleSentinelEnabled', 'runSentinelNow'],
+                ['renderAlertRules', 'renderSentinelStatus', 'renderNewsMonitorStatus', 'renderAlertTicker', 'fetchAlertsAndSentinel', 'ackAlertEvent'],
+                ['function renderAlertRules(', 'function renderSentinelStatus(', 'function renderNewsMonitorStatus(', 'function renderAlertTicker(', 'function fetchAlertsAndSentinel(', 'function ackAlertEvent('],
+            ],
+            [
+                'PositionsAnalytics',
+                ['getPositionsInput', 'getLastPositions', 'getSortState', 'refreshCommandStripTotals', 'renderPortfolioCommandStrip', 'renderPositionsTable', 'renderQuantAnalyticsPanel', 'cyclePositionsSort'],
+                ['refreshCommandStripTotals', 'renderPortfolioCommandStrip', 'renderPositionsTable', 'renderQuantAnalyticsPanel', 'cyclePositionsSort'],
+                ['function refreshCommandStripTotals(', 'function renderPortfolioCommandStrip(', 'function renderPositionsTable(', 'function renderQuantAnalyticsPanel(', 'function cyclePositionsSort('],
+            ],
+            [
+                'ExecutionTicket',
+                ['getActiveSymbol', 'openExecutionPlanModal', 'closeExecutionPlanModal', 'armQuickTriggerFromPlan', 'copyExecutionOrderText'],
+                ['openExecutionPlanModal', 'closeExecutionPlanModal', 'armQuickTriggerFromPlan', 'copyExecutionOrderText'],
+                ['function openExecutionPlanModal(', 'function closeExecutionPlanModal(', 'function armQuickTriggerFromPlan(', 'function copyExecutionOrderText('],
+            ],
+            [
+                'StockInspector',
+                ['getActiveSymbol', 'renderInspector', 'openStockDetails', 'closeStockDetails'],
+                ['openStockDetails', 'closeStockDetails'],
+                ['function _renderChartInspector(', 'function _filingRiskDismissAction(', 'function openStockDetails(', 'function closeStockDetails('],
+            ],
+        ];
+        for (const [ns, methods, aliases, forbiddenInApp] of specs) {
+            assert(window[ns] && Object.isFrozen(window[ns]), `frozen window.${ns} missing`);
+            for (const m of methods) assert.strictEqual(typeof window[ns][m], 'function', `${ns}.${m} missing`);
+            for (const a of aliases) assert.strictEqual(window[a], window[ns][a], `window.${a} must alias ${ns}.${a}`);
+            for (const sig of forbiddenInApp) assert(!appSrc.includes(sig), `app.js must not duplicate ${sig}`);
+        }
+        assert.strictEqual(window._renderChartInspector, window.StockInspector.renderInspector);
+        assert(Array.isArray(window.AlertsMonitor.getAlertRules()) && window.AlertsMonitor.getAlertRules().length >= 1,
+            'AlertsMonitor.getAlertRules() should reflect fetched alert rules');
+        assert(Array.isArray(window.PositionsAnalytics.getPositionsInput()) && window.PositionsAnalytics.getPositionsInput().length >= 1,
+            'PositionsAnalytics.getPositionsInput() should reflect rendered positions');
+    });
     check('one research digest module: window.ResearchDigest comes from research_digest.js, preserves aliases, and app.js holds no duplicate', () => {
         assert(window.ResearchDigest && Object.isFrozen(window.ResearchDigest), 'frozen window.ResearchDigest missing');
         for (const fn of [
@@ -3062,7 +3113,7 @@ async function main() {
 
     // ── UX Stage 4: type scale, motion, palette, chat co-pilot, accessible dialogs ──
     const s4Css = read(path.join(staticDir, 'styles.css')) + '\n' + read(path.join(staticDir, 'modern_ui.css'));
-    const s4Markup = ['index.html', 'research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].map((f) => read(path.join(staticDir, f))).join('\n');
+    const s4Markup = ['index.html', ...dashboardScripts].map((f) => read(path.join(staticDir, f))).join('\n');
     const tinyRem = [...(s4Css + s4Markup).matchAll(/font-size:\s*(0?\.\d+)rem/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 0.75);
     const tinyPx = [...(s4Css + s4Markup).matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => m[0]).filter((d) => parseFloat(d.split(':')[1]) < 12);
     check('Stage 4: 12px type floor, no "transition: all", global reduced-motion, single palette', () => {
@@ -3076,7 +3127,7 @@ async function main() {
         });
     });
     check('Stage 4: no native alert()/confirm() popups in dashboard scripts', () => {
-        ['research_digest.js', 'app.js', 'sector_rotation.js', 'modern_ui.js', 'portfolio.js'].forEach((f) => {
+        dashboardScripts.forEach((f) => {
             const src = read(path.join(staticDir, f));
             assert(!/(^|[^.\w])(alert|confirm)\(/m.test(src.replace(/window\.gem(Confirm|Notice)/g, '')), `${f} still calls alert()/confirm()`);
         });
@@ -3746,8 +3797,9 @@ async function main() {
         assert.strictEqual(getHdr(seen[2], 'X-GEM-Session'), null, 'cross-origin POST must not carry token');
     });
 
-    check('Delegated actions: app.js, research_digest.js and sector_rotation.js have zero inline onclick handlers and preserve data-* attributes', () => {
-        for (const f of ['app.js', 'research_digest.js', 'sector_rotation.js']) {
+    const nonChatDashboardScripts = dashboardScripts.filter((f) => f !== 'modern_ui.js' && f !== 'portfolio.js');
+    check('Delegated actions: dashboard feature modules have zero inline onclick handlers and preserve data-* attributes', () => {
+        for (const f of nonChatDashboardScripts) {
             const src = read(path.join(staticDir, f));
             assert(!/\bonclick\s*=\s*["']/i.test(src), `${f} must not emit inline onclick HTML attributes`);
         }
@@ -3762,7 +3814,7 @@ async function main() {
         const cssText = read(path.join(staticDir, 'styles.css'));
         assert(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i.test(cssText), 'styles.css must enforce [hidden] { display: none !important; }');
 
-        for (const f of ['app.js', 'research_digest.js', 'sector_rotation.js']) {
+        for (const f of nonChatDashboardScripts) {
             const src = read(path.join(staticDir, f));
             assert(!/\.classList\.toggle\([^,)]+,/.test(src), `${f} must not use 2-arg classList.toggle`);
         }
@@ -4181,9 +4233,7 @@ async function main() {
         const promptVal = await promptPromise;
 
         const modernCssText = read(path.join(staticDir, 'modern_ui.css'));
-        const appJsSrc = read(path.join(staticDir, 'app.js'));
-        const rdJsSrc = read(path.join(staticDir, 'research_digest.js'));
-        const rotJsSrc = read(path.join(staticDir, 'sector_rotation.js'));
+        const noNativePromptScripts = nonChatDashboardScripts.map((f) => [f, read(path.join(staticDir, f))]);
         check('Workflow Clarity (F-08/F-12/F-13/F-15/F-16): risk metrics, analytics retry, brief overflow, tablet scrim & accessible gemPrompt', () => {
             assert(riskPanelTxt.includes('Annualised vol 28.4%') && riskPanelTxt.includes('Avg correlation 0.62'), `missing vol/corr: ${riskPanelTxt}`);
             assert(riskPanelTxt.includes('NVDA and AVGO (correlation 0.74)') && riskPanelTxt.includes('AMD and AVGO (correlation 0.69)'), 'secondary correlated pairs missing');
@@ -4193,9 +4243,9 @@ async function main() {
             assert(briefExpandedText.includes('2 holdings stretched near peak') && briefExpandedText.includes('NVDA') && briefExpandedText.includes('AMD'), `multi-peak grouping missing: ${briefExpandedText}`);
             assert.strictEqual(errShownOnEmpty, true, 'gemPrompt must reject empty required input');
             assert.strictEqual(promptVal, 'Acquisition closed', `gemPrompt returned ${promptVal}`);
-            assert(!/\bwindow\.(prompt|alert)\(/.test(appJsSrc), 'app.js must not call native window.prompt or window.alert');
-            assert(!/\bwindow\.(prompt|alert)\(/.test(rdJsSrc), 'research_digest.js must not call native window.prompt or window.alert');
-            assert(!/\bwindow\.(prompt|alert)\(/.test(rotJsSrc), 'sector_rotation.js must not call native window.prompt or window.alert');
+            for (const [f, src] of noNativePromptScripts) {
+                assert(!/\bwindow\.(prompt|alert)\(/.test(src), `${f} must not call native window.prompt or window.alert`);
+            }
             assert(modernCssText.includes('@media (max-width: 1279px)') && modernCssText.includes('backdrop-filter'), 'tablet slide-over backdrop CSS missing');
         });
 
