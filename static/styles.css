@@ -6367,16 +6367,18 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     }
 }
 
-/* F-19: single-row header on 1280px+ desktops */
-@media (min-width: 1180px) {
+/* F-19: single-row header on wide desktops; allow .system-status to wrap safely before overlapping .brand */
+@media (min-width: 1320px) {
     .header-content {
         flex-wrap: nowrap;
-        gap: 8px;
+        gap: 8px 12px;
     }
-    .system-status {
-        flex-wrap: nowrap;
-        gap: 6px;
+    .status-item {
+        padding: 2px 6px;
     }
+}
+
+@media (min-width: 1180px) {
     .status-item {
         padding: 2px 6px;
     }
