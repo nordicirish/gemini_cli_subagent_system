@@ -60,8 +60,9 @@ function renderWatchlist(list) {
         const pxHtml = Number.isFinite(px) && px > 0
             ? `<span class="watch-tag-price">$${px.toFixed(2)}</span>`
             : '<span class="watch-tag-price text-muted">—</span>';
+        const dirGlyph = Number.isFinite(chg) ? (chg > 0 ? '▲ ' : (chg < 0 ? '▼ ' : '')) : '';
         const chgHtml = Number.isFinite(chg)
-            ? `<span class="watch-tag-chg ${chg >= 0 ? 'text-green' : 'text-red'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>`
+            ? `<span class="watch-tag-chg ${chg >= 0 ? 'text-green' : 'text-red'}">${dirGlyph}${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>`
             : '';
         html += `
             <div class="watch-tag">

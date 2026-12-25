@@ -2439,7 +2439,7 @@ const ModernChat = {
             const res = await fetch('/api/improvements');
             if (!res.ok) return;
             const data = await res.json();
-            this.renderImprovementProposals(data.proposals);
+            this.renderImprovementProposals(data.proposals, { collapseInTray: true });
         } catch (e) {
             console.warn('[Improvements] Failed to load pending proposals:', e);
         }
@@ -2510,14 +2510,39 @@ const ModernChat = {
         }
     },
 
-    renderImprovementProposals(proposals) {
+    renderImprovementProposals(proposals, opts = {}) {
         if (!Array.isArray(proposals) || proposals.length === 0) return;
         if (!this._renderedImprovementIds) this._renderedImprovementIds = new Set();
+        const fresh = proposals.filter(p => p && p.id && !this._renderedImprovementIds.has(p.id));
+        if (fresh.length === 0) return;
+        if (opts && opts.collapseInTray) {
+            let tray = this.messages.querySelector('#chat-pending-proposals-tray');
+            if (!tray) {
+                tray = document.createElement('details');
+                tray.id = 'chat-pending-proposals-tray';
+                tray.className = 'chat-proposals-tray';
+                const summary = document.createElement('summary');
+                tray.appendChild(summary);
+                const body = document.createElement('div');
+                body.className = 'chat-proposals-tray-body';
+                tray.appendChild(body);
+                if (this.messages.firstChild) this.messages.insertBefore(tray, this.messages.firstChild);
+                else this.messages.appendChild(tray);
+            }
+            const body = tray.querySelector('.chat-proposals-tray-body');
+            fresh.forEach(p => {
+                this._renderedImprovementIds.add(p.id);
+                body.appendChild(this._buildImprovementCard(p));
+            });
+            const count = body.querySelectorAll('.improvement-card').length;
+            const summary = tray.querySelector('summary');
+            if (summary) summary.textContent = `⏳ ${count} pending rule / lesson proposal${count === 1 ? '' : 's'} — Click to review`;
+            return;
+        }
         const aiMessages = Array.from(this.messages.querySelectorAll('.modern-message.ai:not(.thinking-msg)'));
         const latestAi = aiMessages.length ? aiMessages[aiMessages.length - 1] : null;
         let anchor = latestAi ? latestAi.querySelector('.chat-top-brief') : null;
-        proposals.forEach(p => {
-            if (!p || !p.id || this._renderedImprovementIds.has(p.id)) return;
+        fresh.forEach(p => {
             this._renderedImprovementIds.add(p.id);
             const card = this._buildImprovementCard(p);
             if (anchor) {

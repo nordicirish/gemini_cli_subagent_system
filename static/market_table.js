@@ -336,6 +336,10 @@ function _initTableToolbarAndShortcuts() {
             if (e.key === '/') {
                 if (filterInput) {
                     e.preventDefault();
+                    const todayView = document.getElementById('view-today');
+                    if (todayView && todayView.hidden && typeof setWorkspaceView === 'function') {
+                        setWorkspaceView('today');
+                    }
                     filterInput.focus();
                     if (typeof filterInput.select === 'function') filterInput.select();
                 }
@@ -396,7 +400,7 @@ function _plainSignalFor(row) {
     const score = num(row && row.score);
     if (score === null) return { cls: 'signal-neutral', text: 'Pending' };
     const rsi = num(row && row.rsi);
-    if (rsi !== null && rsi >= 75) return { cls: 'signal-warn', text: '🔥 Overheated' };
+    if (rsi !== null && rsi >= 75) return { cls: 'signal-warn', text: `🔥 Overheated · RSI ${Math.round(rsi)}` };
     if (score >= 5) return { cls: 'signal-bull', text: '▲ Strong Setup' };
     if (score >= 2) return { cls: 'signal-bull-soft', text: '↗ Favorable' };
     if (score <= -5) return { cls: 'signal-bear', text: '▼ High Risk' };
@@ -945,7 +949,9 @@ function renderTable(tickers, state) {
     const matchesFilter = (row) => {
         if (_tableFilterMode === 'signals') {
             const scoreNum = Math.abs(Number(row && row.score) || 0);
-            if (scoreNum < 3) return false;
+            const rawRsi = row ? row.rsi : null;
+            const isOverheated = rawRsi !== null && rawRsi !== undefined && rawRsi !== '' && Number.isFinite(Number(rawRsi)) && Number(rawRsi) >= 75;
+            if (scoreNum < 3 && !isOverheated) return false;
         }
         if (_tableFilterQuery) {
             const hay = `${row.ticker || ''} ${row.note || ''} ${row.category || ''}`.toUpperCase();

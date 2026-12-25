@@ -235,7 +235,7 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                     <div class="exec-kv-row" style="margin-top:6px;">
                         <span>Peak Zone: <strong>${zoneTxt}</strong></span>
                         ${earlyLimitHtml}
-                        <span title="0–100 heuristic score: how close today's move is to running out of steam (not a probability)">Exhaustion: <strong>${peakInactive ? 'Inactive (closed)' : `${exScore}/100 (${_etEscHtml(exState)})`}</strong></span>
+                        <span title="0–100 heuristic score: how close today's move is to running out of steam (not a probability)">Exhaustion (Heuristic): <strong>${peakInactive ? 'Inactive (closed)' : `${exScore}/100 (${_etEscHtml(exState)})`}</strong> <span class="rule-ref-tag">Heuristic</span></span>
                     </div>
                     <div class="peak-meter-track"><div class="peak-meter-fill ${exCls}" style="width:${peakInactive ? 0 : Math.max(4, Math.min(100, exScore))}%"></div></div>
                     ${sigChips ? `<div class="peak-signal-chips">${sigChips}</div>` : ''}
@@ -326,8 +326,6 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
         bodyEl.innerHTML = `
             ${summaryHtml}
             ${directivesBanner}
-            ${peakHtml}
-            ${buybackHtml}
             <div class="exec-ticket-section">
                 <div class="quant-section-title">🛡️ Trailing stop protection${macroCal.shield_active ? ' <span class="rule-ref-tag" title="Macro shield: stop distance cut by 50% before a major economic release">stop tightened 50%</span>' : ''}</div>
                 <div class="exec-kv-row">
@@ -348,10 +346,12 @@ async function openExecutionPlanModal(ticker, _retryAttempt = 0) {
                 <div class="quant-section-title">⚡ Defensive trim orders</div>
                 ${sweepRows}
             </div>
+            ${peakHtml}
             <div class="exec-ticket-section">
                 <div class="quant-section-title">💶 Cash balance check</div>
                 <div class="quant-tranche-row">${_etEscHtml(_stripRuleIds(cash.proof || 'Cash proof unavailable'))}</div>
             </div>
+            ${buybackHtml}
         `;
         _loadBuybackCheck(sym || String(pos.ticker || ''));
         if (isClosed) nextRefreshMs = 60000;

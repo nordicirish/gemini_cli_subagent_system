@@ -174,20 +174,14 @@ function _newEditorPosition(ticker, edit, liveRate) {
     };
 }
 
-// "⚡ TICKER Plan" buttons on the Today strip, one per holding the server has analysed.
-// Deleted holdings are already filtered out of `positions`; unsynced new tickers (_new) are
-// skipped because their trade plan needs server analytics. Rebuilt only when the list changes,
-// so per-keystroke calls don't churn the DOM.
-function _renderCommandStripPlanButtons(positions) {
+// F-17: Duplicate "⚡ TICKER Plan" pills removed from the Command Strip (held rows in the Market
+// Table and Portfolio Health already provide Plan buttons). Keep the helper so callers stay safe.
+function _renderCommandStripPlanButtons(_positions) {
     const actionsEl = document.getElementById('cmd-strip-actions');
     if (!actionsEl) return;
-    const html = positions.filter((p) => p && !p._new).map((p) => {
-        const sym = _paEscHtml(p.ticker || '');
-        return `<button type="button" class="cmd-plan-btn" data-plan-ticker="${sym}" title="Open Execution &amp; Risk Ticket for ${sym}">⚡ ${sym} Plan</button>`;
-    }).join('');
-    if (actionsEl._planButtonsHtml === html) return;
-    actionsEl._planButtonsHtml = html;
-    actionsEl.innerHTML = html;
+    if (actionsEl._planButtonsHtml === '') return;
+    actionsEl._planButtonsHtml = '';
+    actionsEl.innerHTML = '';
 }
 
 // Updates the strip's EQUITY, P&L and CASH values and the Portfolio positions table. Cheap
@@ -1026,12 +1020,34 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         ? `<div class="quant-veto-item quant-error-banner">⚠️ Refresh failed (${_paEscHtml(_lastAnalyticsError)}) — showing last loaded snapshot. <button type="button" class="glow-btn outline mini" data-retry-analytics="true">↻ Retry</button></div>`
         : '';
 
+    // F-21: advisory side-by-side comparison of deterministic 5-state rule regime vs 4-state HMM.
+    const hmmData = data.colab_regime_hmm && typeof data.colab_regime_hmm === 'object' ? data.colab_regime_hmm : null;
+    const hmmValid = Boolean(hmmData && hmmData.loaded && Number(hmmData.sessions_used || 0) > 0);
+    const hmmStateLbl = hmmValid ? _paEscHtml(String(hmmData.current_state || 'UNKNOWN').replace(/_/g, ' ')) : 'Unavailable';
+    const hmmSubTxt = hmmValid
+        ? `${Number(hmmData.p_stress_or_crisis_5d_pct || 0).toFixed(0)}% 5d stress/crisis odds · Advisory — rules govern sizing`
+        : 'Run Regime HMM in Research · Advisory — rules govern sizing';
+    const regimeCompareHtml = `
+        <div id="quant-regime-comparison" class="quant-regime-comparison">
+            <div class="regime-compare-card">
+                <div class="regime-compare-head"><span>Rule Engine (5-State)</span><span class="quant-perm-tag allowed">Authoritative</span></div>
+                <div class="regime-compare-val">${volState}</div>
+                <div class="regime-compare-sub">Sets permissions &amp; sizing</div>
+            </div>
+            <div class="regime-compare-card">
+                <div class="regime-compare-head"><span>Colab HMM (4-State)</span><span class="rule-ref-tag">Advisory</span></div>
+                <div class="regime-compare-val">${hmmStateLbl}</div>
+                <div class="regime-compare-sub">${hmmSubTxt}</div>
+            </div>
+        </div>`;
+
     panel.innerHTML = `
         ${analyticsWarnBanner}
         <div class="quant-top-row">
             <div class="quant-section">
                 <div class="quant-section-title">Regime: <strong>${volState}</strong></div>
                 <div class="quant-perm-grid">${permTags}</div>
+                ${regimeCompareHtml}
                 ${macroRowHtml}
                 ${buyLimitHtml}
             </div>

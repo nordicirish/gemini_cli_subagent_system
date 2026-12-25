@@ -9,17 +9,17 @@
     --z-chart: 1100;
     --z-chat: 1200;
     --z-modal: 1300;
-    --bg-color: #070a0f;
-    --bg-secondary: #0e131b;
-    --panel-bg: #0e131b;
-    --panel-bg-solid: #0e131b;
-    --surface-inset: #151c28;
-    --surface-hover: #1b2434;
-    --panel-border: rgba(148, 163, 184, 0.12);
-    --panel-border-hover: rgba(148, 163, 184, 0.24);
+    --bg-color: #06090e;
+    --bg-secondary: #111824;
+    --panel-bg: #111824;
+    --panel-bg-solid: #111824;
+    --surface-inset: #192233;
+    --surface-hover: #212d42;
+    --panel-border: rgba(148, 163, 184, 0.24);
+    --panel-border-hover: rgba(148, 163, 184, 0.42);
     --text-main: #f1f5f9;
     --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
+    --text-muted: #a6b4c8;
     --accent: #38bdf8;
     --accent-dim: rgba(56, 189, 248, 0.14);
     --green: #34d399;
@@ -35,7 +35,7 @@
     --radius-lg: 12px;
     --radius-md: 8px;
     --radius-sm: 6px;
-    --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.24);
+    --shadow-card: 0 3px 16px rgba(0, 0, 0, 0.36);
     --shadow-glow: 0 0 24px rgba(56, 189, 248, 0.06);
     --transition: 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -100,6 +100,8 @@ body::before {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    container-type: inline-size;
+    container-name: gem-shell;
     transition: margin-right 0.2s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -673,16 +675,16 @@ th {
     z-index: 40; 
 }
 
-/* Section headers - Centered & Premium */
+/* Section headers - Left-aligned & High-Contrast (F-19) */
 .table-container .table-section-header td,
 .table-container .table-sub-header td {
     position: relative;
     left: auto;
     right: auto;
     z-index: 2;
-    padding: 12px 20px !important;
-    background: var(--panel-bg-solid) !important;
-    text-align: center;
+    padding: 10px 14px !important;
+    background: var(--surface-inset) !important;
+    text-align: left;
     border-right: none;
     border-left: none;
     box-shadow: none;
@@ -773,12 +775,12 @@ tbody tr:hover td {
 .open-charts-link {
     margin-left: 4px;
     font-size: max(12px, 0.75rem);
-    opacity: 0.55;
+    color: var(--text-secondary);
 }
 
 .open-charts-link:hover,
 .open-charts-link:focus-visible {
-    opacity: 1;
+    color: var(--text-main);
 }
 
 .ticker-cell .scout-dot {
@@ -1115,12 +1117,24 @@ textarea:focus {
     .app-container { padding: 8px 10px 24px; gap: 10px; }
     .macro-hud { grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); }
     header.glass-panel { padding: 8px 12px 0; }
-    .header-content { flex-wrap: nowrap; gap: 8px; padding-bottom: 8px; }
+    .header-content { flex-wrap: wrap; gap: 6px 8px; padding-bottom: 8px; }
     .brand { flex: 1 1 auto; min-width: 0; gap: 8px; }
     .brand h1 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; }
     .brand .version { display: none; }
-    .system-status { flex-wrap: nowrap; gap: 6px; flex-shrink: 0; }
-    .system-status .status-item { display: none; }
+    /* F-06: keep essential market status, mood, bond & freshness pills visible on mobile */
+    .system-status { flex-wrap: nowrap; gap: 6px; width: 100%; overflow-x: auto; justify-content: flex-start; padding-top: 2px; }
+    .system-status .status-item { display: inline-flex; font-size: var(--text-xs); flex-shrink: 0; }
+    .system-status .status-item .label { display: none; }
+    #macro-calendar-container,
+    #sector-rotation-container { display: none; }
+    /* F-06: unstick right Signal column on mobile so Price & Day % remain unobstructed */
+    #data-table th.score-col,
+    #data-table td.score-col {
+        position: static;
+        right: auto;
+        border-left: none;
+        box-shadow: none;
+    }
     #open-charts-btn { display: none !important; }
     .top-alert-bar { height: auto; padding: 5px 10px; }
     .ticker-label { display: none; }
@@ -4648,7 +4662,7 @@ header.glass-panel {
     display: block;
     margin-top: 1px;
     font-size: var(--text-xs);
-    opacity: 0.7;
+    color: var(--text-muted);
 }
 .pos-sort-btn {
     background: none;
@@ -6312,4 +6326,114 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     font-size: var(--text-xs, 0.75rem);
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.08);
+}
+
+/* Stage 3: box contrast upgrade, docked-chat container queries, Pro-14 scroll shadows & F-21 regime comparison */
+.quant-section,
+.colab-card,
+.colab-detail-card,
+.action-brief-item,
+.exec-ticket-section,
+.watch-tag,
+.quant-bt-dist,
+.steward-review-box {
+    border-color: var(--panel-border);
+}
+
+.colab-card,
+.colab-detail-card,
+.exec-ticket-section,
+.watch-tag,
+.quant-bt-dist {
+    background: var(--surface-inset);
+}
+
+.table-container {
+    background:
+        linear-gradient(to right, var(--panel-bg-solid) 30%, transparent),
+        linear-gradient(to left, var(--panel-bg-solid) 30%, transparent) 100% 0,
+        radial-gradient(farthest-side at 0 50%, rgba(56, 189, 248, 0.24), transparent),
+        radial-gradient(farthest-side at 100% 50%, rgba(56, 189, 248, 0.24), transparent) 100% 0;
+    background-repeat: no-repeat;
+    background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
+    background-attachment: local, local, scroll, scroll;
+}
+
+@media (min-width: 769px) {
+    #main-data-table-container:not(.view-simple) #data-table th,
+    #main-data-table-container:not(.view-simple) #data-table td {
+        padding-left: 5px;
+        padding-right: 5px;
+    }
+}
+
+/* F-19: single-row header on 1280px+ desktops */
+@media (min-width: 1180px) {
+    .header-content {
+        flex-wrap: nowrap;
+        gap: 8px;
+    }
+    .system-status {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+    .status-item {
+        padding: 2px 6px;
+    }
+}
+
+/* F-12: container-query reflow when AI Council docks beside the dashboard (~1000px container) */
+@container gem-shell (max-width: 1120px) {
+    .header-content {
+        flex-wrap: wrap;
+        gap: 6px 10px;
+    }
+    .macro-hud {
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+    .quant-top-row,
+    .quant-main-grid,
+    .colab-cards-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* F-17: hide empty Command Strip action slot after removing duplicate ⚡ plan pills */
+#cmd-strip-actions:empty {
+    display: none;
+}
+
+/* F-21: side-by-side Rule Engine vs 4-State HMM advisory comparison */
+.quant-regime-comparison {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.regime-compare-card {
+    background: var(--surface-inset);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--radius-sm, 6px);
+    padding: 8px 10px;
+    font-size: var(--text-xs, 12px);
+}
+
+.regime-compare-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+}
+
+.regime-compare-val {
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.regime-compare-sub {
+    color: var(--text-secondary);
+    margin-top: 2px;
 }

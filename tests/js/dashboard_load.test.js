@@ -1322,7 +1322,7 @@ async function main() {
         const cmdPlanBtn = window.document.querySelector('#cmd-strip-actions .cmd-plan-btn');
         assert(eqEl && eqEl.textContent.trim().length > 0, 'cmd-equity-val missing');
         assert(vetoesEl && vetoesEl.textContent.trim() === '1', `expected 1 global veto, got ${vetoesEl && vetoesEl.textContent}`);
-        assert(cmdPlanBtn && cmdPlanBtn.textContent.includes('NVDA Plan'), 'NVDA Plan button missing from command strip');
+        assert.strictEqual(cmdPlanBtn, null, 'duplicate Command Strip Plan buttons removed in Stage 3 F-17');
 
         assert.strictEqual(window.document.querySelectorAll('#data-table thead th').length, 14);
         assert.strictEqual(window.document.querySelectorAll('#data-table thead th.num-col').length, 8);
@@ -2532,13 +2532,13 @@ async function main() {
         assert.deepStrictEqual(s1DelConfirmed, ['NVDA'], `confirmed: ${JSON.stringify(s1DelConfirmed)}`);
         assert.deepStrictEqual(s1DelPendingConfirmed, [], `pending not cleared on confirm: ${JSON.stringify(s1DelPendingConfirmed)}`);
     });
-    check('Today strip Plan buttons drop deleted holdings live; none for unsynced new tickers', () => {
-        assert.deepStrictEqual(s1DelPlansBefore, ['⚡ NVDA Plan', '⚡ AAPL Plan'], `before: ${JSON.stringify(s1DelPlansBefore)}`);
-        assert(s1DelPlanNodeKept, 'Plan buttons rebuilt although nothing changed');
-        assert.deepStrictEqual(s1DelPlansAfter, ['⚡ NVDA Plan'], `after delete: ${JSON.stringify(s1DelPlansAfter)}`);
+    check('Today strip omits duplicate Plan buttons (F-17) while positions table tracks live edits & deletions', () => {
+        assert.deepStrictEqual(s1DelPlansBefore, [], `expected empty Command Strip actions, got: ${JSON.stringify(s1DelPlansBefore)}`);
+        assert(s1DelPlanNodeKept, 'Command Strip actions stayed stable across unchanged keystrokes');
+        assert.deepStrictEqual(s1DelPlansAfter, [], `expected empty Command Strip actions after delete: ${JSON.stringify(s1DelPlansAfter)}`);
         assert(s1DelTickersNew.some((t) => t.startsWith('ZZZV')), `new ticker missing from table: ${JSON.stringify(s1DelTickersNew)}`);
-        assert.deepStrictEqual(s1DelPlansNew, ['⚡ NVDA Plan'], `new ticker must have no Plan button: ${JSON.stringify(s1DelPlansNew)}`);
-        assert.deepStrictEqual(s1DelPlansRestored, ['⚡ NVDA Plan', '⚡ AAPL Plan'], `restored: ${JSON.stringify(s1DelPlansRestored)}`);
+        assert.deepStrictEqual(s1DelPlansNew, [], `expected empty Command Strip actions for new ticker: ${JSON.stringify(s1DelPlansNew)}`);
+        assert.deepStrictEqual(s1DelPlansRestored, [], `expected empty Command Strip actions on restore: ${JSON.stringify(s1DelPlansRestored)}`);
     });
 
     // Sync race: a routine analytics fetch that started before the save (and so lacks the new
@@ -2570,7 +2570,7 @@ async function main() {
         syncCallsAfterRoutine = syncAnalyticsCalls;
         if (releaseOld) releaseOld();
         await Promise.all([routine, forced]);
-        syncPlans = Array.from(window.document.querySelectorAll('#cmd-strip-actions .cmd-plan-btn')).map((b) => b.textContent.trim());
+        syncPlans = Array.from(window.document.querySelectorAll('#analytics-quant-panel .quant-plan-btn')).map((b) => b.getAttribute('data-plan-ticker'));
     } finally {
         if (releaseOld) releaseOld();
         window.fetch = syncOrigFetch;
@@ -2581,7 +2581,7 @@ async function main() {
     check('Sync shows Plan buttons for newly synced tickers even if an older analytics fetch was running', () => {
         assert.strictEqual(syncCallsAfterRoutine, 1, `routine poll during an in-flight fetch must not fetch again (calls: ${syncCallsAfterRoutine})`);
         assert.strictEqual(syncAnalyticsCalls, 2, `forced refresh must fetch again after the in-flight one (calls: ${syncAnalyticsCalls})`);
-        assert.deepStrictEqual(syncPlans, ['⚡ NVDA Plan', '⚡ ZZZW Plan'], `plan buttons: ${JSON.stringify(syncPlans)}`);
+        assert.deepStrictEqual(syncPlans, ['NVDA', 'ZZZW'], `quant plan buttons: ${JSON.stringify(syncPlans)}`);
     });
     check('Command Strip P&L updates live while editing WAC; equity unchanged', () => {
         assert(s1NvdaWac, 'NVDA WAC input missing from Edit Holdings panel');
@@ -4573,6 +4573,104 @@ async function main() {
             assert(scoutMetaTitle.includes('500+ target universe'), `expected 500+ explanation tooltip, got ${scoutMetaTitle}`);
         });
     })();
+
+    // 8. Stage 3 responsive ergonomics, contrast, hierarchy, filter & AI Council checks (F-06, F-12, F-15, F-17, F-19, F-20, F-21)
+    (() => {
+        const fsMod = require('fs');
+        const pathMod = require('path');
+        const stylesCss = fsMod.readFileSync(pathMod.join(__dirname, '..', '..', 'static', 'styles.css'), 'utf8');
+        const modernCss = fsMod.readFileSync(pathMod.join(__dirname, '..', '..', 'static', 'modern_ui.css'), 'utf8');
+
+        check('Stage 3 Contrast / F-06 / F-12 / F-19: higher box contrast tokens, mobile unstick Signal, @container reflow & full-width mobile model select', () => {
+            assert(stylesCss.includes('--panel-bg: #111824;') && stylesCss.includes('--surface-inset: #192233;') && stylesCss.includes('--panel-border: rgba(148, 163, 184, 0.24);'), 'higher box contrast tokens missing');
+            assert(stylesCss.includes('#data-table td.score-col') && stylesCss.includes('position: static;'), 'mobile unstick Signal rule missing');
+            assert(stylesCss.includes('@container gem-shell (max-width: 1120px)'), 'docked-chat container query missing');
+            assert(stylesCss.includes('text-align: left;'), 'left-aligned section header rule missing');
+            assert(!/\.open-charts-link\s*\{[^}]*opacity:\s*0\.55/.test(stylesCss), 'open-charts-link opacity dimming should be removed');
+            assert(!/\.positions-table\s+\.pos-sub\s*\{[^}]*opacity:\s*0\.7/.test(stylesCss), 'pos-sub opacity dimming should be removed');
+            assert(modernCss.includes('.chat-model-select { max-width: 100%; width: 100%; }') && !modernCss.includes('max-width: 130px'), 'mobile chat model selector should be full width');
+        });
+
+        // F-17: Strong signals filter includes Overheated (RSI >= 75) and inline RSI appears in pill
+        const overSig = window._plainSignalFor({ score: 1, rsi: 78.4 });
+        const filterIn = window.document.getElementById('table-filter-input');
+        if (filterIn) { filterIn.value = ''; filterIn.dispatchEvent(new window.Event('input', { bubbles: true })); }
+        window.eval('_tableFilterQuery = ""; _tableFilterMode = "signals";');
+        window.renderTable(
+            [
+                { ticker: 'HOTRSI', price: 100, rsi: 78.4, score: 1 },
+                { ticker: 'FLATLOW', price: 50, rsi: 50, score: 0 },
+            ],
+            {
+                watchlist: ['HOTRSI', 'FLATLOW'],
+                local_storage_state: { mutable_state: { portfolio_snapshot: [], watched_tickers: ['HOTRSI', 'FLATLOW'] } },
+            }
+        );
+        const shownSyms = Array.from(window.document.querySelectorAll('#table-body tr[data-ticker]')).map((r) => r.getAttribute('data-ticker'));
+        window.eval('_tableFilterMode = "all";');
+        check('Stage 3 F-17: Strong signals includes Overheated (RSI >= 75) with inline RSI label and no duplicate Command Strip buttons', () => {
+            assert(overSig && overSig.text.includes('RSI 78'), `expected inline RSI in Overheated pill, got ${overSig && overSig.text}`);
+            assert(shownSyms.includes('HOTRSI') && !shownSyms.includes('FLATLOW'), `expected HOTRSI only under Strong signals, got ${JSON.stringify(shownSyms)}`);
+            assert.strictEqual(window.document.querySelectorAll('#cmd-strip-actions .cmd-plan-btn').length, 0, 'Command Strip should have zero duplicate plan buttons');
+        });
+
+        // F-19: Watchlist directional glyphs & global / shortcut switches back to Today
+        window.eval(`latestTickersMap['WLUP'] = { ticker: 'WLUP', price: 25, session_change_pct: 1.5 };
+            latestTickersMap['WLDN'] = { ticker: 'WLDN', price: 20, session_change_pct: -2.0 };`);
+        window.renderWatchlist(['WLUP', 'WLDN']);
+        const wlText = window.document.getElementById('watchlist-manager-container')?.textContent || '';
+        window.setWorkspaceView('research');
+        window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: '/', bubbles: true }));
+        const todayShownAfterSlash = !window.document.getElementById('view-today').hidden;
+        check('Stage 3 F-19: Watchlist shows ▲/▼ directional cues and / shortcut switches to Today from any view', () => {
+            assert(wlText.includes('▲ +1.50%') && wlText.includes('▼ -2.00%'), `expected ▲/▼ glyphs in watchlist: ${wlText}`);
+            assert.strictEqual(todayShownAfterSlash, true, '/ shortcut should return to Today view');
+        });
+
+        // F-20: Boot proposals collapse into #chat-pending-proposals-tray
+        if (window.chatUI && typeof window.chatUI.renderImprovementProposals === 'function') {
+            window.chatUI.renderImprovementProposals(
+                [{ id: 'imp-tray-1', kind: 'lesson', text: 'Tray proposal test', source: 'Review Engine', status: 'pending' }],
+                { collapseInTray: true }
+            );
+        }
+        const tray = window.document.getElementById('chat-pending-proposals-tray');
+        check('Stage 3 F-20: Boot pending proposals collapse into expandable tray', () => {
+            assert(tray && tray.tagName.toLowerCase() === 'details' && !tray.open, 'expected collapsed <details> proposal tray');
+            assert(tray.querySelector('.improvement-card'), 'expected improvement card inside tray');
+        });
+
+        // F-21: Side-by-side Rule Engine vs 4-State HMM advisory comparison
+        window.renderQuantAnalyticsPanel({
+            regime: { volatility_state: 'ELEVATED_VOLATILITY', permissions: {} },
+            global_vetoes: [],
+            positions: [],
+            watchlist_signals: [],
+            colab_regime_hmm: { loaded: true, sessions_used: 120, current_state: 'ROTATION_CHOP', p_stress_or_crisis_5d_pct: 28 },
+        }, null);
+        const cmpEl = window.document.getElementById('quant-regime-comparison');
+        check('Stage 3 F-21: Portfolio Health shows Rule Engine (Authoritative) beside 4-State HMM (Advisory)', () => {
+            const txt = cmpEl ? cmpEl.textContent : '';
+            assert(txt.includes('Authoritative') && txt.includes('Advisory — rules govern sizing'), `expected authority labels: ${txt}`);
+            assert(txt.includes('ROTATION CHOP') && txt.includes('28% 5d stress/crisis odds'), `expected HMM advisory summary: ${txt}`);
+        });
+    })();
+
+    // F-15 check (re-open Execution Ticket via existing NVDA plan button asynchronously)
+    const f15Btn = window.document.querySelector('.quant-plan-btn');
+    if (f15Btn) f15Btn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    check('Stage 3 F-15: Execution Ticket orders Trailing Stop/Targets/Trims before Cost to short & Buy-back checklist, labels Exhaustion Heuristic', () => {
+        const html = window.document.getElementById('exec-modal-body')?.innerHTML || '';
+        const iStop = html.indexOf('Trailing stop protection');
+        const iTargets = html.indexOf('Scale-out profit targets');
+        const iTrims = html.indexOf('Defensive trim orders');
+        const iShort = html.indexOf('Cost to short');
+        const iBuyback = html.indexOf('Buy-back checklist');
+        assert(iStop > -1 && iTargets > iStop && iTrims > iTargets && iShort > iTrims && iBuyback > iShort,
+            `unexpected section order: stop=${iStop} targets=${iTargets} trims=${iTrims} short=${iShort} buyback=${iBuyback}`);
+        assert(html.includes('Exhaustion (Heuristic)'), 'expected Exhaustion (Heuristic) label');
+    });
 
     window.close();
     console.log(results.join('\n'));
