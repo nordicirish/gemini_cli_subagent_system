@@ -6551,35 +6551,6 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     }
 }
 
-/* ─── Opportunities: rotation summary + map beside the sector table (which needs about 1030px) ─── */
-.rot-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-}
-
-.rot-side {
-    min-width: 0;
-}
-
-.rot-body .sector-rotation-table-wrap {
-    min-width: 0;
-}
-
-@container gem-shell (min-width: 1510px) {
-    .rot-body {
-        grid-template-columns: minmax(0, 1fr) 1036px;
-        gap: 12px;
-        margin-bottom: 12px;
-    }
-    .rot-side .sector-rotation-kpis {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .rot-side .rot-map-details {
-        margin-bottom: 0;
-    }
-}
-
 /* ─── Alerts: fired alerts on the left, triggers and settings on the right ─── */
 @container gem-shell (min-width: 900px) {
     #view-alerts .workspace-grid {
@@ -6588,4 +6559,48 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     #view-alerts .workspace-grid > .workspace-wide {
         grid-column: auto;
     }
+}
+
+/* ─── Research: results first, run controls in a collapsible panel ─── */
+.colab-results {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.colab-results > section,
+.colab-results > .colab-results-empty {
+    flex: 1 1 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    margin-top: 0;
+}
+
+/* These two share a row when both are present and there is room */
+.colab-results > #colab-regime-hmm-card,
+.colab-results > #colab-tail-risk-card {
+    flex: 1 1 480px;
+}
+
+.colab-results:has(> #colab-regime-hmm-card:not([hidden]), > #colab-tail-risk-card:not([hidden]), > #colab-walk-forward-card:not([hidden])) > .colab-results-empty {
+    display: none;
+}
+
+.colab-run-controls {
+    margin-top: 4px;
+    padding: 10px 14px;
+    border: 1px solid var(--panel-border);
+    border-radius: var(--radius-md);
+}
+
+.colab-run-controls > summary {
+    cursor: pointer;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.colab-run-controls > summary .colab-schedule-status {
+    float: right;
+    font-weight: 400;
 }

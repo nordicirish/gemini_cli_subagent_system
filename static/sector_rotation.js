@@ -330,6 +330,7 @@ const ROT_MAP_ARROW_HALF = 6; // arrowhead half-width (px)
 const ROT_MAP_TRAILS_KEY = 'gem_rot_map_trails';
 let _rotMapLastItems = [];
 let _rotMapRenderedWidth = 0;
+const ROT_MAP_MAX_WIDTH = 1600;
 
 // Rotation map: x = RS-Ratio (flow vs own history), y = RS-Momentum, both centred on 100.
 // Drawn at the container's real pixel width (no viewBox scaling) so 12px text stays 12px when the Council docks.
@@ -352,7 +353,7 @@ function renderSectorRotationMap(items) {
     }
 
     const avail = host.clientWidth ? host.clientWidth - 24 : 0; // .rot-map-wrap has 12px side padding
-    const W = Math.round(Math.max(360, Math.min(1100, avail || 800)));
+    const W = Math.round(Math.max(360, Math.min(ROT_MAP_MAX_WIDTH, avail || 800)));
     const H = Math.round(Math.max(300, Math.min(480, W * 0.55)));
     _rotMapRenderedWidth = W;
     const pad = { l: 46, r: 16, t: 16, b: 32 };
@@ -526,7 +527,7 @@ function _applyRotMapTrails(show) {
             frame = requestAnimationFrame(() => {
                 frame = 0;
                 const avail = host.clientWidth ? host.clientWidth - 24 : 0;
-                if (avail && Math.abs(Math.max(360, Math.min(1100, avail)) - _rotMapRenderedWidth) > 8 && _rotMapLastItems.length) {
+                if (avail && Math.abs(Math.max(360, Math.min(ROT_MAP_MAX_WIDTH, avail)) - _rotMapRenderedWidth) > 8 && _rotMapLastItems.length) {
                     renderSectorRotationMap(_rotMapLastItems);
                 }
             });

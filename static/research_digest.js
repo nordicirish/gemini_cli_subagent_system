@@ -1185,7 +1185,11 @@ async function launchColabJob(jobType, btnEl) {
     const dColabGpuWfBtn = document.getElementById('colab-run-gpu-walk-forward-btn');
     if (dColabGpuWfBtn) dColabGpuWfBtn.addEventListener('click', () => launchColabJob('walk_forward', dColabGpuWfBtn));
     const dColabViewWfBtn = document.getElementById('colab-view-walk-forward-btn');
-    if (dColabViewWfBtn) dColabViewWfBtn.addEventListener('click', () => fetchWalkForwardArtifactAndShow());
+    if (dColabViewWfBtn) dColabViewWfBtn.addEventListener('click', async () => {
+        await fetchWalkForwardArtifactAndShow();
+        const wfCard = document.getElementById('colab-walk-forward-card');
+        if (wfCard && !wfCard.hidden && typeof wfCard.scrollIntoView === 'function') wfCard.scrollIntoView({ block: 'start' });
+    });
     const dColabOpenOppsBtn = document.getElementById('colab-open-opportunities-btn');
     if (dColabOpenOppsBtn) {
         dColabOpenOppsBtn.addEventListener('click', () => {

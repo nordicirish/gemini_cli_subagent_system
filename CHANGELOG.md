@@ -8,8 +8,12 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Research shows results first (`static/index.html`, `static/styles.css`, `static/research_digest.js`)
+- Regime, tail risk and backtest results are at the top of **Research**. The schedule, job cards and offline import are in a collapsible **Run and schedule cloud jobs** panel below, with the schedule status on its heading.
+- **View Results** on the strategy backtest scrolls to the results it opens.
+
 ### Change: Opportunities and Alerts use desktop width better (`static/index.html`, `static/styles.css`)
-- **Opportunities** starts with the Stock Finder. On wide screens the rotation summary and map sit beside the sector table instead of above it.
+- **Opportunities** starts with the Stock Finder. The rotation map comes first in the sector section and uses the full width.
 - **Alerts** shows fired alerts on the left and triggers, auto-tune and news settings in a column on the right. Both views stack as before when space is tight.
 - The header title is now **GEM Copilot**.
 

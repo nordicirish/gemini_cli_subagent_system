@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.43">
+    <link rel="stylesheet" href="styles.css?v=19.44">
     <link rel="stylesheet" href="modern_ui.css?v=18.74">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -748,9 +748,12 @@
                                 title="Refresh sector ETF relative strength and volume flow">↻ Refresh</button>
                         </div>
                     </div>
-                    <!-- Summary + map beside the sector table on wide screens -->
-                    <div class="rot-body">
-                    <div class="rot-side">
+                    <details id="sector-rotation-map-details" class="rot-map-details" open>
+                        <summary class="rot-map-summary">Rotation map <span class="rot-map-hint">Flow (→) vs momentum (↑) · arrow = direction over the last 3 sessions · hover a sector for its 10-day trail</span></summary>
+                        <label class="rot-map-toggle"><input type="checkbox" id="sector-rotation-map-trails"> Show all 10-day trails</label>
+                        <div id="sector-rotation-map" class="rot-map-wrap"></div>
+                        <p class="rot-map-caption">Sectors usually turn clockwise: <span class="rrg-improving">Improving</span> → <span class="rrg-leading">Leading</span> → <span class="rrg-weakening">Weakening</span> → <span class="rrg-lagging">Lagging</span>. Click a dot to find it in the table. Advisory only.</p>
+                    </details>
                     <div id="sector-rotation-kpis" class="sector-rotation-kpis" aria-label="Sector rotation summary">
                         <div class="rot-kpi-card rot-kpi-headline">
                             <span class="rot-kpi-label" title="How much money is moving between sectors (0–100), where it is heading, and how that has changed over 5 sessions">Market rotation</span>
@@ -771,14 +774,7 @@
                             <span id="rot-kpi-exposure-sub" class="rot-kpi-sub">Checks holdings and watchlist for sector flow</span>
                         </div>
                     </div>
-                    <details id="sector-rotation-map-details" class="rot-map-details" open>
-                        <summary class="rot-map-summary">Rotation map <span class="rot-map-hint">Flow (→) vs momentum (↑) · arrow = direction over the last 3 sessions · hover a sector for its 10-day trail</span></summary>
-                        <label class="rot-map-toggle"><input type="checkbox" id="sector-rotation-map-trails"> Show all 10-day trails</label>
-                        <div id="sector-rotation-map" class="rot-map-wrap"></div>
-                        <p class="rot-map-caption">Sectors usually turn clockwise: <span class="rrg-improving">Improving</span> → <span class="rrg-leading">Leading</span> → <span class="rrg-weakening">Weakening</span> → <span class="rrg-lagging">Lagging</span>. Click a dot to find it in the table. Advisory only.</p>
-                    </details>
                     <div id="sector-rotation-status-msg" class="status-message inline-feedback" role="status" aria-live="polite"></div>
-                    </div>
                     <span id="sector-rotation-sort-status" class="sr-only" role="status" aria-live="polite"></span>
                     <div tabindex="0" role="region" aria-labelledby="sector-rotation-caption" class="sector-rotation-table-wrap">
                         <table id="sector-rotation-table" class="sector-rotation-table">
@@ -799,7 +795,6 @@
                                 <tr><td colspan="8" class="empty-msg">Loading sector rotation telemetry…</td></tr>
                             </tbody>
                         </table>
-                    </div>
                     </div>
                     <details id="sector-rotation-tuning-details" class="rot-tuning-details">
                         <summary class="rot-tuning-summary">
@@ -978,6 +973,76 @@
                                     </details>
                                 </div>
 
+                                <div id="colab-mcp-job-status" class="status-message inline-feedback colab-feedback-bar"></div>
+
+                                <!-- ─── Results ─── -->
+                                <div class="colab-results">
+                                <p class="empty-msg colab-results-empty">No cloud results yet. Press <strong>Refresh All Cloud Insights</strong>, or open <strong>Run and schedule</strong> below.</p>
+                                <section id="colab-regime-hmm-card" class="colab-detail-card" hidden aria-label="Multi-Asset HMM Regime Probabilities">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">🧠 Multi-Asset HMM Regime Probabilities (Advisory)</span>
+                                        <span id="colab-hmm-detail-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-hmm-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div id="colab-hmm-bars" class="colab-hmm-bars"></div>
+                                </section>
+
+                                <section id="colab-walk-forward-card" class="colab-detail-card" hidden aria-label="GPU Strategy Backtest Results">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">🧪 GPU Walk-Forward Strategy Backtest Results (Protocol 06 Read-Only)</span>
+                                        <span id="colab-wf-detail-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-wf-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div class="colab-tail-risk-table-wrap">
+                                        <table class="colab-tail-risk-table" aria-label="Baseline vs Candidate walk-forward metrics">
+                                            <thead>
+                                                <tr>
+                                                    <th>Metric (OOS)</th>
+                                                    <th>Baseline</th>
+                                                    <th>Candidate</th>
+                                                    <th>Delta</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="colab-wf-tbody"></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="colab-wf-deltas" class="colab-wf-deltas"></div>
+                                </section>
+
+                                <section id="colab-tail-risk-card" class="colab-tail-risk-card" hidden aria-label="Fat-Tail Portfolio Stress and CVaR">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">📉 Fat-Tail Portfolio Stress &amp; CVaR</span>
+                                        <span id="colab-tail-risk-meta" class="colab-tail-risk-meta"></span>
+                                    </div>
+                                    <div id="colab-tail-risk-kpis" class="colab-tail-risk-kpis"></div>
+                                    <div class="colab-tail-risk-table-wrap">
+                                        <table class="colab-tail-risk-table" aria-label="Per-holding tail risk and stop-slippage metrics">
+                                            <thead>
+                                                <tr>
+                                                    <th>Ticker</th>
+                                                    <th>Weight</th>
+                                                    <th>Marg CVaR (5d)</th>
+                                                    <th>15% Trim Saves</th>
+                                                    <th>Gap &gt;2% / &gt;5%</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="colab-tail-risk-tbody"></tbody>
+                                        </table>
+                                    </div>
+                                </section>
+
+                                <section id="research-decision-backtest-card" class="colab-detail-card" aria-label="Decision Backtest">
+                                    <div class="colab-tail-risk-header">
+                                        <span class="colab-tail-risk-title">📊 Decision Backtest (Historical Advisory Log)</span>
+                                        <span class="colab-tail-risk-meta">Hypothetical 5D forward returns · <span title="Out-of-sample / logged recommendation forward evaluation">OOS</span> advisory log</span>
+                                    </div>
+                                    <div id="research-decision-backtest-body"><span class="empty-msg">Backtest awaiting logged trades</span></div>
+                                </section>
+                                </div>
+
+                                <!-- ─── Run controls (collapsed; results come first) ─── -->
+                                <details id="colab-run-controls" class="colab-run-controls">
+                                    <summary><span>Run and schedule cloud jobs</span><span id="colab-schedule-status-text" class="colab-schedule-status">Auto-schedule: Off</span></summary>
                                 <!-- ─── Session Auto-Schedule Bar ─── -->
                                 <div class="colab-schedule-bar" id="colab-schedule-bar">
                                     <div class="colab-schedule-main">
@@ -985,7 +1050,6 @@
                                             <input type="checkbox" switch id="colab-auto-schedule-toggle" class="colab-switch-input">
                                             <span>Auto-run during US session (09:45 · 12:30 · 15:15 ET)</span>
                                         </label>
-                                        <span id="colab-schedule-status-text" class="colab-schedule-status">Auto-schedule: Off</span>
                                     </div>
                                     <div class="colab-schedule-jobs" id="colab-schedule-jobs" role="group" aria-label="Jobs included in session auto-schedule">
                                         <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45, 12:30, 15:15 ET">
@@ -1005,8 +1069,6 @@
                                         </label>
                                     </div>
                                 </div>
-
-                                <div id="colab-mcp-job-status" class="status-message inline-feedback colab-feedback-bar"></div>
 
                                 <!-- ─── Section 1: Core Session Insights ─── -->
                                 <div class="colab-section-heading">Core Session Insights</div>
@@ -1137,68 +1199,6 @@
                                     </article>
                                 </div>
 
-                                <!-- ─── Detailed Output Panels ─── -->
-                                <section id="colab-regime-hmm-card" class="colab-detail-card" hidden aria-label="Multi-Asset HMM Regime Probabilities">
-                                    <div class="colab-tail-risk-header">
-                                        <span class="colab-tail-risk-title">🧠 Multi-Asset HMM Regime Probabilities (Advisory)</span>
-                                        <span id="colab-hmm-detail-meta" class="colab-tail-risk-meta"></span>
-                                    </div>
-                                    <div id="colab-hmm-kpis" class="colab-tail-risk-kpis"></div>
-                                    <div id="colab-hmm-bars" class="colab-hmm-bars"></div>
-                                </section>
-
-                                <section id="colab-walk-forward-card" class="colab-detail-card" hidden aria-label="GPU Strategy Backtest Results">
-                                    <div class="colab-tail-risk-header">
-                                        <span class="colab-tail-risk-title">🧪 GPU Walk-Forward Strategy Backtest Results (Protocol 06 Read-Only)</span>
-                                        <span id="colab-wf-detail-meta" class="colab-tail-risk-meta"></span>
-                                    </div>
-                                    <div id="colab-wf-kpis" class="colab-tail-risk-kpis"></div>
-                                    <div class="colab-tail-risk-table-wrap">
-                                        <table class="colab-tail-risk-table" aria-label="Baseline vs Candidate walk-forward metrics">
-                                            <thead>
-                                                <tr>
-                                                    <th>Metric (OOS)</th>
-                                                    <th>Baseline</th>
-                                                    <th>Candidate</th>
-                                                    <th>Delta</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody id="colab-wf-tbody"></tbody>
-                                        </table>
-                                    </div>
-                                    <div id="colab-wf-deltas" class="colab-wf-deltas"></div>
-                                </section>
-
-                                <section id="colab-tail-risk-card" class="colab-tail-risk-card" hidden aria-label="Fat-Tail Portfolio Stress and CVaR">
-                                    <div class="colab-tail-risk-header">
-                                        <span class="colab-tail-risk-title">📉 Fat-Tail Portfolio Stress &amp; CVaR</span>
-                                        <span id="colab-tail-risk-meta" class="colab-tail-risk-meta"></span>
-                                    </div>
-                                    <div id="colab-tail-risk-kpis" class="colab-tail-risk-kpis"></div>
-                                    <div class="colab-tail-risk-table-wrap">
-                                        <table class="colab-tail-risk-table" aria-label="Per-holding tail risk and stop-slippage metrics">
-                                            <thead>
-                                                <tr>
-                                                    <th>Ticker</th>
-                                                    <th>Weight</th>
-                                                    <th>Marg CVaR (5d)</th>
-                                                    <th>15% Trim Saves</th>
-                                                    <th>Gap &gt;2% / &gt;5%</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody id="colab-tail-risk-tbody"></tbody>
-                                        </table>
-                                    </div>
-                                </section>
-
-                                <section id="research-decision-backtest-card" class="colab-detail-card" aria-label="Decision Backtest">
-                                    <div class="colab-tail-risk-header">
-                                        <span class="colab-tail-risk-title">📊 Decision Backtest (Historical Advisory Log)</span>
-                                        <span class="colab-tail-risk-meta">Hypothetical 5D forward returns · <span title="Out-of-sample / logged recommendation forward evaluation">OOS</span> advisory log</span>
-                                    </div>
-                                    <div id="research-decision-backtest-body"><span class="empty-msg">Backtest awaiting logged trades</span></div>
-                                </section>
-
                                 <details class="colab-offline-details">
                                     <summary>Offline Colab Calibration (JSON)</summary>
                                     <div class="btn-row" style="gap: 6px; flex-wrap: wrap; margin-top: 8px;">
@@ -1210,6 +1210,7 @@
                                     </div>
                                     <div id="colab-calibration-status" class="status-message inline-feedback"
                                         style="margin-top: 6px; font-size: var(--text-xs);">No Colab calibration loaded</div>
+                                </details>
                                 </details>
                             </div>
                         </div>
@@ -1446,10 +1447,10 @@
     <script src="watchlist_scout.js?v=19.76"></script>
     <script src="macro_analytics.js?v=19.76"></script>
     <script src="action_brief.js?v=19.77"></script>
-    <script src="research_digest.js?v=19.75"></script>
+    <script src="research_digest.js?v=19.76"></script>
     <script src="market_table.js?v=19.79"></script>
     <script src="app.js?v=19.77"></script>
-    <script src="sector_rotation.js?v=19.73"></script>
+    <script src="sector_rotation.js?v=19.74"></script>
     <script src="modern_ui.js?v=18.98"></script>
 </body>
 
