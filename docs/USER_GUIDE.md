@@ -150,7 +150,7 @@ The **Alerts** view lists every active alert in a readable, stationary list — 
 
 ## 8. Cloud Research (**Research**)
 
-Results (market regime, tail risk, backtests) are at the top. Open **Run and schedule cloud jobs** below them for the job cards and offline import. Turn on **Auto-run during US session**, then tick **Auto** on each job you want included. Each card also has a **▶ Run** button (Stock Finder is run from **Opportunities**) and a badge showing how old its result is.
+Open **Cloud jobs** at the top for the job cards and offline import; results (market regime, tail risk, backtests) are below it. While jobs run, a progress bar appears here (and above the page on other tabs), and each card shows **Running…** or **Failed**. Turn on **Auto-run during US session**, then tick **Auto** on each job you want included. Each card also has a **▶ Run** button (Stock Finder is run from **Opportunities**) and a badge showing how old its result is.
 
 - Click **▶ Refresh All Cloud Insights** to run three Google Colab steps with live progress: **⚡ Options Flow**, **📑 Filing Risk**, and **🔭 Stock Finder**. (It no longer starts automatically — set `COLAB_AUTO_RUN_ON_STARTUP=1` if you want that.)
 - The Stock Finder's ideas are listed in **Opportunities**. Once it has run, the Research card shows how many ideas it ranked, with an **Opportunities →** button, and the finished **✓ Stock Finder** chip in the progress banner opens them too.

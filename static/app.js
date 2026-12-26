@@ -246,6 +246,7 @@ function setWorkspaceView(view, opts = {}) {
             tab.tabIndex = on ? 0 : -1;
         }
     });
+    if (typeof placeColabProgressBanner === 'function') placeColabProgressBanner(target);
     if (opts.updateHash !== false) {
         const hash = target === 'today' ? '' : `#${target}`;
         try {

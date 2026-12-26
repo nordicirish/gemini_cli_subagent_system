@@ -690,20 +690,16 @@ async function main() {
         if (pathOnly === '/api/colab/schedule' && method === 'POST') {
             const body = JSON.parse(opts.body || '{}');
             colabJobPosts.push({ path: pathOnly, body });
-            return {
-                ok: true,
-                status: 200,
-                json: async () => ({
-                    status: 'success',
-                    schedule: {
-                        enabled: Boolean(body.enabled),
-                        jobs: Array.isArray(body.jobs) ? body.jobs : ['vol_surface'],
-                        slots_et: ['09:45', '12:30', '15:15'],
-                        next_slot_et: 'Tomorrow 09:45 ET',
-                        last_slot_key: null,
-                    },
-                }),
+            // Saved like the real server, so a later status poll returns the same schedule.
+            const schedule = {
+                enabled: Boolean(body.enabled),
+                jobs: Array.isArray(body.jobs) ? body.jobs : ['vol_surface'],
+                slots_et: ['09:45', '12:30', '15:15'],
+                next_slot_et: 'Tomorrow 09:45 ET',
+                last_slot_key: null,
             };
+            API['/api/colab/status'].schedule = schedule;
+            return { ok: true, status: 200, json: async () => ({ status: 'success', schedule }) };
         }
         if (pathOnly.startsWith('/api/colab/jobs/') && method === 'POST') {
             colabJobPosts.push({ path: pathOnly, body: JSON.parse(opts.body || '{}') });
@@ -1977,7 +1973,10 @@ async function main() {
     }
     check('Package 1: Colab job feedback becomes active, Setup Guidance shows when not ready, and Run All updates progress banner', () => {
         const jobStatus = window.document.getElementById('colab-mcp-job-status');
-        assert(jobStatus && jobStatus.classList.contains('active'), '#colab-mcp-job-status must include .active so feedback is visible');
+        const scoutJobStatus = window.document.getElementById('colab-scout-job-status');
+        assert(scoutJobStatus && scoutJobStatus.classList.contains('active'), 'Opportunities should show Run All feedback');
+        const stepLabel = window.document.getElementById('colab-pipeline-step-label').textContent;
+        assert(stepLabel && !jobStatus.textContent.includes(stepLabel), 'Research should not repeat the progress banner text');
         const setupBox = window.document.getElementById('colab-setup-guidance');
         assert(setupBox && setupBox.style.display === 'flex', '#colab-setup-guidance should be visible when MCP transport is not ready');
         assert(setupBox.textContent.includes('Install uv'), '#colab-setup-guidance should display transport setup_hint');
@@ -2045,6 +2044,42 @@ async function main() {
         && retryBannerBtn.style.display === 'inline-block'
         && errDetailEl.style.display === 'block'
         && errDetailEl.textContent.includes('Google Colab browser session did not connect');
+    check('Cloud jobs: long Colab errors are shortened, with the full text on hover', () => {
+        const box = '│'.repeat(3);
+        const raw = `Colab CLI execution failed: ${box} 239 ${box} ColabRequestError: Failed to issue request POST https://colab.research.google.com/tun/m/assign?accelerator=L4: Service Unavailable`;
+        const show = (error) => {
+            window.renderColabProgressAndSetup({ transport: { ready: true }, pipeline: { ...mockColabPipeline, error_summary: error } });
+            return errDetailEl.textContent;
+        };
+        assert.strictEqual(show(raw), 'Google Colab is unavailable right now. Try again in a few minutes.');
+        assert.strictEqual(errDetailEl.title, raw);
+        assert.strictEqual(show(`Colab CLI execution failed: ${box} 503 ${box} RuntimeError: kernel died`), 'The cloud job failed: kernel died');
+        assert(/sign in again/.test(show("Colab CLI execution failed: 401 Run 'colab sessions' in your terminal to refresh Google Colab CLI authorization.")));
+        assert.strictEqual(show(mockColabPipeline.error_summary), mockColabPipeline.error_summary, 'short messages are unchanged');
+    });
+    const failedPill = window.document.getElementById('colab-status-vol_surface');
+    const failedPillText = failedPill.textContent;
+    const failedPillTitle = failedPill.title;
+    const freshJob = (ageHours) => ({ vol_surface: { loaded: true, item_count: 3, freshness: { fresh: true, age_hours: ageHours } } });
+    const hoursSinceRun = (Date.now() - Date.parse(mockColabPipeline.started_at_utc)) / 3600000;
+    window.renderColabCardBadges(freshJob(hoursSinceRun + 1));
+    const olderResultPill = failedPill.textContent;
+    window.renderColabCardBadges(freshJob(hoursSinceRun - 1));
+    const newerResultPill = failedPill.textContent;
+    check('Cloud jobs: a card shows its failed run until a newer result is saved', () => {
+        assert.strictEqual(failedPillText, 'Failed');
+        assert(failedPillTitle.includes('did not connect'), failedPillTitle);
+        assert.strictEqual(olderResultPill, 'Failed');
+        assert(newerResultPill.startsWith('Fresh'), newerResultPill);
+    });
+    window.setWorkspaceView('research');
+    const bannerInSlot = window.document.getElementById('colab-progress-slot').contains(bannerEl);
+    window.setWorkspaceView('today');
+    const bannerBackHome = bannerEl.nextElementSibling && bannerEl.nextElementSibling.id === 'daily-review-banner';
+    check('Cloud jobs: the progress banner sits inside Cloud research on Research and above the page elsewhere', () => {
+        assert(bannerInSlot, 'banner moves into #colab-progress-slot');
+        assert(bannerBackHome, 'banner returns above the workspace views');
+    });
     dismissBannerBtn.click();
     const dismissedBannerOk = bannerEl.classList.contains('hidden');
     check('Colab Failure Banner: surfaces root-cause error, Retry button, and dismiss button', () => {

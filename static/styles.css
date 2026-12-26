@@ -6602,3 +6602,23 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     float: right;
     font-weight: 400;
 }
+
+/* Progress banner while it sits inside Cloud research: no second title, and no job chips
+   when the job cards (which show the same status) are open */
+#colab-progress-slot .colab-progress-badge {
+    display: none;
+}
+
+.colab-mcp-panel:has(#colab-run-controls[open]) #colab-progress-slot .colab-pipeline-chips {
+    display: none;
+}
+
+.colab-state-pill.is-running {
+    color: var(--accent);
+    background: var(--accent-dim);
+}
+
+.colab-state-pill.is-failed {
+    color: var(--red);
+    background: var(--red-dim);
+}

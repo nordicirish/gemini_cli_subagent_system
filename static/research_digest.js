@@ -346,6 +346,32 @@ async function promoteQuantScoutTicker(ticker, btnEl) {
     }
 }
 
+// Plain-English version of a cloud job error. Callers keep the full text in a tooltip.
+function _shortColabError(raw) {
+    const text = String(raw || '').replace(/[\u2500-\u257f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/service unavailable/i.test(text)) return 'Google Colab is unavailable right now. Try again in a few minutes.';
+    if (/too many requests/i.test(text)) return 'Google Colab is limiting requests right now. Try again later.';
+    if (/refresh Google Colab CLI authorization/i.test(text)) return "Google Colab needs you to sign in again. Run 'colab sessions' in your terminal.";
+    if (!text.startsWith('Colab CLI execution failed:')) return text;
+    // Other tool failures: keep only the final "SomeError: reason" of the traceback, without the URL.
+    const last = text.match(/.*\b\w*(?:Error|Exception): (.+)$/);
+    const reason = (last ? last[1] : text.slice('Colab CLI execution failed:'.length)).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+    return `The cloud job failed: ${reason.length > 160 ? `${reason.slice(0, 160)}…` : reason}`;
+}
+
+// One progress banner: above the page on other tabs, inside Cloud research on the Research tab.
+function placeColabProgressBanner(view) {
+    const banner = document.getElementById('colab-progress-banner');
+    const slot = document.getElementById('colab-progress-slot');
+    const home = document.getElementById('daily-review-banner');
+    if (!banner || !slot || !home) return;
+    if (view === 'research') {
+        if (banner.parentElement !== slot) slot.appendChild(banner);
+    } else if (banner.parentElement === slot) {
+        home.parentElement.insertBefore(banner, home);
+    }
+}
+
 function renderColabProgressAndSetup(data) {
     _lastColabStatus = data;
     const tr = data && data.transport ? data.transport : {};
@@ -425,10 +451,12 @@ function renderColabProgressAndSetup(data) {
             }
         }
         if (isErrState && firstErr) {
-            errDetailEl.textContent = firstErr;
+            errDetailEl.textContent = _shortColabError(firstErr);
+            errDetailEl.title = firstErr;
             errDetailEl.style.display = 'block';
         } else {
             errDetailEl.textContent = '';
+            errDetailEl.title = '';
             errDetailEl.style.display = 'none';
         }
     }
@@ -518,6 +546,20 @@ async function fetchColabMcpStatus() {
     } catch (_) {}
 }
 
+// 'running', 'failed' or '' for a job in the latest Refresh All run. A result saved after that run
+// started (for example from the card's own Run button) replaces an earlier failure.
+function _colabRunState(key, artifact) {
+    const pipe = (_lastColabStatus && _lastColabStatus.pipeline) || {};
+    const job = pipe.jobs && pipe.jobs[key];
+    if (!job) return '';
+    if (job.status === 'running') return pipe.state === 'running' ? 'running' : '';
+    if (job.status !== 'failed' && job.status !== 'setup_required') return '';
+    const startedMs = Date.parse(pipe.started_at_utc || '');
+    const ageHours = artifact && artifact.loaded && artifact.freshness ? artifact.freshness.age_hours : null;
+    if (ageHours != null && Number.isFinite(startedMs) && Date.now() - Number(ageHours) * 3600000 > startedMs) return '';
+    return 'failed';
+}
+
 function renderColabCardBadges(artifacts) {
     const map = artifacts || {};
     const keys = ['vol_surface', 'sec_nlp', 'tail_risk', 'regime_hmm', 'quant_scout', 'backtest_evidence', 'news_digest'];
@@ -525,7 +567,12 @@ function renderColabCardBadges(artifacts) {
         const st = map[key] || null;
         const pill = document.getElementById(`colab-status-${key}`);
         if (pill) {
-            if (!st || !st.loaded) {
+            const runState = _colabRunState(key, st);
+            pill.title = runState === 'failed' ? String(_lastColabStatus.pipeline.jobs[key].error || '') : '';
+            if (runState) {
+                pill.textContent = runState === 'running' ? 'Running…' : 'Failed';
+                pill.className = `colab-state-pill is-${runState}`;
+            } else if (!st || !st.loaded) {
                 pill.textContent = 'Not run';
                 pill.className = 'colab-state-pill';
             } else {
@@ -832,7 +879,7 @@ function renderRegimeHmmCard(data) {
     const avgCorr = Number(data.avg_corr_20d || 0);
     const corrZ = Number(data.corr_zscore || 0);
     if (cardSummary) {
-        cardSummary.textContent = 'Latest results are shown above.';
+        cardSummary.textContent = 'Latest results are shown below.';
     }
     if (metaEl) {
         const parts = [
@@ -915,7 +962,7 @@ function renderTailRiskCard(data) {
     const p = data.portfolio;
     const cardSummary = document.getElementById('colab-meta-tail_risk');
     if (cardSummary) {
-        cardSummary.textContent = 'Latest results are shown above.';
+        cardSummary.textContent = 'Latest results are shown below.';
     }
     if (metaEl) {
         const pathsStr = data.n_paths ? `${Number(data.n_paths).toLocaleString()} paths` : '';
@@ -972,10 +1019,11 @@ function renderTailRiskCard(data) {
     card.hidden = false;
 }
 
-function _setColabJobStatus(statusEls, text, className) {
+function _setColabJobStatus(statusEls, text, className, fullText = '') {
     statusEls.forEach((el) => {
         if (!el) return;
         el.textContent = text || '';
+        el.title = fullText;
         if (className) {
             el.className = className;
         } else {
@@ -1021,7 +1069,10 @@ async function launchAllColabJobs(btnEl, opts = {}) {
         const cls = st === 'setup_required' || st === 'failed'
             ? 'status-message inline-feedback active text-red'
             : 'status-message inline-feedback active';
-        _setColabJobStatus(statusEls, data.step_label || 'Cloud research pipeline started…', cls);
+        // While running, the progress banner on Research already shows this text.
+        const running = st === 'running';
+        if (running) _setColabJobStatus([jobStatusEl], '', 'status-message inline-feedback colab-feedback-bar');
+        _setColabJobStatus(running ? [scoutStatusEl].filter(Boolean) : statusEls, data.step_label || 'Cloud research pipeline started…', cls);
         await fetchColabMcpStatus();
     } catch (err) {
         _setColabJobStatus(statusEls, err.message || 'Failed to start Cloud Research pipeline.', 'status-message inline-feedback active text-red');
@@ -1092,7 +1143,7 @@ async function launchColabJob(jobType, btnEl) {
                     } else if (pData.status === 'failed') {
                         clearInterval(timer);
                         _restoreButtonBusy(btnEl);
-                        _setColabJobStatus(statusEls, pData.error || `${jobType} failed.`, 'status-message inline-feedback active text-red');
+                        _setColabJobStatus(statusEls, _shortColabError(pData.error) || `${jobType} failed.`, 'status-message inline-feedback active text-red', String(pData.error || ''));
                     } else if (pData.progress) {
                         const pctTxt = Number.isFinite(Number(pData.progress_pct)) ? ` (${pData.progress_pct}%)` : '';
                         _setColabJobStatus(statusEls, `${pData.progress}${pctTxt}`, 'status-message inline-feedback active');

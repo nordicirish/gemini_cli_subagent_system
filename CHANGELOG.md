@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: one Cloud jobs section on Research (`static/index.html`, `static/styles.css`, `static/research_digest.js`, `static/app.js`)
+- The progress banner now sits inside **Cloud research** while Research is open. On other tabs it stays above the page, titled **Cloud jobs**.
+- **Run and schedule cloud jobs** is now **Cloud jobs**, directly under the progress and above the results, still collapsed by default. Each card shows **Running…** or **Failed** for its job, so the banner hides its own job list while the cards are open.
+- Google Colab errors are shortened to one plain sentence, with the full text on hover.
+
 ### Change: less repetition on Research (`static/index.html`, `static/styles.css`, `static/research_digest.js`)
 - Each scheduled job now has one **Auto** checkbox, on its own card. The separate checkbox row is gone, and so is the fixed "Auto: 2×/day" text that ignored whether the job was ticked.
 - Job cards no longer repeat their title, the age of the result (it is on the badge), or figures shown in the results above. The page has one **Cloud research** heading.
