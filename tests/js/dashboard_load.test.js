@@ -1869,6 +1869,10 @@ async function main() {
         newsDigestBtn.click();
         await new Promise((r) => setTimeout(r, 40));
     }
+    // The SMCI promotion above adds it to the page's watchlist, but the mock server does not store the
+    // POST. Resync here instead of relying on a background poll to land before the check below.
+    await window.fetchWatchlist();
+    await window.fetchNewsDigest();
     check('Stage 3: News & Earnings Digest in Stock Finder, Today\'s Brief, and the Research job card', () => {
         const smciRow = [...window.document.querySelectorAll('#scout-rankings-tbody tr')].find((tr) => tr.textContent.includes('SMCI'));
         const line = smciRow && smciRow.querySelector('.digest-line');
@@ -4034,6 +4038,8 @@ async function main() {
                 },
             });
         }
+        // Read now: a background poll during the wait below re-renders the brief from the mock API.
+        const hmmBriefText = briefList ? briefList.textContent : '';
         if (viewWfBtn) viewWfBtn.click();
         if (hmmBtn) hmmBtn.click();
         if (schedToggle) {
@@ -4051,7 +4057,7 @@ async function main() {
             assert(wfKpis && wfKpis.textContent.includes('Proposal Gate') && wfKpis.textContent.includes('Modal Holdout Sharpe'), `Missing Proposal Gate / Modal Holdout KPIs: ${wfKpis && wfKpis.textContent}`);
             assert(hmmCard && !hmmCard.hidden, '#colab-regime-hmm-card should be visible when regime_hmm artifact is loaded');
             assert(hmmBars && hmmBars.querySelectorAll('.colab-hmm-bar-item').length === 4, 'Expected 4 HMM state probability bars');
-            assert(briefList && briefList.textContent.includes('HMM Regime Early Warning'), `Expected HMM early warning in Today brief: ${briefList && briefList.textContent}`);
+            assert(hmmBriefText.includes('HMM Regime Early Warning'), `Expected HMM early warning in Today brief: ${hmmBriefText}`);
             const hmmPost = colabJobPosts.find((p) => p.path === '/api/colab/jobs/regime_hmm');
             assert(hmmPost, 'Expected POST /api/colab/jobs/regime_hmm on Regime HMM click');
             const schedPost = colabJobPosts.find((p) => p.path === '/api/colab/schedule');
