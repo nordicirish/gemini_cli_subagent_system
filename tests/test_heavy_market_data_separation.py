@@ -139,6 +139,10 @@ def _isolated_all_coordinators(
 
 class _HeavyMarketDataTestBase(unittest.TestCase):
     def setUp(self):
+        # run_daemon prunes auto alerts for tickers it does not scan; never let a test do that to the live list.
+        alert_patch = patch.object(fs, "ALERT_MONITOR", None)
+        alert_patch.start()
+        self.addCleanup(alert_patch.stop)
         super().setUp()
         self._original_all_tickers = list(fs.ALL_TICKERS)
         self.addCleanup(self._restore_all_tickers)
@@ -1842,7 +1846,7 @@ class TestDashboardRvolColumn(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parent.parent
         html = (repo_root / "static" / "index.html").read_text(encoding="utf-8")
-        app_js = (repo_root / "static" / "app.js").read_text(encoding="utf-8")
+        app_js = "\n".join((repo_root / "static" / f).read_text(encoding="utf-8") for f in ("app.js", "market_table.js"))
 
         table_match = re.search(
             r'<table id="data-table">.*?<thead>\s*<tr>(.*?)</tr>\s*</thead>',

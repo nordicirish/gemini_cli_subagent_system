@@ -103,6 +103,15 @@ const API = {
     '/api/alert_sentinel': { enabled: false, provider: 'gemini_free', interval_sec: 600, model_chain: ['gemini-2.5-flash-lite'], api_key_configured: true, last_run: { model_used: 'gemini-2.0-flash-lite', fallback_count: 1 } },
     '/api/proposals': { status: 'success', proposals: [] },
     '/api/analytics': {
+        event_reactions: {
+            available: true,
+            as_of: '2026-11-24',
+            next_event: 'US CPI',
+            events: {
+                'FOMC Rate Decision': [{ ticker: 'SPY', releases: 16, up: 7, typical_move_pct: 0.6, normal_move_pct: 0.5, next_5d_pct: 0.4 }],
+                'US CPI': [{ ticker: 'NVDA', releases: 23, up: 14, typical_move_pct: 3.1, normal_move_pct: 1.5, next_5d_pct: -1.2 }, { ticker: 'AMD', releases: 3, up: null, typical_move_pct: null, normal_move_pct: null, next_5d_pct: null }],
+            },
+        },
         portfolio_risk: {
             available: true,
             as_of: '2026-11-24',
@@ -1285,6 +1294,16 @@ async function main() {
         assert(riskText.includes('If the S&P 500 falls 1%, holdings tend to move −1.4%') && riskText.includes('Worst fall, past year −31.2%') && riskText.includes('Daily closes to 2026-11-24'), riskText);
         assert(!/null|NaN|undefined/.test(riskText), 'missing figures show as a dash');
         assert(riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
+
+        const evBox = () => window.document.getElementById('quant-event-reactions');
+        const evRows = () => [...evBox().querySelectorAll('[data-event-table]:not([hidden]) tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent));
+        assert.deepStrictEqual([...evBox().querySelectorAll('[data-event-pick]')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]), [['Fed', 'false'], ['CPI · next', 'true']]);
+        assert.deepStrictEqual(evRows(), [['NVDA', '±3.1%', '±1.5%', '14 of 23', '−1.2%'], ['AMD', '—', '—', '—', '—']]);
+        evBox().querySelector('[data-event-pick="FOMC Rate Decision"]').click();
+        assert.deepStrictEqual(evRows(), [['SPY', '±0.6%', '±0.5%', '7 of 16', '+0.4%']]);
+        window.renderQuantAnalyticsPanel(window._lastQuantAnalytics, null);
+        assert.strictEqual(evRows()[0][0], 'SPY', 'the picked event survives a refresh');
+        evBox().querySelector('[data-event-pick="US CPI"]').click();
 
         const nvdaBadge = window.document.querySelector('td.ticker-cell[data-sec-ticker="NVDA"] .sec-dilution-badge');
         assert(nvdaBadge, 'SEC 72h dilution badge missing on NVDA row');

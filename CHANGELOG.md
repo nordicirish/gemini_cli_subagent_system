@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Feature: reaction to past events (`python/event_reaction.py`, `static/positions_analytics.js`)
+- **Reaction to Past Events** in Portfolio health shows how each holding and SPY moved on past Fed decision, CPI, jobs report and Core PCE days: typical size against a normal day, how often it closed higher, and the typical change over the next five sessions. The next release due opens first. Fewer than 6 releases show **—**.
+- Past dates (December 2024 to November 2026) are the days figures were really published, including those moved by the 2025 and 2026 government shutdowns. Later releases are added from the macro calendar once they have passed.
+- The Council receives the table for the next release only, in `precomputed_analytics.event_reactions`, marked as background. No rule, stop, veto, size or ENH_47/ENH_259 shield setting changes.
+
 ### Feature: beta, fall from high and volatility rank per holding (`python/portfolio_risk.py`, `static/positions_analytics.js`)
 - **Where Your Risk Is** now shows each holding's beta to the S&P 500, distance below its one-year high and 20-day volatility ranked against its own past year, plus the beta and worst one-year fall of today's holdings together. Unknown figures show **—**. The idea came from gs-quant's statistics toolkit; the package is not used.
 - The Council receives the same figures in `precomputed_analytics.portfolio_risk`, with a note that they are background only. They change no rule, stop, veto or size, and are kept apart by name from MANDATE_54's intraday drawdown trigger.

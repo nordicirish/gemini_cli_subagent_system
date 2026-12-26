@@ -30,7 +30,7 @@ CONTEXT_NOTE = (
 )
 
 
-def _daily_closes(hist: Any, sessions: int = LOOKBACK_SESSIONS) -> Optional[pd.Series]:
+def daily_closes(hist: Any, sessions: int = LOOKBACK_SESSIONS) -> Optional[pd.Series]:
     if hist is None or getattr(hist, "empty", True) or "Close" not in hist.columns:
         return None
     close = hist["Close"]
@@ -95,7 +95,7 @@ def compute_portfolio_risk(positions: Any, history_map: Mapping[str, Any]) -> Di
         ticker = str(pos.get("ticker") or "").strip().upper()
         value = float((pos.get("valuation") or {}).get("market_value_usd") or 0)
         # A year, plus enough sessions for its first 20-day volatility reading.
-        long_series = _daily_closes(history_map.get(ticker), YEAR_SESSIONS + VOL_WINDOW)
+        long_series = daily_closes(history_map.get(ticker), YEAR_SESSIONS + VOL_WINDOW)
         series = None if long_series is None else long_series.tail(LOOKBACK_SESSIONS + 1)
         if value <= 0 or series is None or len(series) <= MIN_SESSIONS:
             not_measured.append(ticker)
@@ -119,7 +119,7 @@ def compute_portfolio_risk(positions: Any, history_map: Mapping[str, Any]) -> Di
         return {"available": False, "reason": "Portfolio variance is zero or non-finite.", "not_measured": not_measured}
     risk_shares = weights * (cov @ weights) / variance
     corr = returns.corr()
-    market = _daily_closes(history_map.get(MARKET_TICKER))
+    market = daily_closes(history_map.get(MARKET_TICKER))
     last_year = {t: s.tail(YEAR_SESSIONS) for t, s in year_closes.items()}
     pairs = sorted(
         (

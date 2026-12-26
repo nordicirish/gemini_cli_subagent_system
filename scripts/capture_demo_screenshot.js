@@ -58,7 +58,7 @@ const GUIDE_SHOTS = [
     { file: 'ui-today.png', view: 'today' },
     { file: 'ui-metric-guide.png', view: 'metric-guide' },
     { file: 'ui-table-pro.png', view: 'pro' },
-    { file: 'ui-portfolio.png', view: 'portfolio', height: 1330 },
+    { file: 'ui-portfolio.png', view: 'portfolio', height: 1500 },
     { file: 'ui-execution-ticket.png', view: 'ticket' },
     { file: 'ui-alerts.png', view: 'alerts' },
     { file: 'ui-ai-council-docked.png', view: 'council' },
@@ -187,6 +187,35 @@ function buildDemoApi() {
                 { ticker: 'MSFT', setup: 'PULLBACK_CONTINUATION', strategy_permissible: true, rvol: 1.4 },
                 { ticker: 'TSLA', setup: 'RANGE_WAIT', strategy_permissible: true, rvol: 0.9 },
             ],
+            event_reactions: {
+                available: true, as_of: '2026-12-08', next_event: 'FOMC Rate Decision',
+                events: {
+                    'FOMC Rate Decision': [
+                        { ticker: 'SPY', releases: 16, up: 8, typical_move_pct: 0.7, normal_move_pct: 0.5, next_5d_pct: 0.4 },
+                        { ticker: 'AMD', releases: 16, up: 9, typical_move_pct: 2.4, normal_move_pct: 1.9, next_5d_pct: 1.1 },
+                        { ticker: 'NVDA', releases: 16, up: 9, typical_move_pct: 2.2, normal_move_pct: 1.6, next_5d_pct: 0.8 },
+                        { ticker: 'PLTR', releases: 16, up: 7, typical_move_pct: 3.6, normal_move_pct: 2.3, next_5d_pct: -0.9 },
+                    ],
+                    'US CPI': [
+                        { ticker: 'SPY', releases: 23, up: 13, typical_move_pct: 0.8, normal_move_pct: 0.5, next_5d_pct: 0.3 },
+                        { ticker: 'AMD', releases: 23, up: 12, typical_move_pct: 2.6, normal_move_pct: 1.9, next_5d_pct: -0.4 },
+                        { ticker: 'NVDA', releases: 23, up: 14, typical_move_pct: 2.5, normal_move_pct: 1.6, next_5d_pct: 1.2 },
+                        { ticker: 'PLTR', releases: 23, up: 11, typical_move_pct: 3.1, normal_move_pct: 2.3, next_5d_pct: 0.6 },
+                    ],
+                    'Non-Farm Payrolls': [
+                        { ticker: 'SPY', releases: 23, up: 12, typical_move_pct: 0.6, normal_move_pct: 0.5, next_5d_pct: 0.2 },
+                        { ticker: 'AMD', releases: 23, up: 11, typical_move_pct: 2.1, normal_move_pct: 1.9, next_5d_pct: 0.5 },
+                        { ticker: 'NVDA', releases: 23, up: 12, typical_move_pct: 1.9, normal_move_pct: 1.6, next_5d_pct: 0.7 },
+                        { ticker: 'PLTR', releases: 23, up: 13, typical_move_pct: 2.7, normal_move_pct: 2.3, next_5d_pct: 1.4 },
+                    ],
+                    'Core PCE': [
+                        { ticker: 'SPY', releases: 22, up: 12, typical_move_pct: 0.5, normal_move_pct: 0.5, next_5d_pct: 0.3 },
+                        { ticker: 'AMD', releases: 22, up: 10, typical_move_pct: 1.8, normal_move_pct: 1.9, next_5d_pct: -0.2 },
+                        { ticker: 'NVDA', releases: 22, up: 11, typical_move_pct: 1.7, normal_move_pct: 1.6, next_5d_pct: 0.4 },
+                        { ticker: 'PLTR', releases: 22, up: 12, typical_move_pct: 2.2, normal_move_pct: 2.3, next_5d_pct: 0.9 },
+                    ],
+                },
+            },
             portfolio_risk: {
                 available: true, as_of: '2026-12-08', annual_volatility_pct: 38.2, average_correlation: 0.61, sp500_beta: 1.65, worst_1y_fall: { pct: -32.4, sessions: 251 },
                 holdings: [

@@ -717,6 +717,51 @@ function renderPositionsTable(positions) {
     }).join('');
 }
 
+// Release picked in "Reaction to Past Events"; null follows the next scheduled release.
+let _eventReactionPick = null;
+const EVENT_REACTION_LABELS = [
+    ['FOMC Rate Decision', 'Fed'],
+    ['US CPI', 'CPI'],
+    ['Non-Farm Payrolls', 'Jobs'],
+    ['Core PCE', 'PCE'],
+];
+
+function _eventReactionsHtml(reactions) {
+    const r = reactions && typeof reactions === 'object' ? reactions : null;
+    if (!r || !r.available || !r.events) {
+        return `<div class="empty-msg">${_paEscHtml((r && r.reason) || 'Past event moves not loaded yet')}</div>`;
+    }
+    const shown = EVENT_REACTION_LABELS.filter(([name]) => Array.isArray(r.events[name]) && r.events[name].length);
+    if (!shown.length) return '<div class="empty-msg">No past releases in the price history yet</div>';
+    const has = (name) => shown.some(([n]) => n === name);
+    const pick = has(_eventReactionPick) ? _eventReactionPick : (has(r.next_event) ? r.next_event : shown[0][0]);
+    const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    const size = (v) => (v === null ? '—' : `±${v.toFixed(1)}%`);
+    const buttons = shown.map(([name, label]) => `<button type="button" class="table-view-btn${name === pick ? ' active' : ''}" data-event-pick="${_paEscHtml(name)}" aria-pressed="${name === pick ? 'true' : 'false'}" title="${_paEscHtml(name)}${name === r.next_event ? ' (next scheduled release)' : ''}">${label}${name === r.next_event ? ' · next' : ''}</button>`).join('');
+    const tables = shown.map(([name]) => {
+        const rows = r.events[name].map((row) => {
+            const typical = num(row.typical_move_pct);
+            const normal = num(row.normal_move_pct);
+            const next = num(row.next_5d_pct);
+            const up = num(row.up);
+            const big = typical !== null && normal !== null && normal > 0 && typical >= normal * 1.5;
+            const nextTxt = next === null ? '—' : `${next > 0 ? '+' : (next < 0 ? '−' : '')}${Math.abs(next).toFixed(1)}%`;
+            return `<tr><td>${_paEscHtml(row.ticker)}</td><td class="${big ? 'risk-vol-high' : ''}">${size(typical)}</td><td>${size(normal)}</td>`
+                + `<td>${up === null ? '—' : `${up} of ${Number(row.releases)}`}</td><td>${nextTxt}</td></tr>`;
+        }).join('');
+        return `<div class="colab-tail-risk-table-wrap" data-event-table="${_paEscHtml(name)}"${name === pick ? '' : ' hidden'}><table class="colab-tail-risk-table quant-risk-table" aria-label="Moves on past ${_paEscHtml(name)} days"><thead><tr>
+            <th>Ticker</th>
+            <th title="Middle value of how far the stock moved on release days, up or down (close to close)">Release</th>
+            <th title="The same for days without one of these four releases">Normal</th>
+            <th title="How many release days the stock closed higher">Up</th>
+            <th title="Middle value of the change over the five trading days after the release day">Next 5d</th>
+        </tr></thead><tbody>${rows}</tbody></table></div>`;
+    }).join('');
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(String(r.as_of || '')) ? ` · daily closes to ${r.as_of}` : '';
+    return `<div class="table-view-toggle event-reaction-picker" role="group" aria-label="Past event">${buttons}</div>${tables}`
+        + `<div class="empty-msg">Past two years at most: a small sample, not a forecast${asOf}</div>`;
+}
+
 function renderQuantAnalyticsPanel(analytics, backtest) {
     const panel = document.getElementById('analytics-quant-panel');
     const data = analytics && typeof analytics === 'object' ? analytics : {};
@@ -1008,6 +1053,8 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         riskHtml = `${summaryBar}${rows}${topHtml}${extraPairsHtml}${missing}${asOf}`;
     }
 
+    const eventHtml = _eventReactionsHtml(data.event_reactions);
+
     // Compact sector concentration roll-up (authoritative position weights joined with existing sector mapping).
     let sectorExpHtml = '';
     if (positions.length && _getSectorRotationStatus()) {
@@ -1097,6 +1144,10 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
                     <div class="quant-section-title">Watchlist Setups</div>
                     ${setupsHtml}
                 </div>
+                <div class="quant-section" id="quant-event-reactions">
+                    <div class="quant-section-title">Reaction to Past Events</div>
+                    ${eventHtml}
+                </div>
                 <details class="quant-trim-details">
                     <summary class="quant-section-title">Quick Trim Sizing (${positions.length} holding${positions.length === 1 ? '' : 's'})</summary>
                     ${tranchesHtml}
@@ -1113,6 +1164,19 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
 
 (function _bindPositionsAnalyticsDom() {
     document.addEventListener('click', (ev) => {
+        const eventBtn = ev.target && ev.target.closest ? ev.target.closest('#quant-event-reactions [data-event-pick]') : null;
+        if (eventBtn) {
+            _eventReactionPick = eventBtn.dataset.eventPick;
+            document.querySelectorAll('#quant-event-reactions [data-event-pick]').forEach((b) => {
+                const on = b.dataset.eventPick === _eventReactionPick;
+                if (on) b.classList.add('active'); else b.classList.remove('active');
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            document.querySelectorAll('#quant-event-reactions [data-event-table]').forEach((t) => {
+                t.hidden = t.dataset.eventTable !== _eventReactionPick;
+            });
+            return;
+        }
         const btn = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sort]') : null;
         if (btn) { cyclePositionsSort(btn.dataset.posSort); return; }
         const secJump = ev.target && ev.target.closest ? ev.target.closest('#positions-table [data-pos-sector-jump]') : null;

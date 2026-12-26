@@ -109,6 +109,7 @@ try:
     from alert_sentinel import ALERT_SENTINEL
     from news_alert_monitor import NEWS_ALERT_MONITOR
     from analytics_engine import ANALYTICS_ENGINE
+    from event_reaction import compute_event_reactions
     from portfolio_risk import compute_portfolio_risk
     from decision_backtester import (
         backtest_alert_log,
@@ -140,6 +141,7 @@ except ImportError:
     from python.alert_sentinel import ALERT_SENTINEL
     from python.news_alert_monitor import NEWS_ALERT_MONITOR
     from python.analytics_engine import ANALYTICS_ENGINE
+    from python.event_reaction import compute_event_reactions
     from python.portfolio_risk import compute_portfolio_risk
     from python.decision_backtester import (
         backtest_alert_log,
@@ -651,6 +653,24 @@ def _with_portfolio_risk(analytics: Dict[str, Any]) -> Dict[str, Any]:
         framework.log(f"[System Warning] Portfolio risk failed: {redact_secrets(str(e))}")
         risk = {"available": False, "reason": "Calculation failed."}
     return {**analytics, "portfolio_risk": risk}
+
+
+def _with_event_reactions(analytics: Dict[str, Any], next_event_only: bool = False) -> Dict[str, Any]:
+    """Adds how the holdings moved on past macro releases. The Council gets only the next release's table."""
+    try:
+        import fetch_stocks
+        next_event = ((analytics.get("macro_calendar") or {}).get("next_event") or {}).get("name")
+        tickers = [p.get("ticker") for p in analytics.get("positions") or []]
+        reactions = compute_event_reactions(tickers, fetch_stocks.cache.history, next_event)
+        if next_event_only and reactions["available"]:
+            name = reactions["next_event"]
+            if name is None:
+                return analytics
+            reactions = {**reactions, "events": {name: reactions["events"][name]}}
+    except Exception as e:
+        framework.log(f"[System Warning] Event reactions failed: {redact_secrets(str(e))}")
+        reactions = {"available": False, "reason": "Calculation failed."}
+    return {**analytics, "event_reactions": reactions}
 
 
 try:
@@ -2011,6 +2031,7 @@ def chat_endpoint(req: ChatRequest):
                         ny_dt=agent_framework.ny_now(),
                     )
                     precomputed_analytics = _with_portfolio_risk(precomputed_analytics)
+                    precomputed_analytics = _with_event_reactions(precomputed_analytics, next_event_only=True)
                 except Exception as ae:
                     framework.log(f"[System Warning] Optional precomputed analytics failed: {redact_secrets(str(ae))}")
 
@@ -3708,7 +3729,7 @@ def _maybe_record_regime_hmm_alert(analytics_bundle: Dict[str, Any]) -> None:
 @app.get("/api/analytics")
 def get_precomputed_analytics():
     """Read-only deterministic Regime, Veto, Mandate, and Trim Sizer analytics."""
-    bundle = _with_portfolio_risk(ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context()))
+    bundle = _with_event_reactions(_with_portfolio_risk(ANALYTICS_ENGINE.evaluate(*_load_live_analytics_context())))
     _maybe_record_regime_hmm_alert(bundle)
     return bundle
 

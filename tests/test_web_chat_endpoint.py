@@ -75,6 +75,18 @@ class _IsolatedChatTestMixin:
         with open(os.path.join(ctx_dir, "decision_log.json"), "w", encoding="utf-8") as f:
             json.dump([], f)
         configure_persistence(backend="json", base_dir=self._isolated_tmp.name)
+        # Council replies auto-arm alerts and are filtered by tracked tickers: use neither the Owner's
+        # live alert list nor their current watchlist.
+        monitor = web_server.ALERT_MONITOR.__class__(state_path=os.path.join(self._isolated_tmp.name, "alerts.json"))
+        self._chat_env_patchers = []
+        for target, name, value in (
+            (web_server, "ALERT_MONITOR", monitor),
+            (fetch_stocks, "ALL_TICKERS", ["SPY", "NVDA"]),
+            (fetch_stocks, "TICKERS", ["SPY", "NVDA"]),
+        ):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self._chat_env_patchers.append(patcher)
         self._orig_global_snapshot = fetch_stocks.get_global_state_snapshot()
         if not self._orig_global_snapshot.get("financial_state_valid"):
             ssot_data = get_persistence_service().get_ssot_data()
@@ -90,6 +102,8 @@ class _IsolatedChatTestMixin:
             )
 
     def _teardown_isolated_chat_env(self):
+        for patcher in self._chat_env_patchers:
+            patcher.stop()
         fetch_stocks.publish_global_state_snapshot(self._orig_global_snapshot)
         reset_persistence_service()
         self._isolated_tmp.cleanup()
