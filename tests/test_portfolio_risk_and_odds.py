@@ -48,6 +48,47 @@ class TestPortfolioRisk(unittest.TestCase):
         self.assertLess(calm["risk_share_pct"], 10)
         self.assertEqual(res["not_measured"], ["NEW"])
 
+    def test_beta_fall_from_high_and_volatility_rank(self):
+        rng = np.random.default_rng(3)
+        market = rng.normal(0, 0.01, 300)
+        jumpy_end = np.concatenate([rng.normal(0, 0.005, 280), rng.normal(0, 0.05, 20)])
+        history = {
+            "SPY": _hist(market),
+            "DBL": _hist(2 * market, tz="America/New_York"),
+            "JMP": _hist(jumpy_end),
+        }
+        res = compute_portfolio_risk([_pos("DBL", 300), _pos("JMP", 100)], history)
+        rows = {h["ticker"]: h for h in res["holdings"]}
+        self.assertAlmostEqual(rows["DBL"]["sp500_beta"], 2.0, places=2)
+        self.assertAlmostEqual(res["sp500_beta"], 0.75 * 2 + 0.25 * rows["JMP"]["sp500_beta"], delta=0.02)
+        self.assertGreaterEqual(rows["JMP"]["vol_rank_pct"], 99)
+        closes = history["DBL"]["Close"].tail(252)
+        self.assertAlmostEqual(rows["DBL"]["below_1y_high_pct"], (closes.iloc[-1] / closes.max() - 1) * 100, delta=0.06)
+        self.assertEqual(res["worst_1y_fall"]["sessions"], 251)
+        # Today's share counts: value moves with price, so rebuild it by hand.
+        worth = sum(
+            v * (history[t]["Close"].tail(252) / history[t]["Close"].iloc[-1]).to_numpy() for t, v in (("DBL", 300), ("JMP", 100))
+        )
+        expected = (worth / np.maximum.accumulate(worth) - 1).min() * 100
+        self.assertAlmostEqual(res["worst_1y_fall"]["pct"], expected, delta=0.06)
+        self.assertEqual(res["as_of"], history["DBL"].index[-1].date().isoformat())
+        json.dumps(res, allow_nan=False)
+
+    def test_new_figures_are_none_not_zero_when_unknown(self):
+        res = compute_portfolio_risk([_pos("AAA", 100), _pos("CCC", 100)], self.history)  # no SPY, 80 sessions
+        self.assertTrue(res["available"])
+        self.assertIsNone(res["sp500_beta"])
+        self.assertTrue(all(h["sp500_beta"] is None and h["vol_rank_pct"] is None for h in res["holdings"]))
+        self.assertEqual(res["worst_1y_fall"]["sessions"], 79)
+
+    def test_council_note_keeps_these_apart_from_the_drawdown_rule(self):
+        import web_server
+
+        res = compute_portfolio_risk([_pos("AAA", 100), _pos("CCC", 100)], self.history)
+        _, compact, _ = web_server._compact_data_packet_for_llm([], {"portfolio_risk": res}, [])
+        self.assertIn("not intraday drawdown triggers", compact["portfolio_risk"]["context_note"])
+        self.assertFalse(any("drawdown" in key for key in (*res, *res["holdings"][0])))
+
     def test_unavailable_with_fewer_than_two_measurable_holdings(self):
         res = compute_portfolio_risk([_pos("AAA", 100), {"ticker": "BBB", "valuation": None}], self.history)
         self.assertFalse(res["available"])

@@ -97,7 +97,14 @@ If any detail on a recorded buy or sell needs correcting (shares, fill price, fe
 
 - **Edit holdings & cash:** click **Edit holdings** above Positions to add symbols, enter shares and average cost in EUR, or adjust cash, then **Save changes**. Unsaved rows are protected while you edit. If you change the average cost of a stock you have recorded trades for, and it differs from the cost those trades give, the app asks before saving. It also tells you when the number you typed is the dollar price you paid. **Keep the old cost** puts the previous value back.
 - **Watchlist:** sits beside **Portfolio health & trim plan** and shows each watched stock's live USD price and Day % (click a symbol to open its chart); use **Scan watchlist** to force a fresh signal check.
-- **Portfolio health & trim plan:** which strategies suit the current market, active risk guards, trim sizes, how much of your risk each holding carries and which two move most alike, and your decision backtest hit rate (automatically refreshed when you open the Portfolio tab).
+- **Portfolio health & trim plan:** which strategies suit the current market, active risk guards, trim sizes, how much of your risk each holding carries (explained below), which two move most alike, and your decision backtest hit rate (automatically refreshed when you open the Portfolio tab).
+
+**Where Your Risk Is** (information only; it never changes a rule, stop or position size):
+- **Beta**: how much a stock has tended to move for each 1% move of the S&P 500, over about six months. The line above the table gives the same for all your holdings together, without cash.
+- **From high**: the latest daily close compared with the highest close of the past year.
+- **Volatility**: how jumpy the stock is now compared with its own past year, from 0 (calmest) to 100. 80 or more is marked **High**, 20 or less **Low**.
+- **Worst fall**: the largest drop you would have seen over the past year holding today's shares. If a stock is newer than that, it covers only the days they all traded.
+- **—** means there is not enough price history. The AI Council sees the same figures as background.
 
 ![Portfolio view](images/ui-portfolio.png)
 

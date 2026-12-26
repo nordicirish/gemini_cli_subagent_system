@@ -959,10 +959,37 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         if (risk.average_correlation != null && Number.isFinite(Number(risk.average_correlation))) {
             volSummary.push(`<span>Avg correlation <strong>${Number(risk.average_correlation).toFixed(2)}</strong></span>`);
         }
+        const optNum = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+        const signedPct = (v) => `${v > 0 ? '+' : (v < 0 ? '−' : '')}${Math.abs(v).toFixed(1)}%`;
+        const bookBeta = optNum(risk.sp500_beta);
+        if (bookBeta !== null) {
+            volSummary.push(`<span title="Beta ${bookBeta.toFixed(2)}: how your holdings together have moved for each 1% move of the S&amp;P 500 (SPY) over about six months. Cash is not included.">If the S&amp;P 500 falls 1%, holdings tend to move <strong>${signedPct(-bookBeta)}</strong></span>`);
+        }
+        const worst = risk.worst_1y_fall && typeof risk.worst_1y_fall === 'object' ? risk.worst_1y_fall : null;
+        const worstPct = worst ? optNum(worst.pct) : null;
+        if (worstPct !== null) {
+            const span = Number(worst.sessions) >= 250 ? 'past year' : `past ${Number(worst.sessions)} trading days`;
+            volSummary.push(`<span title="The largest fall from a high to a later low if you had held today's share counts all that time. Only days when every measured holding was trading are counted.">Worst fall, ${span} <strong>${signedPct(worstPct)}</strong></span>`);
+        }
         const summaryBar = volSummary.length ? `<div class="quant-risk-summary">${volSummary.join(' · ')}</div>` : '';
-        const rows = risk.holdings.map((h) =>
-            `<div class="quant-setup-row"><strong>${_paEscHtml(h.ticker)}</strong><span>${Number(h.weight_pct).toFixed(0)}% of value · ${Number(h.risk_share_pct).toFixed(0)}% of risk</span></div>`
-        ).join('');
+        const holdingRows = risk.holdings.map((h) => {
+            const beta = optNum(h.sp500_beta);
+            const below = optNum(h.below_1y_high_pct);
+            const rank = optNum(h.vol_rank_pct);
+            const rankWord = rank === null ? '—' : (rank >= 80 ? 'High' : (rank <= 20 ? 'Low' : 'Normal'));
+            const rankTip = rank === null ? 'Not enough price history' : `20-day volatility is higher than or equal to ${rank.toFixed(0)}% of its readings over the past year`;
+            return `<tr><td>${_paEscHtml(h.ticker)}</td><td>${Number(h.weight_pct).toFixed(0)}%</td><td>${Number(h.risk_share_pct).toFixed(0)}%</td>`
+                + `<td>${beta === null ? '—' : beta.toFixed(2)}</td><td>${below === null ? '—' : signedPct(below)}</td>`
+                + `<td class="${rank !== null && rank >= 80 ? 'risk-vol-high' : ''}" title="${rankTip}">${rankWord}${rank === null ? '' : ` ${rank.toFixed(0)}`}</td></tr>`;
+        }).join('');
+        const rows = `<div class="colab-tail-risk-table-wrap"><table class="colab-tail-risk-table quant-risk-table" aria-label="Risk per holding"><thead><tr>
+            <th>Ticker</th>
+            <th title="Share of your holdings' value">Value</th>
+            <th title="Share of your holdings' total risk">Risk</th>
+            <th title="How much the stock has moved for each 1% move of the S&amp;P 500 (SPY), over about six months. 1.5 means about 1.5%.">Beta</th>
+            <th title="Latest daily close compared with the highest close of the past year">From high</th>
+            <th title="How jumpy the stock is now compared with its own past year: 0 is its calmest, 100 its most volatile">Volatility</th>
+        </tr></thead><tbody>${holdingRows}</tbody></table></div>`;
         const pairs = Array.isArray(risk.most_correlated) ? risk.most_correlated.slice(0, 3) : [];
         const top = pairs[0];
         const extraPairs = pairs.slice(1);
@@ -977,7 +1004,8 @@ function renderQuantAnalyticsPanel(analytics, backtest) {
         const missing = Array.isArray(risk.not_measured) && risk.not_measured.length
             ? `<div class="empty-msg">Not measured: ${_paEscHtml(risk.not_measured.join(', '))}</div>`
             : '';
-        riskHtml = `${summaryBar}${rows}${topHtml}${extraPairsHtml}${missing}`;
+        const asOf = /^\d{4}-\d{2}-\d{2}$/.test(String(risk.as_of || '')) ? `<div class="empty-msg">Daily closes to ${risk.as_of}</div>` : '';
+        riskHtml = `${summaryBar}${rows}${topHtml}${extraPairsHtml}${missing}${asOf}`;
     }
 
     // Compact sector concentration roll-up (authoritative position weights joined with existing sector mapping).

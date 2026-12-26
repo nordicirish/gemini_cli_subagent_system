@@ -105,7 +105,10 @@ const API = {
     '/api/analytics': {
         portfolio_risk: {
             available: true,
-            holdings: [{ ticker: 'NVDA', weight_pct: 40, risk_share_pct: 70 }, { ticker: 'AMD', weight_pct: 60, risk_share_pct: 30 }],
+            as_of: '2026-11-24',
+            sp500_beta: 1.42,
+            worst_1y_fall: { pct: -31.2, sessions: 251 },
+            holdings: [{ ticker: 'NVDA', weight_pct: 40, risk_share_pct: 70, sp500_beta: 1.85, below_1y_high_pct: -12.4, vol_rank_pct: 91 }, { ticker: 'AMD', weight_pct: 60, risk_share_pct: 30 }],
             most_correlated: [{ tickers: ['NVDA', 'AMD'], correlation: 0.81 }],
             not_measured: [],
         },
@@ -1277,7 +1280,11 @@ async function main() {
         assert(btBody.textContent.includes('excl. min-fee floor'), 'friction min-fee-floor note missing from backtest card');
         assert(btBody.textContent.includes('BUY (n=3)') && btBody.textContent.includes('TRIM (n=2)'), 'action-level breakdown missing from backtest card');
         const riskText = window.document.getElementById('quant-portfolio-risk').textContent;
-        assert(riskText.includes('40% of value · 70% of risk') && riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
+        const riskCells = [...window.document.querySelectorAll('#quant-portfolio-risk .quant-risk-table tbody tr:first-child td')].map((td) => td.textContent);
+        assert.deepStrictEqual(riskCells, ['NVDA', '40%', '70%', '1.85', '−12.4%', 'High 91']);
+        assert(riskText.includes('If the S&P 500 falls 1%, holdings tend to move −1.4%') && riskText.includes('Worst fall, past year −31.2%') && riskText.includes('Daily closes to 2026-11-24'), riskText);
+        assert(!/null|NaN|undefined/.test(riskText), 'missing figures show as a dash');
+        assert(riskText.includes('NVDA and AMD (correlation 0.81)'), 'portfolio risk missing from quant panel');
 
         const nvdaBadge = window.document.querySelector('td.ticker-cell[data-sec-ticker="NVDA"] .sec-dilution-badge');
         assert(nvdaBadge, 'SEC 72h dilution badge missing on NVDA row');

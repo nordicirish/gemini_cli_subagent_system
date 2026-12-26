@@ -4042,6 +4042,10 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
     font-variant-numeric: tabular-nums;
 }
 
+.quant-risk-table .risk-vol-high {
+    color: var(--orange, #ffa657);
+}
+
 .quant-corr-details,
 .quant-trim-details,
 .quant-bt-details {
