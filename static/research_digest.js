@@ -39,24 +39,6 @@ function _isSafeColabConnectUrl(url) {
     return /^https:\/\/(colab\.research\.google\.com|colab\.google\.com)\//i.test(String(url || '').trim());
 }
 
-// Research card line: how many Stock Finder ideas are ready, linking to them.
-function renderStockIdeasLink() {
-    const el = document.getElementById('colab-scout-results-link');
-    if (!el) return;
-    const n = Array.isArray(_lastQuantScoutCandidates) ? _lastQuantScoutCandidates.length : 0;
-    if (!n) {
-        el.hidden = true;
-        el.innerHTML = '';
-        return;
-    }
-    const meta = _lastQuantScoutMeta || {};
-    const when = meta.generated_at_utc ? ` · ${_rdEscHtml(String(meta.generated_at_utc).replace('T', ' ').replace(/:\d{2}Z$/, ' UTC'))}` : '';
-    el.hidden = false;
-    _rdSetClass(el, 'is-stale', Boolean(meta.stale));
-    _rdSetClass(el, 'is-fresh', !meta.stale);
-    el.innerHTML = `Stock Finder: ${n} stock idea${n === 1 ? '' : 's'} ready${when}${meta.stale ? ' (stale)' : ''}`;
-}
-
 async function fetchQuantScoutCandidates() {
     const staleEl = document.getElementById('colab-scout-stale-note');
     try {
@@ -73,7 +55,6 @@ async function fetchQuantScoutCandidates() {
             notes: String((data && data.notes) || ''),
             stale: Boolean(payload.freshness && payload.freshness.stale),
         };
-        renderStockIdeasLink();
         if (typeof renderActionBrief === 'function') renderActionBrief(typeof _lastRenderState !== 'undefined' ? _lastRenderState : null, typeof _lastQuantAnalytics !== 'undefined' ? _lastQuantAnalytics : null);
         if (staleEl) {
             staleEl.hidden = !Boolean(payload.loaded && cands.length && _lastQuantScoutMeta.stale);
@@ -149,16 +130,16 @@ function renderNewsDigestMeta(status) {
     const el = document.getElementById('colab-news-digest-meta');
     if (!el) return;
     if (!status || !status.loaded) {
-        el.textContent = 'News digest: not run yet';
+        el.textContent = 'Headline summaries, sentiment and earnings tone for 500+ stocks.';
         el.className = 'colab-digest-meta';
         return;
     }
     const fr = status.freshness || {};
-    const age = Number.isFinite(Number(fr.age_hours)) && fr.age_hours !== null ? `${Number(fr.age_hours).toFixed(1)}h ago` : 'age unknown';
     const model = (_lastNewsDigest && _lastNewsDigest.model_used) || '';
     const isFb = _newsDigestIsFallback(_lastNewsDigest);
-    const fbTag = isFb ? ' · Lexicon/FinBERT fallback — no LLM' : '';
-    el.textContent = `News digest: ${fr.stale ? 'Stale' : 'Fresh'} · ${age} · ${Number(status.item_count || 0)} tickers${model ? ` · ${model}` : ''}${fbTag}`;
+    // Age and freshness are on the card's badge.
+    const source = isFb ? 'Lexicon/FinBERT fallback — no LLM' : model;
+    el.textContent = `${Number(status.item_count || 0)} tickers${source ? ` · ${source}` : ''}`;
     el.className = `colab-digest-meta ${fr.stale ? 'is-stale' : 'is-fresh'}`;
 }
 
@@ -558,16 +539,14 @@ function renderColabCardBadges(artifacts) {
             const meta = document.getElementById(`colab-meta-${key}`);
             if (meta && st && st.loaded) {
                 const cnt = Number(st.item_count || 0);
-                const ageTxt = st.freshness && st.freshness.age_hours != null
-                    ? `${Number(st.freshness.age_hours).toFixed(1)}h ago`
-                    : 'cached';
-                if (key === 'vol_surface') meta.textContent = `${cnt} ticker vol surfaces cached (${ageTxt}).`;
-                else if (key === 'sec_nlp') meta.textContent = `${cnt} held/watched ticker filing scans (${ageTxt}).`;
+                if (key === 'vol_surface') meta.textContent = `${cnt} ticker vol surfaces cached.`;
+                else if (key === 'sec_nlp') meta.textContent = `${cnt} held/watched ticker filing scans.`;
                 else if (key === 'quant_scout') {
                     const screened = Number((_lastQuantScoutMeta && _lastQuantScoutMeta.universe_size) || 0);
+                    const ideas = (Array.isArray(_lastQuantScoutCandidates) && _lastQuantScoutCandidates.length) || cnt;
                     meta.textContent = screened > 0
-                        ? `${cnt} ranked from ${screened} screened (${ageTxt}).`
-                        : `${cnt} ranked candidates scanned (${ageTxt}).`;
+                        ? `${ideas} ranked from ${screened} screened.`
+                        : `${ideas} ranked candidates scanned.`;
                     meta.title = '500+ target universe narrowed by liquidity, history length, and data-availability filters.';
                 }
             }
@@ -627,7 +606,7 @@ async function saveColabScheduleFromUI() {
             [jobStatusEl],
             enabled
                 ? `Session auto-schedule enabled (${jobs.length} jobs · Next: ${(data.schedule && data.schedule.next_slot_et) || '09:45 ET'}).`
-                : 'Session auto-schedule disabled.',
+                : 'Saved. Auto-run is off, so jobs only run when you start them.',
             'status-message inline-feedback colab-feedback-bar active text-green'
         );
     } catch (err) {
@@ -809,21 +788,18 @@ function renderWalkForwardMeta(statusObj, fullPayload = null) {
             : '';
         const gate = effPayload.proposal_gate;
         const gateTxt = gate ? ` · Gate ${gate.eligible ? 'ELIGIBLE' : 'SUPPRESSED'}` : '';
-        el.textContent = `Strategy backtest (T4): Stitched Sharpe ${bSr} → ${cSr}${modalTxt}${gridTxt}${dsrTxt}${pTxt}${gateTxt}`;
+        el.textContent = `Stitched Sharpe ${bSr} → ${cSr}${modalTxt}${gridTxt}${dsrTxt}${pTxt}${gateTxt}`;
         el.className = 'colab-digest-meta is-fresh';
         return;
     }
     if (!statusObj || !statusObj.loaded) {
-        el.textContent = 'Strategy backtest (T4): not run yet';
+        el.textContent = 'Walk-forward test of the trading rules on past prices.';
         el.className = 'colab-digest-meta';
         return;
     }
     const fresh = statusObj.freshness && statusObj.freshness.fresh;
-    const age = statusObj.freshness && statusObj.freshness.age_hours != null
-        ? `${Number(statusObj.freshness.age_hours).toFixed(1)}h ago`
-        : 'cached';
     const deltas = Number(statusObj.item_count || 0);
-    el.textContent = `Strategy backtest (T4): ${deltas} rule delta${deltas === 1 ? '' : 's'} (${age})`;
+    el.textContent = `${deltas} rule delta${deltas === 1 ? '' : 's'} proposed`;
     el.className = `colab-digest-meta ${fresh ? 'is-fresh' : 'is-stale'}`;
 }
 
@@ -856,8 +832,7 @@ function renderRegimeHmmCard(data) {
     const avgCorr = Number(data.avg_corr_20d || 0);
     const corrZ = Number(data.corr_zscore || 0);
     if (cardSummary) {
-        const spike = data.correlation_spike_warning ? ' · Corr Spike!' : '';
-        cardSummary.textContent = `${curLabel} · 5d Stress ${pStress.toFixed(0)}% · Corr ${avgCorr.toFixed(2)} (z=${corrZ.toFixed(1)})${spike}`;
+        cardSummary.textContent = 'Latest results are shown above.';
     }
     if (metaEl) {
         const parts = [
@@ -940,7 +915,7 @@ function renderTailRiskCard(data) {
     const p = data.portfolio;
     const cardSummary = document.getElementById('colab-meta-tail_risk');
     if (cardSummary) {
-        cardSummary.textContent = `5d 99% CVaR ${Number(p.cvar_99_5d_pct || 0).toFixed(1)}% · VIX>30 Stress ${Number(p.stress_vix30_cvar_99_5d_pct || 0).toFixed(1)}%`;
+        cardSummary.textContent = 'Latest results are shown above.';
     }
     if (metaEl) {
         const pathsStr = data.n_paths ? `${Number(data.n_paths).toLocaleString()} paths` : '';
@@ -1251,7 +1226,6 @@ window.ResearchDigest = Object.freeze({
     fetchNewsDigest,
     renderNewsDigestMeta,
     renderUniverseCatalysts,
-    renderStockIdeasLink,
     fetchQuantScoutCandidates,
     renderScoutRankingsModal,
     openScoutRankingsModal,

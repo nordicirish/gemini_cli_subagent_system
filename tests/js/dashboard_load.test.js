@@ -857,7 +857,6 @@ async function main() {
             'fetchNewsDigest',
             'renderNewsDigestMeta',
             'renderUniverseCatalysts',
-            'renderStockIdeasLink',
             'fetchQuantScoutCandidates',
             'renderScoutRankingsModal',
             'openScoutRankingsModal',
@@ -1888,7 +1887,9 @@ async function main() {
         assert(!ucText.includes('SMCI'), 'non-held, non-watchlist names stay out of Today');
 
         const meta = window.document.getElementById('colab-news-digest-meta');
-        assert(meta && meta.textContent.includes('Fresh') && meta.textContent.includes('gemma-4-26b'), `digest freshness/model missing: ${meta && meta.textContent}`);
+        assert(meta && meta.textContent.includes('gemma-4-26b'), `digest model missing: ${meta && meta.textContent}`);
+        const digestBadge = window.document.getElementById('colab-status-news_digest');
+        assert(digestBadge && digestBadge.textContent.includes('Fresh'), `digest freshness badge missing: ${digestBadge && digestBadge.textContent}`);
         const post = colabJobPosts.find((p) => p.path === '/api/colab/jobs/news_digest');
         assert(post, 'Run News & Earnings Digest should POST /api/colab/jobs/news_digest');
     });
@@ -3047,8 +3048,8 @@ async function main() {
 
     // Stock Finder results are one click away from the Research view and the cloud progress banner.
     const siCount = API['/api/colab/artifacts/quant_scout'].data.candidates.length;
-    const siLink = window.document.getElementById('colab-scout-results-link');
-    const siLinkText = siLink.hidden ? '' : siLink.textContent.replace(/\s+/g, ' ').trim();
+    const siLink = window.document.getElementById('colab-meta-quant_scout');
+    const siLinkText = siLink.textContent.replace(/\s+/g, ' ').trim();
     const siOpportunitiesShown = () => !window.document.getElementById('view-opportunities').hidden;
     window.setWorkspaceView('research');
     const siInlineDupBtn = siLink.querySelector('[data-show-stock-ideas]');
@@ -3070,7 +3071,7 @@ async function main() {
     const siRunningChipLink = window.document.querySelector('#colab-pipeline-chips button[data-show-stock-ideas]');
     window.setWorkspaceView('today');
     check('Stock Finder: Research shows how many ideas are ready, and the footer button and finished chip open Opportunities', () => {
-        assert(new RegExp(`^Stock Finder: ${siCount} stock ideas ready(?: · .*)?$`).test(siLinkText), siLinkText);
+        assert(siLinkText.startsWith(`${siCount} ranked `), siLinkText);
         assert(!siInlineDupBtn, 'duplicate inline Show in Opportunities button removed in favor of footer button');
         assert(siLinkOpened, 'the Research Opportunities button opens Opportunities');
         assert(siChip && /Stock Finder \(500\+\) →/.test(siChip.textContent), 'a finished Stock Finder chip is a link');
@@ -4050,6 +4051,10 @@ async function main() {
         check('Research UI redesign: 7 semantic cards, View Results backtest card, HMM state bars, Today warning, and session auto-schedule', () => {
             const cards = window.document.querySelectorAll('#research-content article.colab-card');
             assert.strictEqual(cards.length, 7, `Expected 7 organized Research cards, got ${cards.length}`);
+            ['vol_surface', 'sec_nlp', 'tail_risk', 'regime_hmm', 'quant_scout'].forEach((job) => {
+                const cbs = window.document.querySelectorAll(`.colab-sched-job-cb[data-sched-job="${job}"]`);
+                assert(cbs.length === 1 && cbs[0].closest(`[data-colab-card="${job}"]`), `${job} should have one Auto checkbox, on its own card`);
+            });
             assert(wfCard && !wfCard.hidden, '#colab-walk-forward-card should reveal after clicking View Results');
             assert(wfTbody && wfTbody.textContent.includes('Sharpe Ratio (Stitched OOS)'), `Missing stitched OOS metrics table in backtest card: ${wfTbody && wfTbody.textContent}`);
             assert(wfTbody && wfTbody.textContent.includes('Modal Holdout Sharpe (Untouched)'), `Missing untouched modal holdout row in backtest card: ${wfTbody && wfTbody.textContent}`);
@@ -4341,8 +4346,8 @@ async function main() {
             }
         }
         check('Research Digest module behaviour: digest meta states and Stock Finder search filtering work end-to-end', () => {
-            assert.strictEqual(rdMetaNotRun, 'News digest: not run yet');
-            assert(rdMetaStaleText.includes('Stale') && rdMetaStaleText.includes('30.5h ago') && rdMetaStaleText.includes('12 tickers'),
+            assert(rdMetaNotRun.includes('Headline summaries'), `unexpected not-run text: ${rdMetaNotRun}`);
+            assert(rdMetaStaleText.includes('12 tickers') && !rdMetaStaleText.includes('30.5h'),
                 `unexpected stale meta text: ${rdMetaStaleText}`);
             assert(rdMetaStaleCls.includes('is-stale'), `expected is-stale class, got ${rdMetaStaleCls}`);
             assert(rdSearchHit.includes('SMCI') && rdSearchHit.includes('Server demand lifts outlook'),

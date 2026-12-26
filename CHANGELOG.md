@@ -8,6 +8,10 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: less repetition on Research (`static/index.html`, `static/styles.css`, `static/research_digest.js`)
+- Each scheduled job now has one **Auto** checkbox, on its own card. The separate checkbox row is gone, and so is the fixed "Auto: 2×/day" text that ignored whether the job was ticked.
+- Job cards no longer repeat their title, the age of the result (it is on the badge), or figures shown in the results above. The page has one **Cloud research** heading.
+
 ### Change: Research shows results first (`static/index.html`, `static/styles.css`, `static/research_digest.js`)
 - Regime, tail risk and backtest results are at the top of **Research**. The schedule, job cards and offline import are in a collapsible **Run and schedule cloud jobs** panel below, with the schedule status on its heading.
 - **View Results** on the strategy backtest scrolls to the results it opens.

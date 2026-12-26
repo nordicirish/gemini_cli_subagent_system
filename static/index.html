@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.44">
+    <link rel="stylesheet" href="styles.css?v=19.45">
     <link rel="stylesheet" href="modern_ui.css?v=18.74">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -945,15 +945,12 @@
             <div class="workspace-grid">
                 <!-- Cloud Research (Google Colab) -->
                 <div class="sidebar-card glass-panel manager-card workspace-wide" id="research-card">
-                    <div class="header-row">
-                        <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5a3 3 0 0 1-.2-6A4 4 0 0 1 12 7.2a2.7 2.7 0 0 1-.5 5.3Z"/></svg> Cloud research</h3>
-                    </div>
                     <div id="research-content">
                         <div class="workspace-pane" data-tab-pane="quant-colab" role="tabpanel">
                             <div class="colab-mcp-panel">
                                 <div class="colab-mcp-header">
                                     <div class="colab-header-title">
-                                        <span class="subtitle">Google Colab Cloud Research</span>
+                                        <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5a3 3 0 0 1-.2-6A4 4 0 0 1 12 7.2a2.7 2.7 0 0 1-.5 5.3Z"/></svg> Cloud research</h3>
                                         <span id="colab-mcp-transport-status" class="colab-mcp-transport-pill">Cloud: Checking…</span>
                                     </div>
                                     <button id="colab-run-all-btn" type="button" class="glow-btn outline mini colab-run-all-btn"
@@ -1050,23 +1047,7 @@
                                             <input type="checkbox" switch id="colab-auto-schedule-toggle" class="colab-switch-input">
                                             <span>Auto-run during US session (09:45 · 12:30 · 15:15 ET)</span>
                                         </label>
-                                    </div>
-                                    <div class="colab-schedule-jobs" id="colab-schedule-jobs" role="group" aria-label="Jobs included in session auto-schedule">
-                                        <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45, 12:30, 15:15 ET">
-                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="vol_surface" checked> Options Flow (3×)
-                                        </label>
-                                        <label class="colab-sched-chip" title="L4 GPU (deeper AI filing review on by default to prevent false positives) · Runs 09:45, 12:30, 15:15 ET">
-                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="sec_nlp" checked> Filing Risk (3×)
-                                        </label>
-                                        <label class="colab-sched-chip" title="T4 GPU (~20s) · Runs 09:45 &amp; 15:15 ET">
-                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="tail_risk" checked> Tail Risk T4 (2×)
-                                        </label>
-                                        <label class="colab-sched-chip" title="T4 GPU (~25s, 100% public macro/sector ETFs) · Runs 09:45 &amp; 15:15 ET">
-                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="regime_hmm" checked> Regime HMM T4 (2×)
-                                        </label>
-                                        <label class="colab-sched-chip" title="CPU · 0 GPU CUs · Runs 09:45 &amp; 12:30 ET">
-                                            <input type="checkbox" class="colab-sched-job-cb" data-sched-job="quant_scout" checked> Stock Finder (2×)
-                                        </label>
+                                        <span class="card-hint">Runs the jobs with <strong>Auto</strong> ticked below</span>
                                     </div>
                                 </div>
 
@@ -1083,7 +1064,9 @@
                                         </header>
                                         <p id="colab-meta-vol_surface" class="colab-card-meta">Multi-expiry SVI vol surface &amp; Vanna/Charm Greeks.</p>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 3×/day</span>
+                                            <label class="colab-card-auto" title="CPU · 0 GPU CUs · Runs 09:45, 12:30, 15:15 ET">
+                                                <input type="checkbox" class="colab-sched-job-cb" data-sched-job="vol_surface" checked> Auto 3×/day
+                                            </label>
                                             <button id="colab-run-vol-surface-btn" type="button" class="glow-btn outline mini"
                                                 title="Run Multi-Expiry Options Vol Surface &amp; 2nd-Order Greeks on Colab MCP">▶ Run</button>
                                         </footer>
@@ -1104,7 +1087,9 @@
                                             </label>
                                         </div>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 3×/day (L4 AI)</span>
+                                            <label class="colab-card-auto" title="L4 GPU (deeper AI filing review on by default to prevent false positives) · Runs 09:45, 12:30, 15:15 ET">
+                                                <input type="checkbox" class="colab-sched-job-cb" data-sched-job="sec_nlp" checked> Auto 3×/day
+                                            </label>
                                             <button id="colab-run-sec-nlp-btn" type="button" class="glow-btn outline mini"
                                                 title="Run GPU SEC/Earnings NLP Risk Scan with deeper AI filing review on Colab MCP">▶ Run</button>
                                         </footer>
@@ -1120,7 +1105,9 @@
                                         </header>
                                         <p id="colab-meta-tail_risk" class="colab-card-meta">100k-path <span title="Fat-tailed distribution capturing extreme market swings better than a normal bell curve">Student-t</span> + <span title="Sudden price-gap shock model">Merton jump</span> <span title="Conditional Value at Risk: average loss in the worst tail scenarios">CVaR</span>, VIX&gt;30 stress &amp; gap-stop odds.</p>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <label class="colab-card-auto" title="T4 GPU (~20s) · Runs 09:45 &amp; 15:15 ET">
+                                                <input type="checkbox" class="colab-sched-job-cb" data-sched-job="tail_risk" checked> Auto 2×/day
+                                            </label>
                                             <button id="colab-run-tail-risk-btn" type="button" class="glow-btn outline mini"
                                                 title="Run GPU Fat-Tail Student-t + Merton Jump-Diffusion Monte Carlo CVaR &amp; Stop-Slippage Simulator on Colab T4 (~20s; zero-secret weights only)">▶ Run</button>
                                         </footer>
@@ -1136,7 +1123,9 @@
                                         </header>
                                         <p id="colab-meta-regime_hmm" class="colab-card-meta">4-state macro/sector <span title="Hidden Markov Model: infers latent market regimes and transition probabilities from price/vol history">HMM</span> transition odds &amp; correlation-spike early warning.</p>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <label class="colab-card-auto" title="T4 GPU (~25s, 100% public macro/sector ETFs) · Runs 09:45 &amp; 15:15 ET">
+                                                <input type="checkbox" class="colab-sched-job-cb" data-sched-job="regime_hmm" checked> Auto 2×/day
+                                            </label>
                                             <button id="colab-run-regime-hmm-btn" type="button" class="glow-btn outline mini"
                                                 title="Run GPU 4-State Multi-Asset HMM Regime Probabilities &amp; Correlation Spike Detector on Colab T4 (~25s; public macro ETFs only)">▶ Run</button>
                                         </footer>
@@ -1152,10 +1141,11 @@
                                         </header>
                                         <div class="colab-card-body">
                                             <p id="colab-meta-quant_scout" class="colab-card-meta" title="Targets a 500+ liquid stock universe; final screened count can be lower after liquidity and data-history filters">500+ ticker momentum, <span title="Post-Earnings Announcement Drift: tendency of stocks to continue moving after earnings surprises">PEAD</span> &amp; correlation scan.</p>
-                                            <div id="colab-scout-results-link" class="colab-digest-meta" hidden></div>
                                         </div>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Auto: 2×/day</span>
+                                            <label class="colab-card-auto" title="CPU · 0 GPU CUs · Runs 09:45 &amp; 12:30 ET">
+                                                <input type="checkbox" class="colab-sched-job-cb" data-sched-job="quant_scout" checked> Auto 2×/day
+                                            </label>
                                             <button id="colab-open-opportunities-btn" type="button" class="glow-btn outline mini"
                                                 title="Open Opportunities tab to run or inspect Stock Finder">Opportunities →</button>
                                         </footer>
@@ -1173,7 +1163,7 @@
                                                 <span id="colab-status-backtest_evidence" class="colab-state-pill">Not run</span>
                                             </div>
                                         </header>
-                                        <div id="colab-walk-forward-meta" class="colab-digest-meta">Strategy backtest (T4): not run yet</div>
+                                        <div id="colab-walk-forward-meta" class="colab-digest-meta">Walk-forward test of the trading rules on past prices.</div>
                                         <footer class="colab-card-footer">
                                             <button id="colab-view-walk-forward-btn" type="button" class="glow-btn outline mini"
                                                 title="Display the latest cached GPU walk-forward metrics, DSR, and proposed rule deltas" hidden>View Results</button>
@@ -1190,9 +1180,9 @@
                                                 <span id="colab-status-news_digest" class="colab-state-pill">Not run</span>
                                             </div>
                                         </header>
-                                        <div id="colab-news-digest-meta" class="colab-digest-meta">News digest: not run yet</div>
+                                        <div id="colab-news-digest-meta" class="colab-digest-meta">Headline summaries, sentiment and earnings tone for 500+ stocks.</div>
                                         <footer class="colab-card-footer">
-                                            <span class="colab-card-cadence">Manual (uses L4 CUs)</span>
+                                            <span class="colab-card-cadence">Uses L4 compute units</span>
                                             <button id="colab-run-news-digest-btn" type="button" class="glow-btn outline mini"
                                                 title="Scan headlines for 500+ stocks and summarise the top movers &amp; earnings reporters with an open-weight model on a cloud L4 GPU (~10–15 min, uses Colab compute units; not part of Refresh All)">▶ Run Digest</button>
                                         </footer>
@@ -1447,7 +1437,7 @@
     <script src="watchlist_scout.js?v=19.76"></script>
     <script src="macro_analytics.js?v=19.76"></script>
     <script src="action_brief.js?v=19.77"></script>
-    <script src="research_digest.js?v=19.76"></script>
+    <script src="research_digest.js?v=19.77"></script>
     <script src="market_table.js?v=19.79"></script>
     <script src="app.js?v=19.77"></script>
     <script src="sector_rotation.js?v=19.74"></script>

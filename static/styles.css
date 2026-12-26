@@ -5314,29 +5314,27 @@ td.trade-pnl-cell {
     color: var(--green, #3fb950);
 }
 
-.colab-schedule-jobs {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-}
-
-.colab-sched-chip {
+.colab-card-auto {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: var(--text-xs);
     color: var(--text-secondary);
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--panel-border);
-    background: rgba(255, 255, 255, 0.03);
     cursor: pointer;
 }
 
-.colab-sched-chip input {
+.colab-card-auto input {
     accent-color: var(--accent, #58a6ff);
     margin: 0;
+}
+
+/* Auto-run is off: the per-card choices are kept but not in use */
+.colab-run-controls:has(#colab-auto-schedule-toggle:not(:checked)) .colab-card-auto {
+    opacity: 0.6;
+}
+
+.colab-header-title h3 {
+    flex: none;
 }
 
 .colab-feedback-bar {
