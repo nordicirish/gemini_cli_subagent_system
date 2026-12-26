@@ -8,6 +8,13 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Fix: metric guide no longer cut off by the stock table (`static/market_table.js`, `static/styles.css`, `static/index.html`)
+- The **? Guide** pop-up is drawn above the page, so all of it can be read even when the table shows only a few stocks.
+
+### Docs: new user guide screenshots (`docs/images/`, `scripts/capture_demo_screenshot.js`)
+- All eight guide and README screenshots show the current layouts, using made-up demo data.
+- `node scripts/capture_demo_screenshot.js --guide` retakes them all in about a minute. The script also has new views: `today`, `metric-guide`, `pro`, `ticket` and `alerts`.
+
 ### Change: one Cloud jobs section on Research (`static/index.html`, `static/styles.css`, `static/research_digest.js`, `static/app.js`)
 - The progress banner now sits inside **Cloud research** while Research is open. On other tabs it stays above the page, titled **Cloud jobs**.
 - **Run and schedule cloud jobs** is now **Cloud jobs**, directly under the progress and above the results, still collapsed by default. Each card shows **Running…** or **Failed** for its job, so the banner hides its own job list while the cards are open.

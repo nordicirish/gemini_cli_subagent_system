@@ -2745,6 +2745,7 @@ async function main() {
     check('Stage 2: Metric guide explains GEX / rVol / VWAP / ATR % / RSI and closes on Esc', () => {
         assert.strictEqual(s2GuideOpened, true, 'guide should open on click');
         assert.strictEqual(s2GuidePop.hidden, true, 'guide should close on Esc');
+        assert.strictEqual(s2GuidePop.getAttribute('popover'), 'manual', 'guide is a native popover, so the table box cannot cut it off');
         const txt = s2GuidePop.textContent;
         ['Dealer (GEX)', 'rVol', 'VWAP', 'ATR %', 'RSI', 'Signal'].forEach((k) => assert(txt.includes(k), `guide missing ${k}`));
     });

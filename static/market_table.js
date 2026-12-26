@@ -221,11 +221,34 @@ function _initTableToolbarAndShortcuts() {
     const guideBtn = document.getElementById('metric-guide-btn');
     const guidePop = document.getElementById('metric-guide-popover');
     if (guideBtn && guidePop && !guideBtn._gemGuideBound) {
+        // The table scrolls inside its own box, which would cut the guide off. A native popover is
+        // drawn above the page instead, so it is placed by hand under its button.
+        const placeGuide = () => {
+            if (guidePop.hidden) return;
+            const btn = guideBtn.getBoundingClientRect();
+            const top = Math.max(12, Math.min(btn.bottom + 6, window.innerHeight - guidePop.offsetHeight - 12));
+            const left = Math.max(16, Math.min(btn.right - guidePop.offsetWidth, window.innerWidth - guidePop.offsetWidth - 16));
+            guidePop.style.top = `${top}px`;
+            guidePop.style.left = `${left}px`;
+        };
         const setGuideOpen = (open) => {
+            const wasOpen = !guidePop.hidden;
             guidePop.hidden = !open;
+            if (typeof guidePop.showPopover === 'function' && open !== wasOpen) {
+                if (open) {
+                    guidePop.showPopover();
+                    placeGuide();
+                } else {
+                    guidePop.hidePopover();
+                }
+            }
             guideBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             _mtSetClass(guideBtn, 'active', open);
         };
+        if (typeof guidePop.showPopover === 'function') {
+            window.addEventListener('resize', placeGuide);
+            window.addEventListener('scroll', placeGuide, { passive: true });
+        }
         guideBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             setGuideOpen(guidePop.hidden);

@@ -2,19 +2,21 @@
 /**
  * Demo-data dashboard screenshot — GEM (gemini_cli_subagent_system).
  *
- * Captures the real dashboard UI (static/) with the AI Council docked, filled with made-up demo
- * data, for READMEs and portfolio covers. It never touches the running app, the database or any
+ * Captures the real dashboard UI (static/), filled with made-up demo data, for the user guide,
+ * READMEs and portfolio covers. It never touches the running app, the database or any
  * real holdings: a private local server on 127.0.0.1 serves static/ and answers /api/* from the
  * DEMO_API map below, and a headless Edge/Chrome is driven over the DevTools protocol
  * (Node 24 built-in fetch + WebSocket; zero dependencies).
  *
  * Usage:
  *   node scripts/capture_demo_screenshot.js
- *   node scripts/capture_demo_screenshot.js --out docs/images/ui-ai-council-docked.png --scale 1
+ *   node scripts/capture_demo_screenshot.js --guide      (retake every docs/images/ screenshot)
+ *   node scripts/capture_demo_screenshot.js --view alerts --out alerts.png --scale 1
  *
  * Options:
  *   --out <file>     PNG to write (default .agents/state/screenshots/demo-ai-council.png, gitignored)
- *   --view <name>    view to capture: council (default) or portfolio
+ *   --guide          write all user guide images to docs/images/ (ignores the options below)
+ *   --view <name>    council (default), today, metric-guide, pro, portfolio, ticket or alerts
  *   --scale <n>      device pixel ratio, 1 or 2 (default 2 → 2880x1800 for a 1440x900 viewport)
  *   --width/--height viewport size in CSS px (default 1440x900)
  *
@@ -51,21 +53,32 @@ const BROWSER_CANDIDATES = {
     linux: ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'],
 };
 
+const VIEWS = ['council', 'today', 'metric-guide', 'pro', 'portfolio', 'ticket', 'alerts'];
+const GUIDE_SHOTS = [
+    { file: 'ui-today.png', view: 'today' },
+    { file: 'ui-metric-guide.png', view: 'metric-guide' },
+    { file: 'ui-table-pro.png', view: 'pro' },
+    { file: 'ui-portfolio.png', view: 'portfolio', height: 1180 },
+    { file: 'ui-execution-ticket.png', view: 'ticket' },
+    { file: 'ui-alerts.png', view: 'alerts' },
+    { file: 'ui-ai-council-docked.png', view: 'council' },
+    { file: 'ui-mobile-today.png', view: 'today', width: 390, height: 844 },
+].map((s) => ({ width: 1440, height: 900, scale: 1, ...s, out: path.join(REPO_ROOT, 'docs', 'images', s.file) }));
+
 function parseArgs(argv) {
-    const opts = { out: DEFAULT_OUT, view: 'council', scale: 2, width: 1440, height: 900 };
+    const opts = { guide: false, out: DEFAULT_OUT, view: 'council', scale: 2, width: 1440, height: 900 };
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
         const val = argv[i + 1];
-        if (key === '--out' && val) { opts.out = path.resolve(val); i++; }
+        if (key === '--guide') opts.guide = true;
+        else if (key === '--out' && val) { opts.out = path.resolve(val); i++; }
         else if (key === '--view' && val) { opts.view = val.toLowerCase(); i++; }
         else if (key === '--scale' && val) { opts.scale = Number(val); i++; }
         else if (key === '--width' && val) { opts.width = Number(val); i++; }
         else if (key === '--height' && val) { opts.height = Number(val); i++; }
         else throw new Error(`Unknown or incomplete option: ${key}`);
     }
-    if (!['council', 'portfolio'].includes(opts.view)) {
-        throw new Error('--view must be council or portfolio');
-    }
+    if (!VIEWS.includes(opts.view)) throw new Error(`--view must be one of: ${VIEWS.join(', ')}`);
     for (const k of ['scale', 'width', 'height']) {
         if (!Number.isFinite(opts[k]) || opts[k] <= 0) throw new Error(`--${k} must be a positive number`);
     }
@@ -87,7 +100,7 @@ function buildDemoApi() {
         trend: chg > 0.3 ? 'UP' : (chg < -0.3 ? 'DOWN' : 'FLAT'), ...extra,
     });
     const holdings = [['NVDA', 20, 95.0, 120.5, 1.2], ['AMD', 6, 128.0, 152.3, -0.8], ['PLTR', 15, 118.0, 140.0, -2.1]];
-    const watch = ['MSFT', 'TSLA'];
+    const watch = ['MSFT', 'TSLA', 'AMZN', 'META', 'JPM', 'V'];
     const position = ([ticker, shares, wacEur, price, sessionChg]) => {
         const mv = shares * price;
         const cost = shares * wacEur * RATE;
@@ -106,6 +119,31 @@ function buildDemoApi() {
     };
     const basket = holdings.map(([ticker, shares, wac]) => ({ ticker, shares, wac }));
     const fomc = { name: 'FOMC Rate Decision', date: '2026-12-09', time_et: '14:00', tier: 'TIER_1', hours_away: 19 };
+    const alerts = {
+        rules: [
+            { rule_id: 'demo-1', ticker: 'NVDA', metric: 'price', op: 'crosses_above', target: 122, label: 'HOD Break', source: 'sentinel', enabled: true, trigger_count: 1 },
+            { rule_id: 'demo-2', ticker: 'PLTR', metric: 'price', op: 'crosses_below', target: 140.5, label: 'Stop Breach', source: 'manual', enabled: true, trigger_count: 1 },
+            { rule_id: 'demo-3', ticker: 'MSFT', metric: 'rsi', op: 'crosses_above', target: 70, label: 'RSI Overbought', source: 'manual', enabled: true, trigger_count: 0 },
+        ],
+        unacknowledged_events: [
+            { event_id: 'demo-e1', rule_id: 'demo-2', ticker: 'PLTR', severity: 'critical', label: 'Stop Breach', message: 'PLTR: Stop Breach (price=140.40 crosses_below 140.50)' },
+            { event_id: 'demo-e2', rule_id: 'demo-1', ticker: 'NVDA', severity: 'warning', label: 'HOD Break', message: 'NVDA: HOD Break (price=122.10 crosses_above 122.00)' },
+        ],
+    };
+    const sentinel = { enabled: false, provider: 'local', interval_sec: 600, model_chain: [], api_key_configured: false, last_run: null };
+    const newsMonitor = { config: { enabled: false, interval_sec: 900, use_llm: true }, api_key_configured: false, last_poll: null, recent_hits: [] };
+    const idea = (ticker, sector, score, rs1m, rs3m, rsi, corr) => ({
+        ticker, sector, composite_score: score, rs_1m_pct: rs1m, rs_3m_pct: rs3m, rs_6m_pct: rs3m * 1.4, rsi_14: rsi, corr_to_portfolio: corr,
+        pead_score: 0, adv_usd_m: 400, vol_regime: 'NORMAL', cluster_label: 'LOW_CORR', rationale: `3m RS +${rs3m}%, RSI ${rsi}, corr +${corr}`,
+    });
+    const scoutIdeas = [idea('LLY', 'Healthcare', 74, 7.4, 18.2, 59, 0.12), idea('CAT', 'Industrials', 69, 6.1, 15.5, 60, 0.21), idea('COST', 'Consumer Staples', 63, 4.8, 11.9, 57, 0.15)];
+    const semis = { sector: 'Semiconductors', short_label: 'Semis', etf: 'SMH', phase: 'LEADING', strength_score: 42, flow_score: 42, flow_scaled: 42, momentum_scaled: 18, rrg_quadrant: 'LEADING', rs_5d_pct: '1.40', available: true };
+    const software = { sector: 'Software', short_label: 'Software', etf: 'IGV', phase: 'WEAKENING', strength_score: 25, flow_score: -25, flow_scaled: -25, momentum_scaled: -14, rrg_quadrant: 'LAGGING', rs_5d_pct: '-0.90', available: true };
+    const ladderTier = (tier, label, pct, sharesToSell, limit) => ({
+        tier, label, tranche_pct: pct, sell_shares: sharesToSell, limit_usd: limit,
+        est_proceeds_usd: +(sharesToSell * limit).toFixed(2), est_proceeds_eur: +((sharesToSell * limit) / RATE).toFixed(2),
+        order_text: `SELL ${sharesToSell} NVDA LMT $${limit.toFixed(2)}`,
+    });
     return {
         '/api/tickers': { tickers: holdings.map((h) => h[0]).concat(watch), macro: ['SPY', '^VIX'], macro_labels: { SPY: 'S&P 500', '^VIX': 'CBOE VIX' } },
         '/api/basket': {
@@ -124,17 +162,21 @@ function buildDemoApi() {
             status: 'OPEN', timestamp: now,
             local_storage_state: { mutable_state: { portfolio_snapshot: basket, watched_tickers: watch } },
             tickers: [
-                tk('NVDA', 120.5, 1.2, { fib_forecast: { mode: 'EXTENSION', pA: 118, pB: 122, pC: 119.5, impulse: 4, t1_100: 123.5, t2_1618: 125.97, t3_2618: 129.97,
+                tk('NVDA', 120.5, 1.2, { score: 3, rsi: 61, macd_status: 'BULLISH', net_gex_total: 0.021, volume: 182_400_000, rvol: 1.3, fib_forecast: { mode: 'EXTENSION', pA: 118, pB: 122, pC: 119.5, impulse: 4, t1_100: 123.5, t2_1618: 125.97, t3_2618: 129.97,
                     next_resistance: 122, next_resistance_label: 'Session HOD', distance_to_next_pct: 1.24, daily_peak_target: 122, daily_peak_atr: 123, daily_peak_status: 'EXPANDING', atr_confluence: true } }),
-                tk('AMD', 152.3, -0.8),
-                tk('PLTR', 140.0, -2.1, { fib_forecast: { mode: 'RETRACEMENT', pA: 138, pB: 144, pC: 138, impulse: 6, t1_100: 144, t2_1618: 147.71, t3_2618: 153.71,
+                tk('AMD', 152.3, -0.8, { score: -1, rsi: 47, macd_status: 'NEUTRAL', net_gex_total: 0.004, volume: 31_200_000, rvol: 0.9 }),
+                tk('PLTR', 140.0, -2.1, { score: -2, rsi: 41, vwap: 141.2, macd_status: 'BEARISH', net_gex_total: -0.008, volume: 64_800_000, rvol: 1.6, fib_forecast: { mode: 'RETRACEMENT', pA: 138, pB: 144, pC: 138, impulse: 6, t1_100: 144, t2_1618: 147.71, t3_2618: 153.71,
                     next_resistance: 141, next_resistance_label: '0.500 Retracement', distance_to_next_pct: 0.71, daily_peak_target: 144, daily_peak_atr: 145, daily_peak_status: 'PULLBACK', atr_confluence: false } }),
-                tk('MSFT', 431.2, 0.6),
-                tk('TSLA', 342.8, 1.45),
+                tk('MSFT', 431.2, 0.6, { score: 2, rsi: 56, macd_status: 'BULLISH', net_gex_total: 0.012, volume: 18_900_000, rvol: 1.4 }),
+                tk('TSLA', 342.8, 1.45, { score: 1, rsi: 58, macd_status: 'BULLISH', net_gex_total: -0.003, volume: 88_100_000 }),
+                tk('AMZN', 214.6, 0.9, { score: 3, rsi: 60, macd_status: 'BULLISH', net_gex_total: 0.009, volume: 34_500_000, rvol: 1.2 }),
+                tk('META', 612.4, -0.4, { score: 0, rsi: 50, macd_status: 'NEUTRAL', net_gex_total: 0.002, volume: 11_300_000, rvol: 0.8 }),
+                tk('JPM', 268.9, 0.5, { score: 2, rsi: 57, macd_status: 'BULLISH', net_gex_total: 0.005, volume: 8_700_000 }),
+                tk('V', 321.7, -1.1, { score: -2, rsi: 43, macd_status: 'BEARISH', net_gex_total: -0.002, volume: 6_100_000, rvol: 1.2 }),
                 tk('SPY', 718.68, -0.5, { net_gex_total: -0.013 }),
                 tk('^VIX', 21.73, -8.74),
             ],
-            alerts: { rules: [], unacknowledged_events: [], active_rules_count: 0, unacknowledged_count: 0 },
+            alerts: { ...alerts, active_rules_count: alerts.rules.length, unacknowledged_count: alerts.unacknowledged_events.length },
         },
         '/api/analytics': {
             regime: { volatility_state: 'ELEVATED_VOLATILITY', strategy_permissibility: { Momentum_Breakouts: false, Episodic_Pivots: false, Long_Pullback_Continuations: true, Short_Pullback_Continuations: false, Mean_Reversion: true } },
@@ -154,6 +196,10 @@ function buildDemoApi() {
                 ],
                 most_correlated: [{ tickers: ['NVDA', 'AMD'], correlation: 0.74 }],
                 not_measured: [],
+            },
+            colab_regime_hmm: {
+                loaded: true, fresh: true, sessions_used: 500, current_state: 'ROTATION_CHOP', p_stress_or_crisis_5d_pct: 24.0,
+                avg_corr_20d: 0.41, corr_zscore: 0.6, correlation_spike_warning: false, stress_early_warning: false,
             },
             colab_sec_nlp: {
                 loaded: true, fresh: true, stale: false, generated_at_utc: now, model_used: 'ProsusAI/finbert',
@@ -186,7 +232,56 @@ function buildDemoApi() {
                 },
             ],
         },
-        '/api/alerts': { rules: [], unacknowledged_events: [] },
+        '/api/alerts': { ...alerts, sentinel, news_monitor: newsMonitor },
+        '/api/alert_sentinel': sentinel,
+        '/api/analytics/sector_rotation': {
+            available: true, state: 'CALM', as_of_date: '2026-12-08', gics_available: 11, gics_total: 11,
+            rotation_index: 34, rotation_index_prev_5d: 30, rotation_index_delta_5d: 4, intensity_label: 'MODERATE', macro_tilt: 'NEUTRAL',
+            sectors: [], early_inflows: [], early_outflows: [], held_outflow_warnings: [], held_inflow_tailwinds: [], watchlist_inflow_leaders: [],
+            ticker_sectors: { NVDA: semis, AMD: semis, PLTR: software },
+        },
+        '/api/analytics/bond_stress': {
+            available: true, state: 'CALM', both_rising: false, lookback_obs: 20, reason: null,
+            thresholds: { watch: { yield_bp: '10', spread_bp: '15' }, warning: { yield_bp: '25', spread_bp: '50' } },
+            series: {
+                DGS10: { available: true, label: '10Y Treasury yield', prior_pct: '4.10', latest_pct: '4.14', change_bp: '4', latest_date: '2026-12-07' },
+                BAMLH0A0HYM2: { available: true, label: 'US High Yield spread (OAS)', prior_pct: '3.05', latest_pct: '3.02', change_bp: '-3', latest_date: '2026-12-04' },
+            },
+        },
+        '/api/analytics/execution': {
+            source: 'python_deterministic',
+            macro_calendar: { shield_active: true, stop_tighten_factor: 0.5 },
+            cash_reconciliation: { proof: 'Proof: Internally verified 2500.00 EUR Cash Active / 0.00 EUR Allocated this cycle = 2500.00 EUR Unallocated' },
+            positions: [{
+                ticker: 'NVDA', shares: 20, price: 120.5, sweep_limit_usd: 119.9,
+                tranches: { '25pct': { sell_shares: 5 }, '50pct': { sell_shares: 10 }, '100pct': { sell_shares: 20 } },
+                trailing_stop: { anchor_price: 119.9, anchor_source: 'vwap', pct_distance_from_anchor: 0.5, effective_stop_pct: 1.0, effective_stop_price: 118.7 },
+                fib_limit_ladder: [ladderTier('T1', '1.000 Measured Move', 25, 5, 123.19), ladderTier('T2', '1.618 Golden Ratio', 50, 10, 125.66)],
+                order_directives: [],
+            }],
+            order_directives: [],
+        },
+        '/api/analytics/peak/NVDA': {
+            status: 'ok', ticker: 'NVDA', p50_peak_usd: 122.6, p75_peak_usd: 124.1, predicted_peak_low_usd: 122.6, predicted_peak_high_usd: 124.1,
+            front_run_sell_limit_usd: 122.29, exhaustion_score: 35, exhaustion_state: 'BUILDING', signals: [],
+            profile: { status: 'ok', sessions_analyzed: 60, median_peak_time_et: '10:05', peak_window_start_et: '09:45', peak_window_end_et: '10:45', pct_peaking_before_1030: 58.3, avg_fade_from_peak_pct: -2.1 },
+        },
+        '/api/analytics/buyback/NVDA': {
+            ticker: 'NVDA', as_of_et: '12:55', borrow: { warn: false, text: '0.3% a year (2026-12-08). Low.' },
+            checks: [
+                { label: 'VIX falling', ok: true, detail: '21.73, below its 20 EMA of 22.40' },
+                { label: 'Price above VWAP', ok: true, detail: '$120.50, above $119.90' },
+            ],
+        },
+        '/api/colab/status': {
+            transport: { mode: 'cli', ready: true },
+            artifacts: { quant_scout: { loaded: true, item_count: scoutIdeas.length, freshness: { fresh: true, stale: false, age_hours: 1.0, ttl_hours: 48 } } },
+            pipeline: { state: 'idle', jobs: {} },
+        },
+        '/api/colab/artifacts/quant_scout': {
+            artifact_type: 'quant_scout', loaded: true, freshness: { fresh: true, stale: false, age_hours: 1.0, ttl_hours: 48 },
+            data: { schema_version: '2.0', universe_size: 520, candidates: scoutIdeas },
+        },
         '/api/proposals': { status: 'success', proposals: [] },
     };
 }
@@ -206,10 +301,11 @@ const DEMO_COUNCIL_REPLY = [
 // ── Local demo server ─────────────────────────────────────────────────────────────────────
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
-function createDemoServer(api) {
+function createDemoServer() {
     return http.createServer((req, res) => {
         const pathname = new URL(req.url, `http://127.0.0.1:${SERVER_PORT}`).pathname;
         if (pathname.startsWith('/api')) {
+            const api = buildDemoApi(); // rebuilt each time so "updated" timestamps stay current
             const body = api[pathname] !== undefined ? api[pathname] : (req.method === 'GET' ? {} : { status: 'success' });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify(body));
@@ -254,56 +350,68 @@ async function connectCdp() {
     return { send, close: () => ws.close() };
 }
 
+// Runs in the page once the dashboard has rendered; returns 'ok' or what went wrong.
+function prepareExpression(view) {
+    const body = {
+        today: `window.setWorkspaceView('today');`,
+        'metric-guide': `window.setWorkspaceView('today'); document.getElementById('metric-guide-btn').click();`,
+        pro: `window.setWorkspaceView('today'); document.getElementById('table-view-pro-btn').click();`,
+        portfolio: `window.setWorkspaceView('portfolio');`,
+        ticket: `await window.openExecutionPlanModal('NVDA');`,
+        alerts: `window.setWorkspaceView('alerts');`,
+        council: `
+            const ui = window.chatUI;
+            if (!ui) return 'chatUI not found';
+            ui.show();
+            ui.appendMessage('user', 'Review my portfolio before the FOMC decision.', false);
+            ui.appendMessage('ai', ${JSON.stringify(DEMO_COUNCIL_REPLY)}, false, 0, null, 'gemini-helium-high');
+            await new Promise((r) => setTimeout(r, 800));
+            const replies = document.querySelectorAll('.modern-message.ai');
+            if (replies.length) replies[replies.length - 1].scrollIntoView({ block: 'start' });`,
+    }[view];
+    return `(async () => { try { ${body} window.scrollTo(0, 0); return 'ok'; } catch (err) { return String(err); } })()`;
+}
+
+async function captureShot(cdp, shot) {
+    // Start each picture from a first visit, so a setting from the previous one (Pro table, open chat) is not kept.
+    await cdp.send('Page.navigate', { url: 'about:blank' });
+    await cdp.send('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${SERVER_PORT}`, storageTypes: 'all' });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: shot.width, height: shot.height, deviceScaleFactor: shot.scale, mobile: false });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${SERVER_PORT}/` });
+    await sleep(5000); // let the dashboard poll the demo API and render
+    const evaluated = await cdp.send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression: prepareExpression(shot.view) });
+    const status = evaluated.result && evaluated.result.result && evaluated.result.result.value;
+    if (status !== 'ok') throw new Error(`Could not prepare view (${shot.view}): ${status}`);
+    await sleep(1500);
+    const png = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    fs.mkdirSync(path.dirname(shot.out), { recursive: true });
+    fs.writeFileSync(shot.out, Buffer.from(png.result.data, 'base64'));
+    console.log(`Saved ${shot.out} (${shot.width * shot.scale}x${shot.height * shot.scale})`);
+}
+
 async function main() {
     const opts = parseArgs(process.argv.slice(2));
+    const shots = opts.guide ? GUIDE_SHOTS : [opts];
     const browserPath = findBrowser();
-    const server = createDemoServer(buildDemoApi());
+    const server = createDemoServer();
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(SERVER_PORT, '127.0.0.1', resolve); });
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-demo-shot-'));
     const browser = spawn(browserPath, [
         '--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profileDir}`,
-        '--hide-scrollbars', '--no-first-run', `--window-size=${opts.width},${opts.height}`, 'about:blank',
+        '--hide-scrollbars', '--no-first-run', `--window-size=${shots[0].width},${shots[0].height}`, 'about:blank',
     ], { stdio: 'ignore' });
     let cdp = null;
     try {
         cdp = await connectCdp();
         await cdp.send('Page.enable');
         await cdp.send('Runtime.enable');
-        await cdp.send('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: opts.scale, mobile: false });
-        await cdp.send('Page.navigate', { url: `http://127.0.0.1:${SERVER_PORT}/` });
-        await sleep(6000); // let the dashboard poll the demo API and render
-        const evalExpr = opts.view === 'portfolio'
-            ? `(async () => {
-                if (typeof window.setWorkspaceView !== 'function') return 'setWorkspaceView not found';
-                window.setWorkspaceView('portfolio');
-                await new Promise((r) => setTimeout(r, 900));
-                window.scrollTo(0, 0);
-                return 'ok';
-            })()`
-            : `(async () => {
-                const ui = window.chatUI;
-                if (!ui) return 'chatUI not found';
-                ui.show();
-                ui.appendMessage('user', 'Review my portfolio before the FOMC decision.', false);
-                ui.appendMessage('ai', ${JSON.stringify(DEMO_COUNCIL_REPLY)}, false, 0, null, 'gemini-helium-high');
-                await new Promise((r) => setTimeout(r, 800));
-                const replies = document.querySelectorAll('.modern-message.ai');
-                if (replies.length) replies[replies.length - 1].scrollIntoView({ block: 'start' });
-                window.scrollTo(0, 0);
-                return 'ok';
-            })()`;
-        const evaluated = await cdp.send('Runtime.evaluate', {
-            returnByValue: true,
-            awaitPromise: true,
-            expression: evalExpr,
-        });
-        const status = evaluated.result && evaluated.result.result && evaluated.result.result.value;
-        if (status !== 'ok') throw new Error(`Could not prepare view (${opts.view}): ${status}`);
-        await sleep(1500);
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        fs.mkdirSync(path.dirname(opts.out), { recursive: true });
-        fs.writeFileSync(opts.out, Buffer.from(shot.result.data, 'base64'));
-        console.log(`Saved ${opts.out} (${opts.width * opts.scale}x${opts.height * opts.scale})`);
+        // No fades, so nothing is photographed halfway. Other animations stay on: with none at all, headless captures stall.
+        await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('DOMContentLoaded', () => {
+            const style = document.createElement('style');
+            style.textContent = '*, *::before, *::after { transition: none !important; } .modal-overlay, .modal-overlay * { animation: none !important; }';
+            document.head.appendChild(style);
+        });` });
+        for (const shot of shots) await captureShot(cdp, shot);
     } finally {
         if (cdp) cdp.close();
         browser.kill();
