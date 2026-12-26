@@ -2013,7 +2013,7 @@ async function main() {
         const verEl = window.document.querySelector('header .version');
         assert.strictEqual(verEl, null, 'Version number should be removed from header');
         const h1El = window.document.querySelector('header h1');
-        assert(h1El && h1El.textContent.trim() === 'GEM Co-pilot', `Expected GEM Co-pilot heading, got ${h1El && h1El.textContent}`);
+        assert(h1El && h1El.textContent.trim() === 'GEM Copilot', `Expected GEM Copilot heading, got ${h1El && h1El.textContent}`);
         const navActions = window.document.querySelector('.workspace-nav-wrap .workspace-nav-actions');
         assert(navActions && navActions.querySelector('#launch-chat-btn') && navActions.querySelector('#open-charts-btn') && navActions.querySelector('#app-settings-btn'),
             'Ask AI Council, Charts, and Settings should live inside .workspace-nav-actions');

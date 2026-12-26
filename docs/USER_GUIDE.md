@@ -14,7 +14,7 @@ The dashboard has five views. Switch with the tabs under the header or press **`
 |---|---|
 | **Today** (`1`) | Market overview cards, your portfolio summary, **Today's Brief**, and the live stock table |
 | **Portfolio** (`2`) | Positions with value & P&L, holdings/cash editor, watchlist, portfolio health & trim plan |
-| **Opportunities** (`3`) | **Sector rotation & early warning** (with 5D alert hit-rate & tunable thresholds), Stock Finder (500+ stocks), and Sector Themes |
+| **Opportunities** (`3`) | Stock Finder (500+ stocks), Sector Themes, and **Sector rotation & early warning** (with 5D alert hit-rate & tunable thresholds) |
 | **Alerts** (`4`) | Every active alert, your price/indicator triggers, and automatic trigger tuning |
 | **Research** (`5`) | Google Colab cloud research and strategy evidence |
 
@@ -111,7 +111,9 @@ If any detail on a recorded buy or sell needs correcting (shares, fill price, fe
 
 ## 6. Finding New Stocks (**Opportunities**)
 
-**Sector rotation board** (top of Opportunities) shows where money is moving between 15 sector ETFs, compared with the S&P 500 (SPY). It is advisory only.
+The Stock Finder is at the top of the view, with the sector rotation board below it.
+
+**Sector rotation board** shows where money is moving between 15 sector ETFs, compared with the S&P 500 (SPY). It is advisory only.
 - **Market rotation** card: how much money is moving between sectors (0–100), **where it is heading** (e.g. `→ toward Defensives`, or `led by Energy` when there is no clear group), and a **▲/▼ 5D** chip showing whether rotation is speeding up or calming down compared with 5 trading days ago.
 - **Rotation map**: each sector is a dot. Left–right is its **Flow** (is it beating SPY more or less than it usually does?); up–down is its **Momentum** (is that getting better or worse?). The four corners are **Leading** (strong and still improving), **Weakening** (strong but fading), **Lagging** (weak and still getting weaker) and **Improving** (weak but recovering). Sectors usually move clockwise through them: Improving → Leading → Weakening → Lagging. The arrowhead on each dot points the way it has moved over the last 3 trading days. Hover over (or tab to) a sector to see the path it took over the last 10 trading days while the others fade, or tick **Show all 10-day trails** to see every path at once. Held sectors have a white ring. Click a dot to jump to its row in the table. The map follows the table's filter buttons.
 - **Flow** column: a signed score from −100 to +100. **Plus (green, bar to the right)** means money is rotating **into** the sector; **minus (red, bar to the left)** means it is rotating **out**. Each sector is compared with **its own last 40 trading days**, so a quiet sector and a jumpy one are judged on the same footing; **±100 is a very unusual move** (about three times the sector's normal swing). The table sorts by Flow, so the strongest inflows are at the top and the strongest outflows at the bottom. Hover for the underlying RS-Ratio and the sector's corner on the map.

@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Opportunities and Alerts use desktop width better (`static/index.html`, `static/styles.css`)
+- **Opportunities** starts with the Stock Finder. On wide screens the rotation summary and map sit beside the sector table instead of above it.
+- **Alerts** shows fired alerts on the left and triggers, auto-tune and news settings in a column on the right. Both views stack as before when space is tight.
+- The header title is now **GEM Copilot**.
+
 ### Change: Today view puts the stock table first on desktop (`static/index.html`, `static/styles.css`, `static/action_brief.js`)
 - On wide screens the portfolio totals share a row with the index cards, and Today's Brief sits in a column beside the stock table. When space is tight (Council docked on a smaller screen) or in **Pro (14)**, the brief moves below the table. On phones it stays above.
 - Brief items are shorter: long descriptions are cut to fit, with the full text on hover.

@@ -6550,3 +6550,42 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
         font-size: var(--text-xs);
     }
 }
+
+/* ─── Opportunities: rotation summary + map beside the sector table (which needs about 1030px) ─── */
+.rot-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+}
+
+.rot-side {
+    min-width: 0;
+}
+
+.rot-body .sector-rotation-table-wrap {
+    min-width: 0;
+}
+
+@container gem-shell (min-width: 1510px) {
+    .rot-body {
+        grid-template-columns: minmax(0, 1fr) 1036px;
+        gap: 12px;
+        margin-bottom: 12px;
+    }
+    .rot-side .sector-rotation-kpis {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .rot-side .rot-map-details {
+        margin-bottom: 0;
+    }
+}
+
+/* ─── Alerts: fired alerts on the left, triggers and settings on the right ─── */
+@container gem-shell (min-width: 900px) {
+    #view-alerts .workspace-grid {
+        grid-template-columns: minmax(0, 1fr) 400px;
+    }
+    #view-alerts .workspace-grid > .workspace-wide {
+        grid-column: auto;
+    }
+}

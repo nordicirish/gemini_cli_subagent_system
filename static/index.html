@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.42">
+    <link rel="stylesheet" href="styles.css?v=19.43">
     <link rel="stylesheet" href="modern_ui.css?v=18.74">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,7 +36,7 @@
             <div class="header-content">
                 <div class="brand">
                     <div class="pulse-indicator" id="live-indicator"></div>
-                    <h1 title="Gemini Gem Dashboard">GEM Co-pilot</h1>
+                    <h1 title="Gemini Gem Dashboard">GEM Copilot</h1>
                 </div>
                 <div class="system-status">
                     <div class="status-item">
@@ -597,94 +597,6 @@
         <section id="view-opportunities" class="workspace-view" data-view="opportunities" role="tabpanel"
             aria-labelledby="nav-opportunities" aria-label="Opportunities" hidden>
             <div class="workspace-grid">
-                <!-- Sector Rotation Strength & Early Warning Board -->
-                <div class="sidebar-card glass-panel manager-card workspace-wide" id="sector-rotation-card">
-                    <div class="header-row rot-header-row">
-                        <div class="rot-title-group">
-                            <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M10.5 5.5L9 9L5.5 10.5L7 7Z"/></svg> Sector rotation &amp; early warning</h3>
-                            <span id="sector-rotation-asof" class="card-hint">11 GICS + 4 thematic ETFs vs SPY · advisory only</span>
-                        </div>
-                        <div class="rot-header-controls">
-                            <div class="rot-filter-pills" role="group" aria-label="Filter sectors">
-                                <button type="button" class="table-filter-pill active" data-rot-filter="all" aria-pressed="true">All (15)</button>
-                                <button type="button" class="table-filter-pill" data-rot-filter="gics" aria-pressed="false">11 GICS</button>
-                                <button type="button" class="table-filter-pill" data-rot-filter="themes" aria-pressed="false">Themes</button>
-                                <button type="button" class="table-filter-pill" data-rot-filter="signals" aria-pressed="false" title="Show only Rotating In or Rotating Out sectors">In / Out</button>
-                            </div>
-                            <button type="button" id="sector-rotation-refresh-btn" class="glow-btn outline mini"
-                                title="Refresh sector ETF relative strength and volume flow">↻ Refresh</button>
-                        </div>
-                    </div>
-                    <div id="sector-rotation-kpis" class="sector-rotation-kpis" aria-label="Sector rotation summary">
-                        <div class="rot-kpi-card rot-kpi-headline">
-                            <span class="rot-kpi-label" title="How much money is moving between sectors (0–100), where it is heading, and how that has changed over 5 sessions">Market rotation</span>
-                            <div class="rot-kpi-value-row">
-                                <strong id="rot-kpi-strength-val" class="rot-kpi-main">—</strong>
-                                <span id="rot-kpi-direction" class="rot-kpi-direction">—</span>
-                                <span id="rot-kpi-trend" class="rot-trend-chip" hidden>—</span>
-                                <span id="rot-kpi-intensity-pill" class="rot-intensity-pill" hidden>—</span>
-                            </div>
-                            <div class="rot-strength-track" aria-hidden="true">
-                                <div id="rot-kpi-strength-meter" class="rot-strength-fill" style="width: 0%;"></div>
-                            </div>
-                            <span id="rot-kpi-strength-sub" class="rot-kpi-sub">Waiting for daily ETF bars vs SPY…</span>
-                        </div>
-                        <div class="rot-kpi-card">
-                            <span class="rot-kpi-label">Portfolio &amp; watchlist exposure</span>
-                            <strong id="rot-kpi-exposure-val" class="rot-kpi-main">—</strong>
-                            <span id="rot-kpi-exposure-sub" class="rot-kpi-sub">Checks holdings and watchlist for sector flow</span>
-                        </div>
-                    </div>
-                    <details id="sector-rotation-map-details" class="rot-map-details" open>
-                        <summary class="rot-map-summary">Rotation map <span class="rot-map-hint">Flow (→) vs momentum (↑) · arrow = direction over the last 3 sessions · hover a sector for its 10-day trail</span></summary>
-                        <label class="rot-map-toggle"><input type="checkbox" id="sector-rotation-map-trails"> Show all 10-day trails</label>
-                        <div id="sector-rotation-map" class="rot-map-wrap"></div>
-                        <p class="rot-map-caption">Sectors usually turn clockwise: <span class="rrg-improving">Improving</span> → <span class="rrg-leading">Leading</span> → <span class="rrg-weakening">Weakening</span> → <span class="rrg-lagging">Lagging</span>. Click a dot to find it in the table. Advisory only.</p>
-                    </details>
-                    <div id="sector-rotation-status-msg" class="status-message inline-feedback" role="status" aria-live="polite"></div>
-                    <span id="sector-rotation-sort-status" class="sr-only" role="status" aria-live="polite"></span>
-                    <div tabindex="0" role="region" aria-labelledby="sector-rotation-caption" class="sector-rotation-table-wrap">
-                        <table id="sector-rotation-table" class="sector-rotation-table">
-                            <caption id="sector-rotation-caption" class="sr-only">Sector rotation relative strength and volume flow versus S&amp;P 500 (SPY)</caption>
-                            <thead>
-                                <tr>
-                                    <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="sector" aria-description="Sortable">Sector<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" data-type="text" title="Short-term sector phase based on 5D/20D relative strength vs SPY"><button type="button" class="rot-sort-btn" data-rot-sort="phase" aria-description="Sortable">Phase (5D/20D)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed 40-session RRG flow score −100…+100: relative strength vs SPY compared with the sector's own last 40 sessions (±100 ≈ 3 standard deviations). Positive = rotating in, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow (40D RRG)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number" title="Line: Flow over the last 10 sessions. Number: momentum −100…+100, how fast Flow is improving (+) or deteriorating (−)"><button type="button" class="rot-sort-btn" data-rot-sort="momentum" aria-description="Sortable">Momentum<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_5d_pct" aria-description="Sortable">5D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_20d_pct" aria-description="Sortable">20D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rvol_5d" aria-description="Sortable">Vol Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
-                                    <th scope="col">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody id="sector-rotation-tbody">
-                                <tr><td colspan="8" class="empty-msg">Loading sector rotation telemetry…</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    <details id="sector-rotation-tuning-details" class="rot-tuning-details">
-                        <summary class="rot-tuning-summary">
-                            <span id="rot-tuning-summary-perf">5D alert hit rate: — (no scored alerts yet)</span>
-                            <span class="rot-tuning-summary-right">
-                                <span id="rot-tuning-pending-badge" class="rot-intensity-pill moderate" hidden>0 pending</span>
-                                <span id="rot-tuning-mode-badge" class="rot-intensity-pill low">Defaults</span>
-                            </span>
-                        </summary>
-                        <div class="rot-tuning-body">
-                            <div id="sector-rotation-perf-grid" class="rot-perf-grid"></div>
-                            <div class="rot-thresholds-bar">
-                                <div id="sector-rotation-thresholds-list" class="rot-thresholds-list"></div>
-                                <div class="rot-thresholds-actions">
-                                    <button type="button" id="sector-rotation-open-council-btn" class="glow-btn outline mini" hidden>Review in AI Council</button>
-                                    <button type="button" id="sector-rotation-reset-thresholds-btn" class="glow-btn outline mini" disabled
-                                        title="Restore default sector rotation thresholds">Reset defaults</button>
-                                </div>
-                            </div>
-                        </div>
-                    </details>
-                </div>
-
                 <!-- Unified Discovery Manager (Quant Screen + Sector AI) -->
                 <div class="sidebar-card glass-panel manager-card workspace-wide">
                     <div class="header-row">
@@ -818,6 +730,98 @@
                     </div>
                 </div>
 
+                <!-- Sector Rotation Strength & Early Warning Board -->
+                <div class="sidebar-card glass-panel manager-card workspace-wide" id="sector-rotation-card">
+                    <div class="header-row rot-header-row">
+                        <div class="rot-title-group">
+                            <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M10.5 5.5L9 9L5.5 10.5L7 7Z"/></svg> Sector rotation &amp; early warning</h3>
+                            <span id="sector-rotation-asof" class="card-hint">11 GICS + 4 thematic ETFs vs SPY · advisory only</span>
+                        </div>
+                        <div class="rot-header-controls">
+                            <div class="rot-filter-pills" role="group" aria-label="Filter sectors">
+                                <button type="button" class="table-filter-pill active" data-rot-filter="all" aria-pressed="true">All (15)</button>
+                                <button type="button" class="table-filter-pill" data-rot-filter="gics" aria-pressed="false">11 GICS</button>
+                                <button type="button" class="table-filter-pill" data-rot-filter="themes" aria-pressed="false">Themes</button>
+                                <button type="button" class="table-filter-pill" data-rot-filter="signals" aria-pressed="false" title="Show only Rotating In or Rotating Out sectors">In / Out</button>
+                            </div>
+                            <button type="button" id="sector-rotation-refresh-btn" class="glow-btn outline mini"
+                                title="Refresh sector ETF relative strength and volume flow">↻ Refresh</button>
+                        </div>
+                    </div>
+                    <!-- Summary + map beside the sector table on wide screens -->
+                    <div class="rot-body">
+                    <div class="rot-side">
+                    <div id="sector-rotation-kpis" class="sector-rotation-kpis" aria-label="Sector rotation summary">
+                        <div class="rot-kpi-card rot-kpi-headline">
+                            <span class="rot-kpi-label" title="How much money is moving between sectors (0–100), where it is heading, and how that has changed over 5 sessions">Market rotation</span>
+                            <div class="rot-kpi-value-row">
+                                <strong id="rot-kpi-strength-val" class="rot-kpi-main">—</strong>
+                                <span id="rot-kpi-direction" class="rot-kpi-direction">—</span>
+                                <span id="rot-kpi-trend" class="rot-trend-chip" hidden>—</span>
+                                <span id="rot-kpi-intensity-pill" class="rot-intensity-pill" hidden>—</span>
+                            </div>
+                            <div class="rot-strength-track" aria-hidden="true">
+                                <div id="rot-kpi-strength-meter" class="rot-strength-fill" style="width: 0%;"></div>
+                            </div>
+                            <span id="rot-kpi-strength-sub" class="rot-kpi-sub">Waiting for daily ETF bars vs SPY…</span>
+                        </div>
+                        <div class="rot-kpi-card">
+                            <span class="rot-kpi-label">Portfolio &amp; watchlist exposure</span>
+                            <strong id="rot-kpi-exposure-val" class="rot-kpi-main">—</strong>
+                            <span id="rot-kpi-exposure-sub" class="rot-kpi-sub">Checks holdings and watchlist for sector flow</span>
+                        </div>
+                    </div>
+                    <details id="sector-rotation-map-details" class="rot-map-details" open>
+                        <summary class="rot-map-summary">Rotation map <span class="rot-map-hint">Flow (→) vs momentum (↑) · arrow = direction over the last 3 sessions · hover a sector for its 10-day trail</span></summary>
+                        <label class="rot-map-toggle"><input type="checkbox" id="sector-rotation-map-trails"> Show all 10-day trails</label>
+                        <div id="sector-rotation-map" class="rot-map-wrap"></div>
+                        <p class="rot-map-caption">Sectors usually turn clockwise: <span class="rrg-improving">Improving</span> → <span class="rrg-leading">Leading</span> → <span class="rrg-weakening">Weakening</span> → <span class="rrg-lagging">Lagging</span>. Click a dot to find it in the table. Advisory only.</p>
+                    </details>
+                    <div id="sector-rotation-status-msg" class="status-message inline-feedback" role="status" aria-live="polite"></div>
+                    </div>
+                    <span id="sector-rotation-sort-status" class="sr-only" role="status" aria-live="polite"></span>
+                    <div tabindex="0" role="region" aria-labelledby="sector-rotation-caption" class="sector-rotation-table-wrap">
+                        <table id="sector-rotation-table" class="sector-rotation-table">
+                            <caption id="sector-rotation-caption" class="sr-only">Sector rotation relative strength and volume flow versus S&amp;P 500 (SPY)</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col" data-type="text"><button type="button" class="rot-sort-btn" data-rot-sort="sector" aria-description="Sortable">Sector<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" data-type="text" title="Short-term sector phase based on 5D/20D relative strength vs SPY"><button type="button" class="rot-sort-btn" data-rot-sort="phase" aria-description="Sortable">Phase (5D/20D)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number" aria-sort="descending" title="Signed 40-session RRG flow score −100…+100: relative strength vs SPY compared with the sector's own last 40 sessions (±100 ≈ 3 standard deviations). Positive = rotating in, negative = rotating out"><button type="button" class="rot-sort-btn" data-rot-sort="flow_score" aria-description="Sortable">Flow (40D RRG)<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number" title="Line: Flow over the last 10 sessions. Number: momentum −100…+100, how fast Flow is improving (+) or deteriorating (−)"><button type="button" class="rot-sort-btn" data-rot-sort="momentum" aria-description="Sortable">Momentum<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_5d_pct" aria-description="Sortable">5D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rs_20d_pct" aria-description="Sortable">20D vs SPY<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col" class="num" data-type="number"><button type="button" class="rot-sort-btn" data-rot-sort="rvol_5d" aria-description="Sortable">Vol Flow<span class="rot-sort-arrow" aria-hidden="true"></span></button></th>
+                                    <th scope="col">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sector-rotation-tbody">
+                                <tr><td colspan="8" class="empty-msg">Loading sector rotation telemetry…</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    </div>
+                    <details id="sector-rotation-tuning-details" class="rot-tuning-details">
+                        <summary class="rot-tuning-summary">
+                            <span id="rot-tuning-summary-perf">5D alert hit rate: — (no scored alerts yet)</span>
+                            <span class="rot-tuning-summary-right">
+                                <span id="rot-tuning-pending-badge" class="rot-intensity-pill moderate" hidden>0 pending</span>
+                                <span id="rot-tuning-mode-badge" class="rot-intensity-pill low">Defaults</span>
+                            </span>
+                        </summary>
+                        <div class="rot-tuning-body">
+                            <div id="sector-rotation-perf-grid" class="rot-perf-grid"></div>
+                            <div class="rot-thresholds-bar">
+                                <div id="sector-rotation-thresholds-list" class="rot-thresholds-list"></div>
+                                <div class="rot-thresholds-actions">
+                                    <button type="button" id="sector-rotation-open-council-btn" class="glow-btn outline mini" hidden>Review in AI Council</button>
+                                    <button type="button" id="sector-rotation-reset-thresholds-btn" class="glow-btn outline mini" disabled
+                                        title="Restore default sector rotation thresholds">Reset defaults</button>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                </div>
             </div>
         </section>
 
@@ -835,7 +839,7 @@
                     </div>
                 </div>
                 <!-- Key-Level Triggers & Free-Tier Sentinel Panel -->
-                <div class="sidebar-card glass-panel manager-card workspace-wide">
+                <div class="sidebar-card glass-panel manager-card workspace-wide" id="alert-settings-card">
                     <div class="header-row">
                         <h3>
                             <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11V7a4 4 0 0 1 8 0V11L13.2 12.3H2.8Z"/><path d="M6.8 14H9.2"/></svg> Price &amp; indicator triggers <span id="alerts-active-count"
