@@ -3268,14 +3268,14 @@ td.num-col {
     text-transform: uppercase;
     font-size: var(--text-xs);
     letter-spacing: 0.4px;
-    padding: 8px 10px;
+    padding: 8px 7px;
     text-align: left;
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .scout-rankings-table td {
-    padding: 7px 10px;
+    padding: 7px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
     vertical-align: middle;
 }
@@ -3334,6 +3334,8 @@ td.num-col {
 }
 
 .scout-notes-cell {
+    white-space: normal;
+    overflow-wrap: anywhere;
     min-width: 220px;
     max-width: 340px;
     font-size: var(--text-xs);
@@ -3834,62 +3836,42 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
 
 .action-brief-list {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
 }
 
-@media (max-width: 1080px) {
-    .action-brief-list {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-@media (max-width: 640px) {
-    .action-brief-list {
-        grid-template-columns: 1fr;
-    }
-}
-
+/* Title and button share the first line; the description runs underneath. */
 .action-brief-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 12px 16px;
-    border-radius: 0;
-    background: transparent;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 9px 14px;
     border: none;
-    border-right: 1px solid var(--panel-border);
-    border-top: 2px solid transparent;
+    border-bottom: 1px solid var(--panel-border);
+    border-left: 3px solid transparent;
     font-size: var(--text-sm);
     line-height: 1.4;
 }
 
 .action-brief-item:last-child {
-    border-right: none;
+    border-bottom: none;
 }
 
 .action-brief-item.severity-critical {
-    border-top-color: var(--red);
-    background: transparent;
+    border-left-color: var(--red);
 }
 
 .action-brief-item.severity-warn {
-    border-top-color: var(--yellow);
-    background: transparent;
+    border-left-color: var(--yellow);
 }
 
 .action-brief-item.severity-opportunity {
-    border-top-color: var(--green);
-    background: transparent;
+    border-left-color: var(--green);
 }
 
 .action-brief-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
+    display: contents;
 }
 
 .action-brief-copy strong {
@@ -3899,6 +3881,8 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
 }
 
 .action-brief-copy span {
+    grid-column: 1 / -1;
+    grid-row: 2;
     color: var(--text-secondary);
     font-size: var(--text-sm);
 }
@@ -3933,7 +3917,7 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
 .action-brief-empty {
     font-size: var(--text-xs);
     color: var(--text-muted);
-    padding: 4px 2px;
+    padding: 10px 14px;
 }
 
 /* ─── Simple / Pro Table Detail Toggle & Plain-English Signal Badges ─── */
@@ -4096,7 +4080,7 @@ button.colab-chip-link:hover, button.colab-chip-link:focus-visible {
     grid-column: 1 / -1;
     display: flex;
     justify-content: flex-end;
-    padding-top: 2px;
+    padding: 6px 14px;
 }
 .brief-overflow-btn {
     background: var(--surface-inset);
@@ -4919,11 +4903,15 @@ td.trade-pnl-cell {
 .alerts-view-list .alert-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 10px;
     padding: 8px 12px;
     font-size: var(--text-sm);
     white-space: normal;
+}
+
+.alerts-view-list .alert-dismiss-btn {
+    margin-left: auto;
 }
 
 /* Workspace-pane wrappers replace the old Quant Lab tab panes */
@@ -5137,8 +5125,7 @@ td.trade-pnl-cell {
     color: var(--text-muted, #c9d1d9);
 }
 .universe-catalysts {
-    margin-top: 10px;
-    padding-top: 8px;
+    padding: 10px 14px 12px;
     border-top: 1px solid var(--panel-border);
 }
 .uc-header {
@@ -6477,4 +6464,89 @@ text.rrg-improving, .rrg-series.rrg-improving .rrg-head, .rrg-series.rrg-improvi
     border-left: none;
     box-shadow: none;
     padding: 6px 8px;
+}
+
+/* ─── Today layout: index cards + totals in one row; market table with the brief beside it ─── */
+.today-top,
+.today-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+}
+
+.today-body {
+    gap: 16px;
+}
+
+@media (max-width: 768px) {
+    .today-body > .action-brief-card { order: -1; }
+}
+
+/* Brief stacked under the table: one line per item */
+@container gem-shell (min-width: 760px) {
+    .action-brief-item {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        padding: 6px 14px;
+    }
+    .action-brief-copy span {
+        grid-column: 2;
+        grid-row: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+/* Brief beside the table. Pro (14 columns) needs the full width, so it keeps the stacked form. */
+@container gem-shell (min-width: 1160px) {
+    .today-body:has(#main-data-table-container.view-simple) {
+        grid-template-columns: minmax(0, 1fr) 310px;
+    }
+    .today-body:has(#main-data-table-container.view-simple) .action-brief-header {
+        flex-wrap: nowrap;
+        align-items: flex-start;
+        padding: 10px 14px;
+    }
+    .today-body:has(#main-data-table-container.view-simple) .uc-header {
+        flex-wrap: wrap;
+    }
+    .today-body:has(#main-data-table-container.view-simple) .action-brief-item {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 9px 14px;
+    }
+    .today-body:has(#main-data-table-container.view-simple) .action-brief-copy span {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+}
+
+@container gem-shell (min-width: 1340px) {
+    .today-body:has(#main-data-table-container.view-simple) {
+        grid-template-columns: minmax(0, 1fr) 340px;
+    }
+    .today-top {
+        grid-template-columns: minmax(0, 1fr) 310px;
+        align-items: stretch;
+    }
+    .today-top .macro-hud {
+        grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+    }
+    .today-top .portfolio-command-strip {
+        padding: 6px 12px;
+    }
+    .today-top .cmd-strip-metrics {
+        flex: 1;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 1px;
+    }
+    .today-top .cmd-metric {
+        justify-content: space-between;
+        font-size: var(--text-xs);
+    }
 }

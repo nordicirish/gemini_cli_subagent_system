@@ -8,6 +8,11 @@ All notable engineering, architecture, UI, and governance changes to `gemini_cli
 
 ## [Unreleased] — Local security hardening, Sector rotation monitor, local trade memory, News alerts monitor, Cloud News & Earnings Digest
 
+### Change: Today view puts the stock table first on desktop (`static/index.html`, `static/styles.css`, `static/action_brief.js`)
+- On wide screens the portfolio totals share a row with the index cards, and Today's Brief sits in a column beside the stock table. When space is tight (Council docked on a smaller screen) or in **Pro (14)**, the brief moves below the table. On phones it stays above.
+- Brief items are shorter: long descriptions are cut to fit, with the full text on hover.
+- Fixes: catalysts text no longer touches the card edge, news alert labels and links stay next to their headline, the Stock Finder table fits at 1280 px, and section headings on every tab use line icons.
+
 ### Change: short setups trim held stocks (ENH_263) (`python/analytics_engine.py`, `static/app.js`, `gem_trading_rules/`)
 - The account cannot sell short, so a short setup is never an entry. On a held stock, a short pullback the regime permits requires a 25% trim during regular hours after 10:30 ET, when no other trim has already fired on that stock (it shows in the trim mandates, alerts and execution plan, and the strategy engine reports `TRIM_SIGNAL`). On a stock you don't hold it is reported as `NO_SHORTING` and shown blocked on the watchlist, with a tooltip.
 

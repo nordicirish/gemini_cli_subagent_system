@@ -41,7 +41,7 @@ Badges on the tabs show counts (holdings, stock ideas, active alerts). Links lik
    - **Warning**: new buys are capped at 50%, and breakout and episodic-pivot buys are blocked. Those setups show as blocked in the Opportunities panel and on the watchlist.
 
    When the macro shield is also active, the stricter cap applies; the two are not multiplied. The cap is shown in the analytics panel and the trade plan. A-3 only limits new buying: it never forces sells or moves stops.
-4. Read **🧭 Today's Brief** — up to four plain-English cards (risk guards, macro protection, filing risk, stretched holdings, new stock ideas). Each card's button takes you straight to the right place, e.g. **Review risk** opens the Portfolio view.
+4. Read **Today's brief** — beside the stock table on a wide screen, below it in **Pro (14)** or when the docked Council leaves little room, and above it on a phone. It shows up to four plain-English items (risk guards, macro protection, filing risk, stretched holdings, new stock ideas). Hover over a shortened description to read all of it. Each item's button takes you straight to the right place, e.g. **Review risk** opens the Portfolio view.
 5. Scan the stock table (below).
 
 ---

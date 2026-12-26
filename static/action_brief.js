@@ -316,7 +316,7 @@ function renderActionBrief(state, analytics) {
         <div class="action-brief-item ${it.severity}">
             <div class="action-brief-copy">
                 <strong>${it.title}</strong>
-                <span>${it.desc}</span>
+                <span title="${it.desc}">${it.desc}</span>
             </div>
             <button type="button" class="brief-action-btn" data-brief-action="${_abEscHtml(it.action)}" data-brief-arg="${_abEscHtml(it.arg)}">${_abEscHtml(it.btnLabel)}</button>
         </div>

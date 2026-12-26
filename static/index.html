@@ -7,7 +7,7 @@
     <title>Gemini Gem Stock Market Council Dashboard</title>
     <meta name="description" content="Gemini Gem Stock Market Council — Real-time market intelligence dashboard">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="styles.css?v=19.41">
+    <link rel="stylesheet" href="styles.css?v=19.42">
     <link rel="stylesheet" href="modern_ui.css?v=18.74">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -188,7 +188,8 @@
         <div id="view-today" class="workspace-view" data-view="today" role="tabpanel"
             aria-labelledby="nav-today" aria-label="Today">
 
-        <!-- ─── Macro HUD ─── -->
+        <!-- ─── Macro HUD + portfolio totals (one row on wide screens) ─── -->
+        <div class="today-top">
         <section class="macro-hud" id="macro-hud">
             <div id="dynamic-macro-cards" style="display: contents;">
                 <!-- Cards injected by JS -->
@@ -209,30 +210,10 @@
             </div>
             <div class="cmd-strip-actions" id="cmd-strip-actions"></div>
         </section>
+        </div>
 
-        <!-- ─── Today's Brief & Suggested Next Steps ("Inform & Suggest") ─── -->
-        <section id="action-brief-card" class="action-brief-card glass-panel" aria-label="Today's Brief and Suggested Next Steps">
-            <div class="action-brief-header">
-                <div class="action-brief-title-group">
-                    <span class="action-brief-title">Today's brief</span>
-                    <span id="brief-mood-summary" class="brief-mood-pill">Analyzing market state…</span>
-                </div>
-                <button type="button" id="brief-toggle-btn" class="brief-toggle-btn" aria-expanded="true"
-                    aria-controls="action-brief-list">Collapse</button>
-            </div>
-            <div id="action-brief-list" class="action-brief-list">
-                <div class="action-brief-empty">Scanning portfolio, filings, and market breadth…</div>
-            </div>
-            <div id="universe-catalysts" class="universe-catalysts" hidden>
-                <div class="uc-header">
-                    <span class="uc-title" title="From the cloud News &amp; Earnings Digest (read-only)">📰 Universe Catalysts &amp; Earnings Tone</span>
-                    <span id="universe-catalysts-meta" class="uc-meta"></span>
-                </div>
-                <div id="universe-catalysts-list" class="uc-list"></div>
-            </div>
-        </section>
-
-        <!-- ─── Main Content ─── -->
+        <!-- ─── Market table + brief column (stacks when narrow or in Pro view) ─── -->
+        <div class="today-body">
         <main class="main-content" id="main-content">
             <div class="left-content-wrapper"
                 style="display: grid; grid-template-columns: 1fr; align-items: start; gap: 16px;">
@@ -354,8 +335,30 @@
                 </div>
             </div>
 
-            <!-- Sidebar -->
         </main>
+
+        <!-- ─── Today's Brief & Suggested Next Steps ("Inform & Suggest") ─── -->
+        <section id="action-brief-card" class="action-brief-card glass-panel" aria-label="Today's Brief and Suggested Next Steps">
+            <div class="action-brief-header">
+                <div class="action-brief-title-group">
+                    <span class="action-brief-title">Today's brief</span>
+                    <span id="brief-mood-summary" class="brief-mood-pill">Analyzing market state…</span>
+                </div>
+                <button type="button" id="brief-toggle-btn" class="brief-toggle-btn" aria-expanded="true"
+                    aria-controls="action-brief-list">Collapse</button>
+            </div>
+            <div id="action-brief-list" class="action-brief-list">
+                <div class="action-brief-empty">Scanning portfolio, filings, and market breadth…</div>
+            </div>
+            <div id="universe-catalysts" class="universe-catalysts" hidden>
+                <div class="uc-header">
+                    <span class="uc-title" title="From the cloud News &amp; Earnings Digest (read-only)">📰 Universe Catalysts &amp; Earnings Tone</span>
+                    <span id="universe-catalysts-meta" class="uc-meta"></span>
+                </div>
+                <div id="universe-catalysts-list" class="uc-list"></div>
+            </div>
+        </section>
+        </div>
         </div>
 
         <section id="view-portfolio" class="workspace-view" data-view="portfolio" role="tabpanel"
@@ -598,7 +601,7 @@
                 <div class="sidebar-card glass-panel manager-card workspace-wide" id="sector-rotation-card">
                     <div class="header-row rot-header-row">
                         <div class="rot-title-group">
-                            <h3><span class="icon">🧭</span> Sector rotation &amp; early warning</h3>
+                            <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M10.5 5.5L9 9L5.5 10.5L7 7Z"/></svg> Sector rotation &amp; early warning</h3>
                             <span id="sector-rotation-asof" class="card-hint">11 GICS + 4 thematic ETFs vs SPY · advisory only</span>
                         </div>
                         <div class="rot-header-controls">
@@ -686,7 +689,7 @@
                 <div class="sidebar-card glass-panel manager-card workspace-wide">
                     <div class="header-row">
                         <h3>
-                            <span class="icon">🔭</span> Find new stocks
+                            <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.3 10.3L14 14"/></svg> Find new stocks
                         </h3>
                     </div>
                     <div id="scout-content">
@@ -824,7 +827,7 @@
                 <!-- Active (fired) alerts: full, stationary list -->
                 <div class="sidebar-card glass-panel manager-card workspace-wide" id="active-alerts-card">
                     <div class="header-row">
-                        <h3><span class="icon">🚨</span> Active alerts</h3>
+                        <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5L14 13.5H2Z"/><path d="M8 6.5V9.5M8 11.5V11.6"/></svg> Active alerts</h3>
                         <span class="card-hint">Acknowledge (×) once you have reviewed an alert</span>
                     </div>
                     <div id="alerts-view-list" class="alerts-view-list">
@@ -835,7 +838,7 @@
                 <div class="sidebar-card glass-panel manager-card workspace-wide">
                     <div class="header-row">
                         <h3>
-                            <span class="icon">🔔</span> Price &amp; indicator triggers <span id="alerts-active-count"
+                            <svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11V7a4 4 0 0 1 8 0V11L13.2 12.3H2.8Z"/><path d="M6.8 14H9.2"/></svg> Price &amp; indicator triggers <span id="alerts-active-count"
                                 class="alerts-count-pill">0</span>
                         </h3>
                     </div>
@@ -944,7 +947,7 @@
                 <!-- Cloud Research (Google Colab) -->
                 <div class="sidebar-card glass-panel manager-card workspace-wide" id="research-card">
                     <div class="header-row">
-                        <h3><span class="icon">☁️</span> Cloud research</h3>
+                        <h3><svg class="title-svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5a3 3 0 0 1-.2-6A4 4 0 0 1 12 7.2a2.7 2.7 0 0 1-.5 5.3Z"/></svg> Cloud research</h3>
                     </div>
                     <div id="research-content">
                         <div class="workspace-pane" data-tab-pane="quant-colab" role="tabpanel">
@@ -1438,7 +1441,7 @@
     <script src="stock_inspector.js?v=19.76"></script>
     <script src="watchlist_scout.js?v=19.76"></script>
     <script src="macro_analytics.js?v=19.76"></script>
-    <script src="action_brief.js?v=19.76"></script>
+    <script src="action_brief.js?v=19.77"></script>
     <script src="research_digest.js?v=19.75"></script>
     <script src="market_table.js?v=19.79"></script>
     <script src="app.js?v=19.77"></script>
